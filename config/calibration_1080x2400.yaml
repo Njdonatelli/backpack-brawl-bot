@@ -1,0 +1,39 @@
+resolution:
+  width: 1080
+  height: 2400
+
+board_grid:
+  rows: 7
+  cols: 9
+  x: 72
+  y: 620
+  width: 936
+  height: 728
+
+storage_slots:
+  - {x: 80, y: 1420, width: 140, height: 140}
+  - {x: 240, y: 1420, width: 140, height: 140}
+  - {x: 400, y: 1420, width: 140, height: 140}
+  - {x: 560, y: 1420, width: 140, height: 140}
+  - {x: 720, y: 1420, width: 140, height: 140}
+
+shop_slots:
+  0: {x: 80, y: 1650, width: 170, height: 210}
+  1: {x: 265, y: 1650, width: 170, height: 210}
+  2: {x: 450, y: 1650, width: 170, height: 210}
+  3: {x: 635, y: 1650, width: 170, height: 210}
+  4: {x: 820, y: 1650, width: 170, height: 210}
+
+hud_rois:
+  gold: {x: 420, y: 80, width: 160, height: 64}
+  round: {x: 40, y: 80, width: 180, height: 64}
+  lives: {x: 680, y: 80, width: 140, height: 64}
+  trophies: {x: 860, y: 80, width: 160, height: 64}
+
+buttons:
+  play_ranked: {x: 340, y: 1860, width: 400, height: 130}
+  fight: {x: 740, y: 2080, width: 280, height: 120}
+  reroll: {x: 80, y: 2080, width: 240, height: 120}
+  next_round: {x: 340, y: 1920, width: 400, height: 120}
+  continue: {x: 340, y: 1920, width: 400, height: 120}
+  claim: {x: 340, y: 1920, width: 400, height: 120}

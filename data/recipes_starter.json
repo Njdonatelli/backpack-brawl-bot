@@ -1,0 +1,47 @@
+{
+  "starter_seed": true,
+  "recipes": [
+    {
+      "id": "honed_sword",
+      "ingredients": ["wooden_sword", "whetstone"],
+      "result_id": "honed_sword",
+      "craft_bonus": 12.0,
+      "requires_adjacency": true
+    },
+    {
+      "id": "honed_dagger",
+      "ingredients": ["iron_dagger", "whetstone"],
+      "result_id": "honed_dagger",
+      "craft_bonus": 10.0,
+      "requires_adjacency": true
+    },
+    {
+      "id": "health_potion",
+      "ingredients": ["healing_herb", "empty_flask"],
+      "result_id": "stamina_potion",
+      "craft_bonus": 11.0,
+      "requires_adjacency": true
+    },
+    {
+      "id": "spiced_apple",
+      "ingredients": ["red_apple", "spice_pouch"],
+      "result_id": "spiced_apple",
+      "craft_bonus": 9.0,
+      "requires_adjacency": true
+    },
+    {
+      "id": "flame_axe",
+      "ingredients": ["rusty_axe", "torch"],
+      "result_id": "flame_axe",
+      "craft_bonus": 14.0,
+      "requires_adjacency": true
+    },
+    {
+      "id": "arcane_wand",
+      "ingredients": ["apprentice_wand", "mana_crystal"],
+      "result_id": "arcane_wand",
+      "craft_bonus": 13.0,
+      "requires_adjacency": true
+    }
+  ]
+}

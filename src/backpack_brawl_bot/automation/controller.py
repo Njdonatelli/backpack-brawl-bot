@@ -1,0 +1,266 @@
+"""Device controller abstractions wrapping MaaFramework AdbController and DryRunController."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+import numpy as np
+from maa.controller import AdbController
+from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
+from maa.toolkit import Toolkit
+
+
+@runtime_checkable
+class DeviceController(Protocol):
+    """Protocol for device input and screen capture."""
+
+    def connect(self) -> bool:
+        """Connect to the target device."""
+        ...
+
+    def screencap(self) -> np.ndarray:
+        """Capture the current screen as a BGR uint8 numpy array."""
+        ...
+
+    def click(self, x: int, y: int) -> bool:
+        """Tap at (x, y) in device coordinates."""
+        ...
+
+    def drag(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int = 300,
+    ) -> bool:
+        """Swipe/drag from (x1, y1) to (x2, y2)."""
+        ...
+
+    def drag_and_rotate(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        rotation_steps: int,
+        tap_x: int = 800,
+        tap_y: int = 1200,
+        duration_ms: int = 350,
+    ) -> bool:
+        """Drag an item with finger 0 while tapping with finger 1 to rotate it."""
+        ...
+
+    def start_app(self, intent: str) -> bool:
+        """Launch an Android app by package/activity intent."""
+        ...
+
+
+class MaaAdbController:
+    """Live device controller backed by MaaFramework's AdbController."""
+
+    def __init__(
+        self,
+        address: str | None = None,
+        adb_path: str | Path | None = None,
+        screencap_methods: int = MaaAdbScreencapMethodEnum.Default,
+        input_methods: int = MaaAdbInputMethodEnum.Default,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        self._address = address
+        self._adb_path = Path(adb_path) if adb_path is not None else None
+        self._screencap_methods = screencap_methods
+        self._input_methods = input_methods
+        self._config = config or {}
+        self._controller: AdbController | None = None
+
+    @property
+    def raw_controller(self) -> AdbController:
+        """Return the underlying MaaFramework AdbController."""
+        if self._controller is None:
+            raise RuntimeError("MaaAdbController is not connected; call connect() first.")
+        return self._controller
+
+    def connect(self) -> bool:
+        """Discover ADB device if needed and establish MaaFramework connection."""
+        adb_path = self._adb_path
+        address = self._address
+        if adb_path is None or address is None:
+            devices = Toolkit.find_adb_devices()
+            if not devices:
+                raise RuntimeError("No ADB devices found via Toolkit.find_adb_devices().")
+            selected = None
+            if address is not None:
+                for dev in devices:
+                    if dev.address == address:
+                        selected = dev
+                        break
+            if selected is None:
+                selected = devices[0]
+            adb_path = adb_path or selected.adb_path
+            address = address or selected.address
+
+        self._controller = AdbController(
+            adb_path=adb_path,
+            address=address,
+            screencap_methods=self._screencap_methods,
+            input_methods=self._input_methods,
+            config=self._config,
+        )
+        job = self._controller.post_connection().wait()
+        return bool(job.succeeded)
+
+    def screencap(self) -> np.ndarray:
+        """Capture a BGR screenshot from the connected device."""
+        job = self.raw_controller.post_screencap().wait()
+        return job.get()
+
+    def click(self, x: int, y: int) -> bool:
+        """Tap at (x, y)."""
+        job = self.raw_controller.post_click(int(x), int(y)).wait()
+        return bool(job.succeeded)
+
+    def drag(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int = 300,
+    ) -> bool:
+        """Drag from (x1, y1) to (x2, y2)."""
+        job = self.raw_controller.post_swipe(
+            int(x1),
+            int(y1),
+            int(x2),
+            int(y2),
+            int(duration_ms),
+        ).wait()
+        return bool(job.succeeded)
+
+    def drag_and_rotate(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        rotation_steps: int,
+        tap_x: int = 800,
+        tap_y: int = 1200,
+        duration_ms: int = 350,
+    ) -> bool:
+        """Hold item with contact=0, tap with contact=1 to rotate, then release."""
+        steps = rotation_steps % 4
+        if steps == 0:
+            return self.drag(x1, y1, x2, y2, duration_ms=duration_ms)
+
+        ctrl = self.raw_controller
+        if not ctrl.post_touch_down(int(x1), int(y1), contact=0).wait().succeeded:
+            return False
+        if not ctrl.post_touch_move(int(x2), int(y2), contact=0).wait().succeeded:
+            ctrl.post_touch_up(contact=0).wait()
+            return False
+
+        time.sleep(max(0.05, duration_ms / 1000.0 * 0.25))
+        for _ in range(steps):
+            ctrl.post_touch_down(int(tap_x), int(tap_y), contact=1).wait()
+            time.sleep(0.04)
+            ctrl.post_touch_up(contact=1).wait()
+            time.sleep(0.04)
+
+        return bool(ctrl.post_touch_up(contact=0).wait().succeeded)
+
+    def start_app(self, intent: str) -> bool:
+        """Start an Android application intent."""
+        job = self.raw_controller.post_start_app(intent).wait()
+        return bool(job.succeeded)
+
+
+class DryRunController:
+    """In-memory controller that records gestures without touching ADB."""
+
+    def __init__(
+        self,
+        frames: list[np.ndarray] | None = None,
+        resolution: tuple[int, int] = (1080, 2400),
+    ) -> None:
+        self._frames = list(frames) if frames is not None else []
+        self._frame_idx = 0
+        self._resolution = resolution
+        self.connected = False
+        self.gesture_log: list[dict[str, Any]] = []
+
+    def connect(self) -> bool:
+        """Mark dry-run controller as connected."""
+        self.connected = True
+        self.gesture_log.append({"op": "connect"})
+        return True
+
+    def screencap(self) -> np.ndarray:
+        """Return next queued frame or a blank BGR frame."""
+        if self._frames:
+            frame = self._frames[self._frame_idx % len(self._frames)]
+            self._frame_idx += 1
+            return frame.copy()
+        w, h = self._resolution
+        return np.zeros((h, w, 3), dtype=np.uint8)
+
+    def click(self, x: int, y: int) -> bool:
+        """Record a click gesture."""
+        self.gesture_log.append({"op": "click", "x": int(x), "y": int(y)})
+        return True
+
+    def drag(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int = 300,
+    ) -> bool:
+        """Record a drag gesture."""
+        self.gesture_log.append(
+            {
+                "op": "drag",
+                "x1": int(x1),
+                "y1": int(y1),
+                "x2": int(x2),
+                "y2": int(y2),
+                "duration_ms": int(duration_ms),
+            }
+        )
+        return True
+
+    def drag_and_rotate(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        rotation_steps: int,
+        tap_x: int = 800,
+        tap_y: int = 1200,
+        duration_ms: int = 350,
+    ) -> bool:
+        """Record a multi-touch drag_and_rotate gesture."""
+        self.gesture_log.append(
+            {
+                "op": "drag_and_rotate",
+                "x1": int(x1),
+                "y1": int(y1),
+                "x2": int(x2),
+                "y2": int(y2),
+                "rotation_steps": int(rotation_steps % 4),
+                "tap_x": int(tap_x),
+                "tap_y": int(tap_y),
+                "duration_ms": int(duration_ms),
+            }
+        )
+        return True
+
+    def start_app(self, intent: str) -> bool:
+        """Record an app launch."""
+        self.gesture_log.append({"op": "start_app", "intent": intent})
+        return True

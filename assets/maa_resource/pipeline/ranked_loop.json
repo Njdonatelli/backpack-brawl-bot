@@ -1,0 +1,120 @@
+{
+  "RankedEntry": {
+    "recognition": "DirectHit",
+    "action": "DoNothing",
+    "next": [
+      "DetectShop",
+      "DetectHome",
+      "DetectPostBattle",
+      "DetectMatchEnd",
+      "DetectBattle"
+    ]
+  },
+  "DetectShop": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "SHOP"
+    },
+    "next": [
+      "ShopTurn"
+    ]
+  },
+  "DetectHome": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "HOME"
+    },
+    "next": [
+      "StartRanked"
+    ]
+  },
+  "DetectBattle": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "BATTLE"
+    },
+    "next": [
+      "WaitBattle"
+    ]
+  },
+  "DetectPostBattle": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "POST_BATTLE"
+    },
+    "next": [
+      "PostBattle"
+    ]
+  },
+  "DetectMatchEnd": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "MATCH_END"
+    },
+    "next": [
+      "MatchEnd"
+    ]
+  },
+  "StartRanked": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "BackpackMenuAction",
+    "custom_action_param": {
+      "button": "play_ranked"
+    },
+    "post_delay": 1500,
+    "next": [
+      "RankedEntry"
+    ]
+  },
+  "ShopTurn": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "BackpackShopTurnAction",
+    "post_delay": 1200,
+    "next": [
+      "WaitBattle",
+      "RankedEntry"
+    ]
+  },
+  "WaitBattle": {
+    "recognition": "DirectHit",
+    "action": "DoNothing",
+    "post_delay": 2000,
+    "next": [
+      "DetectPostBattle",
+      "DetectMatchEnd",
+      "DetectShop",
+      "WaitBattle"
+    ]
+  },
+  "PostBattle": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "BackpackMenuAction",
+    "custom_action_param": {
+      "button": "next_round"
+    },
+    "post_delay": 1200,
+    "next": [
+      "RankedEntry"
+    ]
+  },
+  "MatchEnd": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "BackpackMenuAction",
+    "custom_action_param": {
+      "button": "continue"
+    },
+    "post_delay": 1500,
+    "next": [
+      "RankedEntry"
+    ]
+  }
+}

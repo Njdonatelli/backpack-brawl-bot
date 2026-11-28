@@ -1,0 +1,52 @@
+"""Catalog loader for items and crafting recipes."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from backpack_brawl_bot.models.schemas import ItemDef, RecipeDef
+
+
+@dataclass(frozen=True)
+class Catalog:
+    """In-memory lookup catalog for items and recipes."""
+
+    items: dict[str, ItemDef]
+    recipes: dict[str, RecipeDef]
+    starter_seed: bool = True
+
+    def get_item(self, item_id: str) -> ItemDef:
+        """Return an ItemDef by ID or raise KeyError."""
+        return self.items[item_id]
+
+    def get_recipe(self, recipe_id: str) -> RecipeDef:
+        """Return a RecipeDef by ID or raise KeyError."""
+        return self.recipes[recipe_id]
+
+
+def load_catalog(
+    items_path: Path | None = None,
+    recipes_path: Path | None = None,
+) -> Catalog:
+    """Load starter items and recipes from JSON files."""
+    repo_root = Path(__file__).resolve().parents[3]
+    resolved_items = items_path or (repo_root / "data" / "items_starter.json")
+    resolved_recipes = recipes_path or (repo_root / "data" / "recipes_starter.json")
+
+    items_raw = json.loads(resolved_items.read_text(encoding="utf-8"))
+    recipes_raw = json.loads(resolved_recipes.read_text(encoding="utf-8"))
+
+    items = {
+        entry["id"]: ItemDef.model_validate(entry)
+        for entry in items_raw["items"]
+    }
+    recipes = {
+        entry["id"]: RecipeDef.model_validate(entry)
+        for entry in recipes_raw["recipes"]
+    }
+    starter_seed = bool(
+        items_raw.get("starter_seed", False) or recipes_raw.get("starter_seed", False)
+    )
+    return Catalog(items=items, recipes=recipes, starter_seed=starter_seed)

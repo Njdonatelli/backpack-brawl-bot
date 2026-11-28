@@ -1,0 +1,159 @@
+"""Unit tests for the OpenCV vision, calibration, and template pipeline."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from backpack_brawl_bot.models.schemas import ScreenState
+from backpack_brawl_bot.vision import (
+    BoardRecognizer,
+    TemplateLibrary,
+    load_calibration,
+    load_templates,
+    render_debug_overlay,
+    slice_board_and_shop,
+)
+
+
+def _draw_sword_icon(canvas: np.ndarray, rect: tuple[int, int, int, int]) -> None:
+    """Draw a distinct high-contrast geometric sword icon inside `rect`."""
+    x, y, w, h = rect
+    cx, cy = x + w // 2, y + h // 2
+    cv2.rectangle(canvas, (x + 8, y + 8), (x + w - 8, y + h - 8), (40, 40, 60), -1)
+    cv2.line(canvas, (cx - w // 4, cy + h // 4), (cx + w // 4, cy - h // 4), (0, 220, 255), 5)
+    cv2.circle(canvas, (cx - w // 6, cy + h // 6), max(4, min(w, h) // 10), (0, 120, 255), -1)
+
+
+def _draw_shield_icon(canvas: np.ndarray, rect: tuple[int, int, int, int]) -> None:
+    """Draw a distinct high-contrast geometric shield icon inside `rect`."""
+    x, y, w, h = rect
+    cx, cy = x + w // 2, y + h // 2
+    cv2.rectangle(canvas, (x + 8, y + 8), (x + w - 8, y + h - 8), (50, 30, 30), -1)
+    cv2.circle(canvas, (cx, cy), max(8, min(w, h) // 3), (255, 180, 0), 4)
+    cv2.rectangle(canvas, (cx - 8, cy - 8), (cx + 8, cy + 8), (255, 255, 255), -1)
+
+
+def test_calibration_load_and_scaling() -> None:
+    cal = load_calibration()
+    assert cal.resolution.width == 1080
+    assert cal.resolution.height == 2400
+    assert cal.board_grid.rows == 7
+    assert cal.board_grid.cols == 9
+
+    x, y, w, h = cal.cell_rect(0, 0)
+    assert (x, y, w, h) == (72, 620, 104, 104)
+    assert cal.cell_center(0, 0) == (124, 672)
+    assert cal.shop_slot_rect(0) == (80, 1650, 170, 210)
+    assert cal.button_center("fight") == (880, 2140)
+
+    scaled = cal.scale_to(1600, 720)
+    assert scaled.resolution.width == 720
+    assert scaled.resolution.height == 1600
+    sx, sy, sw, sh = scaled.cell_rect(0, 0)
+    assert (sx, sy) == (48, 413)
+    assert sw > 0 and sh > 0
+
+
+def test_render_debug_overlay_shape_and_immutability() -> None:
+    cal = load_calibration()
+    img = np.zeros((1600, 720, 3), dtype=np.uint8)
+    overlay = render_debug_overlay(img, cal)
+    assert overlay.shape == img.shape
+    assert overlay is not img
+    assert int(overlay.sum()) > 0
+    assert int(img.sum()) == 0
+
+
+def test_slice_board_and_shop(tmp_path: Path) -> None:
+    cal = load_calibration()
+    img = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+    paths = slice_board_and_shop(img, cal, tmp_path / "slices")
+    assert len(paths) == 7 * 9 + 5
+    cell_00 = cv2.imread(str(tmp_path / "slices" / "cell_r0_c0.png"))
+    shop_0 = cv2.imread(str(tmp_path / "slices" / "shop_0.png"))
+    assert cell_00 is not None and cell_00.shape[:2] == (104, 104)
+    assert shop_0 is not None and shop_0.shape[:2] == (210, 170)
+
+
+def test_recognizer_screen_items_and_ocr(tmp_path: Path) -> None:
+    cal = load_calibration()
+    img = np.full((2400, 1080, 3), 15, dtype=np.uint8)
+
+    # Draw a unique banner for SHOP screen matching
+    cv2.rectangle(img, (340, 200), (740, 320), (20, 180, 240), -1)
+    cv2.circle(img, (540, 260), 40, (255, 255, 255), 4)
+    screen_tmpl = img[200:320, 340:740].copy()
+
+    # Draw sword in grid (1, 2) and shield in shop slot 1
+    sword_rect = cal.cell_rect(1, 2)
+    _draw_sword_icon(img, sword_rect)
+    sx, sy, sw, sh = sword_rect
+    sword_tmpl = img[sy + 6 : sy + sh - 6, sx + 6 : sx + sw - 6].copy()
+
+    shop_rect = cal.shop_slot_rect(1)
+    _draw_shield_icon(img, shop_rect)
+    shx, shy, shw, shh = shop_rect
+    shield_tmpl = img[shy + 6 : shy + shh - 6, shx + 6 : shx + shw - 6].copy()
+
+    # Save templates to tmp_path and load via load_templates
+    (tmp_path / "screens").mkdir()
+    (tmp_path / "items").mkdir()
+    cv2.imwrite(str(tmp_path / "screens" / "shop.png"), screen_tmpl)
+    cv2.imwrite(str(tmp_path / "items" / "wooden_sword.png"), sword_tmpl)
+    cv2.imwrite(str(tmp_path / "items" / "buckler.png"), shield_tmpl)
+
+    lib = load_templates(tmp_path)
+    ocr_values = iter(["Gold: 14", "R3", "5 lives", "2"])
+    recognizer = BoardRecognizer(
+        cal=cal,
+        templates=lib,
+        screen_threshold=0.8,
+        item_threshold=0.8,
+        ocr_fn=lambda _crop: next(ocr_values),
+    )
+
+    screen, conf = recognizer.classify_screen(img)
+    assert screen == ScreenState.SHOP
+    assert conf >= 0.8
+
+    grid = recognizer.parse_grid(img)
+    assert len(grid.placed_items) == 1
+    assert grid.placed_items[0].item_id == "wooden_sword"
+    assert (grid.placed_items[0].origin.row, grid.placed_items[0].origin.col) == (1, 2)
+
+    offers = recognizer.parse_shop(img)
+    assert len(offers) == 5
+    assert offers[1].item_id == "buckler"
+    assert offers[1].confidence >= 0.8
+    assert offers[0].item_id is None
+
+    hud = recognizer.parse_hud(img)
+    assert hud == {"gold": 14, "round": 3, "lives": 5, "trophies": 2}
+
+    # Verify scaled 720x1600 screenshot still classifies screen cleanly
+    scaled_img = cv2.resize(img, (720, 1600), interpolation=cv2.INTER_AREA)
+    scaled_screen, _ = recognizer.classify_screen(scaled_img)
+    assert scaled_screen == ScreenState.SHOP
+
+
+def test_empty_templates_graceful_unknown(tmp_path: Path) -> None:
+    cal = load_calibration()
+    empty_lib = load_templates(tmp_path / "missing_dir")
+    assert empty_lib == TemplateLibrary()
+
+    recognizer = BoardRecognizer(cal=cal, templates=empty_lib)
+    img = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+    screen, conf = recognizer.classify_screen(img)
+    assert screen == ScreenState.UNKNOWN
+    assert conf == 0.0
+
+    grid = recognizer.parse_grid(img)
+    assert grid.placed_items == []
+
+    offers = recognizer.parse_shop(img)
+    assert all(o.item_id is None for o in offers)
+    assert recognizer.parse_hud_int(img, "gold") is None

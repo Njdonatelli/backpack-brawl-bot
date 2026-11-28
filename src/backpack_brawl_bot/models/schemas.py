@@ -1,0 +1,239 @@
+"""Core schemas and geometry helpers for Backpack Brawl Bot."""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Rotation = Literal[0, 90, 180, 270]
+
+
+class Coord(BaseModel):
+    """Immutable, hashable 2D grid coordinate."""
+
+    model_config = ConfigDict(frozen=True)
+
+    row: int
+    col: int
+
+
+class StarOffset(BaseModel):
+    """Relative star offset from an item's normalized origin."""
+
+    model_config = ConfigDict(frozen=True)
+
+    row: int
+    col: int
+    tag_filter: tuple[str, ...] = ()
+    bonus: float = 0.0
+
+
+def _rotate_point_cw(row: int, col: int, steps: int) -> tuple[int, int]:
+    """Rotate a (row, col) point 90 degrees clockwise `steps` times."""
+    r, c = row, col
+    for _ in range(steps % 4):
+        r, c = c, -r
+    return r, c
+
+
+def _normalization_shift(cells: tuple[Coord, ...], steps: int) -> tuple[int, int]:
+    """Compute the (min_row, min_col) shift after rotating `cells`."""
+    if not cells:
+        return 0, 0
+    rotated = [_rotate_point_cw(c.row, c.col, steps) for c in cells]
+    return min(r for r, _ in rotated), min(c for _, c in rotated)
+
+
+def rotate_cells(cells: tuple[Coord, ...], rotation: Rotation) -> tuple[Coord, ...]:
+    """Rotate item cells 90 deg CW per step, normalized so min row=0 and min col=0."""
+    if not cells:
+        return ()
+    steps = rotation // 90
+    min_r, min_c = _normalization_shift(cells, steps)
+    return tuple(
+        Coord(row=r - min_r, col=c - min_c)
+        for r, c in (_rotate_point_cw(cell.row, cell.col, steps) for cell in cells)
+    )
+
+
+def rotate_stars(
+    cells: tuple[Coord, ...],
+    stars: tuple[StarOffset, ...],
+    rotation: Rotation,
+) -> tuple[StarOffset, ...]:
+    """Transform star offsets in the exact same coordinate frame as `rotate_cells`."""
+    if not stars:
+        return ()
+    steps = rotation // 90
+    min_r, min_c = _normalization_shift(cells, steps)
+    result: list[StarOffset] = []
+    for star in stars:
+        r, c = _rotate_point_cw(star.row, star.col, steps)
+        result.append(
+            StarOffset(
+                row=r - min_r,
+                col=c - min_c,
+                tag_filter=star.tag_filter,
+                bonus=star.bonus,
+            )
+        )
+    return tuple(result)
+
+
+def unique_rotations(
+    cells: tuple[Coord, ...],
+    stars: tuple[StarOffset, ...],
+) -> list[Rotation]:
+    """Return the distinct rotations (subset of [0, 90, 180, 270]) for an item."""
+    seen: set[tuple[frozenset[Coord], frozenset[StarOffset]]] = set()
+    unique: list[Rotation] = []
+    rotations: tuple[Rotation, ...] = (0, 90, 180, 270)
+    for rot in rotations:
+        rc = frozenset(rotate_cells(cells, rot))
+        rs = frozenset(rotate_stars(cells, stars, rot))
+        sig = (rc, rs)
+        if sig not in seen:
+            seen.add(sig)
+            unique.append(rot)
+    return unique
+
+
+class ItemDef(BaseModel):
+    """Static definition of an item or bag."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    cost: int
+    sell_value: int
+    rarity: str
+    tags: tuple[str, ...]
+    cells: tuple[Coord, ...]
+    stars: tuple[StarOffset, ...] = ()
+    base_power: float
+    is_bag: bool = False
+    bag_bonus_tags: tuple[str, ...] = ()
+    bag_bonus_value: float = 0.0
+
+
+class RecipeDef(BaseModel):
+    """Static 2-item crafting recipe definition."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    ingredients: tuple[str, str]
+    result_id: str
+    craft_bonus: float = 12.0
+    requires_adjacency: bool = True
+
+
+class PlacedItem(BaseModel):
+    """An item instance placed on the board."""
+
+    model_config = ConfigDict(frozen=True)
+
+    instance_id: str
+    item_id: str
+    origin: Coord
+    rotation: Rotation = 0
+
+    def occupied_cells(self, item_def: ItemDef) -> tuple[Coord, ...]:
+        """Return absolute board coordinates occupied by this placed item."""
+        return tuple(
+            Coord(row=self.origin.row + c.row, col=self.origin.col + c.col)
+            for c in rotate_cells(item_def.cells, self.rotation)
+        )
+
+    def star_cells(self, item_def: ItemDef) -> list[tuple[Coord, StarOffset]]:
+        """Return absolute board coordinates and metadata for this item's stars."""
+        return [
+            (Coord(row=self.origin.row + s.row, col=self.origin.col + s.col), s)
+            for s in rotate_stars(item_def.cells, item_def.stars, self.rotation)
+        ]
+
+
+class ShopOffer(BaseModel):
+    """A single shop slot offer."""
+
+    model_config = ConfigDict(frozen=True)
+
+    slot_index: int
+    item_id: str | None = None
+    cost: int | None = None
+    on_sale: bool = False
+    locked: bool = False
+    confidence: float = 0.0
+
+
+class ScreenState(str, Enum):
+    """Recognized game screen states."""
+
+    HOME = "HOME"
+    HERO_SELECT = "HERO_SELECT"
+    SHOP = "SHOP"
+    BATTLE = "BATTLE"
+    POST_BATTLE = "POST_BATTLE"
+    MATCH_END = "MATCH_END"
+    POPUP = "POPUP"
+    UNKNOWN = "UNKNOWN"
+
+
+class GridState(BaseModel):
+    """Current state of the backpack grid and storage."""
+
+    rows: int = 7
+    cols: int = 9
+    unlocked_mask: list[list[bool]]
+    bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] = Field(default_factory=dict)
+    placed_items: list[PlacedItem] = Field(default_factory=list)
+    storage_items: list[str] = Field(default_factory=list)
+
+
+class GameState(BaseModel):
+    """Full observed game state."""
+
+    screen: ScreenState
+    round_num: int | None = None
+    gold: int | None = None
+    lives: int | None = None
+    trophies: int | None = None
+    grid: GridState
+    shop_offers: list[ShopOffer] = Field(default_factory=list)
+
+
+class PlacementSolution(BaseModel):
+    """Output from the OR-Tools backpack placement solver."""
+
+    status: str
+    objective_value: float
+    placements: list[PlacedItem]
+    unplaced_instance_ids: list[str]
+    active_star_hits: int
+    craft_pairs: list[tuple[str, str]]
+    solve_ms: float
+
+
+class MoveOp(BaseModel):
+    """Executable UI operation produced by the action planner."""
+
+    model_config = ConfigDict(frozen=True)
+
+    kind: Literal[
+        "buy",
+        "sell",
+        "move_to_storage",
+        "move_from_storage",
+        "move_on_board",
+        "reroll",
+        "lock",
+        "fight",
+    ]
+    item_id: str | None = None
+    src_cell: Coord | None = None
+    dst_cell: Coord | None = None
+    rotation_steps: int = 0
+    slot_index: int | None = None

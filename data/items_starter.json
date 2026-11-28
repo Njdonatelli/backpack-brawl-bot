@@ -1,0 +1,237 @@
+{
+  "starter_seed": true,
+  "items": [
+    {
+      "id": "wooden_sword",
+      "name": "Wooden Sword",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["weapon", "melee"],
+      "cells": [{"row": 0, "col": 0}, {"row": 1, "col": 0}],
+      "stars": [{"row": 0, "col": 1, "tag_filter": ["weapon"], "bonus": 2.0}],
+      "base_power": 5.0
+    },
+    {
+      "id": "iron_dagger",
+      "name": "Iron Dagger",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["weapon", "melee", "fast"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [],
+      "base_power": 3.5
+    },
+    {
+      "id": "whetstone",
+      "name": "Whetstone",
+      "cost": 4,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["accessory", "craft"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [
+        {"row": -1, "col": 0, "tag_filter": ["weapon"], "bonus": 3.0},
+        {"row": 1, "col": 0, "tag_filter": ["weapon"], "bonus": 3.0},
+        {"row": 0, "col": -1, "tag_filter": ["weapon"], "bonus": 3.0},
+        {"row": 0, "col": 1, "tag_filter": ["weapon"], "bonus": 3.0}
+      ],
+      "base_power": 1.0
+    },
+    {
+      "id": "wooden_buckler",
+      "name": "Wooden Buckler",
+      "cost": 4,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["armor", "shield"],
+      "cells": [
+        {"row": 0, "col": 0}, {"row": 0, "col": 1},
+        {"row": 1, "col": 0}, {"row": 1, "col": 1}
+      ],
+      "stars": [],
+      "base_power": 6.0
+    },
+    {
+      "id": "leather_cap",
+      "name": "Leather Cap",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["armor"],
+      "cells": [{"row": 0, "col": 0}, {"row": 0, "col": 1}],
+      "stars": [],
+      "base_power": 4.0
+    },
+    {
+      "id": "healing_herb",
+      "name": "Healing Herb",
+      "cost": 2,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["food", "nature", "potion_ingredient"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [{"row": 0, "col": 1, "tag_filter": ["food"], "bonus": 1.5}],
+      "base_power": 2.5
+    },
+    {
+      "id": "red_apple",
+      "name": "Red Apple",
+      "cost": 2,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["food", "fruit"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [],
+      "base_power": 2.5
+    },
+    {
+      "id": "empty_flask",
+      "name": "Empty Flask",
+      "cost": 2,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["potion_ingredient", "accessory"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [],
+      "base_power": 1.0
+    },
+    {
+      "id": "hunters_bow",
+      "name": "Hunter's Bow",
+      "cost": 6,
+      "sell_value": 3,
+      "rarity": "uncommon",
+      "tags": ["weapon", "ranged"],
+      "cells": [{"row": 0, "col": 0}, {"row": 1, "col": 0}, {"row": 2, "col": 0}],
+      "stars": [
+        {"row": 1, "col": 1, "tag_filter": ["accessory", "nature"], "bonus": 3.0}
+      ],
+      "base_power": 7.5
+    },
+    {
+      "id": "rusty_axe",
+      "name": "Rusty Axe",
+      "cost": 5,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["weapon", "melee"],
+      "cells": [
+        {"row": 0, "col": 0}, {"row": 0, "col": 1},
+        {"row": 1, "col": 0}
+      ],
+      "stars": [{"row": 1, "col": 1, "tag_filter": ["weapon"], "bonus": 2.5}],
+      "base_power": 6.5
+    },
+    {
+      "id": "mana_crystal",
+      "name": "Mana Crystal",
+      "cost": 4,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["magic", "accessory"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [
+        {"row": -1, "col": 0, "tag_filter": ["magic", "weapon"], "bonus": 2.5},
+        {"row": 1, "col": 0, "tag_filter": ["magic", "weapon"], "bonus": 2.5}
+      ],
+      "base_power": 3.0
+    },
+    {
+      "id": "apprentice_wand",
+      "name": "Apprentice Wand",
+      "cost": 5,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["weapon", "magic"],
+      "cells": [{"row": 0, "col": 0}, {"row": 0, "col": 1}],
+      "stars": [{"row": 0, "col": 2, "tag_filter": ["magic"], "bonus": 3.0}],
+      "base_power": 5.5
+    },
+    {
+      "id": "spice_pouch",
+      "name": "Spice Pouch",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["food", "accessory"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [
+        {"row": 0, "col": -1, "tag_filter": ["food"], "bonus": 2.0},
+        {"row": 0, "col": 1, "tag_filter": ["food"], "bonus": 2.0}
+      ],
+      "base_power": 2.0
+    },
+    {
+      "id": "torch",
+      "name": "Torch",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["weapon", "fire"],
+      "cells": [{"row": 0, "col": 0}, {"row": 1, "col": 0}],
+      "stars": [{"row": 0, "col": -1, "tag_filter": ["fire", "weapon"], "bonus": 2.0}],
+      "base_power": 4.5
+    },
+    {
+      "id": "leather_bag",
+      "name": "Leather Bag",
+      "cost": 4,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["bag"],
+      "cells": [
+        {"row": 0, "col": 0}, {"row": 0, "col": 1},
+        {"row": 1, "col": 0}, {"row": 1, "col": 1}
+      ],
+      "stars": [],
+      "base_power": 1.0,
+      "is_bag": true,
+      "bag_bonus_tags": ["weapon", "armor"],
+      "bag_bonus_value": 1.0
+    },
+    {
+      "id": "fanny_pack",
+      "name": "Fanny Pack",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["bag"],
+      "cells": [{"row": 0, "col": 0}, {"row": 0, "col": 1}],
+      "stars": [],
+      "base_power": 1.0,
+      "is_bag": true,
+      "bag_bonus_tags": ["fast", "accessory"],
+      "bag_bonus_value": 1.5
+    },
+    {
+      "id": "herb_satchel",
+      "name": "Herb Satchel",
+      "cost": 4,
+      "sell_value": 2,
+      "rarity": "uncommon",
+      "tags": ["bag", "nature"],
+      "cells": [
+        {"row": 0, "col": 0}, {"row": 0, "col": 1},
+        {"row": 1, "col": 0}
+      ],
+      "stars": [],
+      "base_power": 1.0,
+      "is_bag": true,
+      "bag_bonus_tags": ["food", "nature"],
+      "bag_bonus_value": 2.0
+    },
+    {
+      "id": "stamina_potion",
+      "name": "Stamina Potion",
+      "cost": 5,
+      "sell_value": 2,
+      "rarity": "uncommon",
+      "tags": ["potion", "food"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [],
+      "base_power": 6.0
+    }
+  ]
+}
