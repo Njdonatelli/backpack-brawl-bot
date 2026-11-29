@@ -128,17 +128,23 @@ class MaaAdbController:
         y1: int,
         x2: int,
         y2: int,
-        duration_ms: int = 300,
+        duration_ms: int = 450,
     ) -> bool:
-        """Drag from (x1, y1) to (x2, y2)."""
-        job = self.raw_controller.post_swipe(
-            int(x1),
-            int(y1),
-            int(x2),
-            int(y2),
-            int(duration_ms),
-        ).wait()
-        return bool(job.succeeded)
+        """Smooth hold-drag-hold gesture from (x1, y1) to (x2, y2) for Unity snapping."""
+        ctrl = self.raw_controller
+        if not ctrl.post_touch_down(int(x1), int(y1), contact=0).wait().succeeded:
+            job = ctrl.post_swipe(int(x1), int(y1), int(x2), int(y2), int(duration_ms)).wait()
+            return bool(job.succeeded)
+        time.sleep(0.08)
+        steps = 8
+        step_sleep = max(0.02, duration_ms / 1000.0 / steps)
+        for i in range(1, steps + 1):
+            nx = int(x1 + (x2 - x1) * i / steps)
+            ny = int(y1 + (y2 - y1) * i / steps)
+            ctrl.post_touch_move(nx, ny, contact=0).wait()
+            time.sleep(step_sleep)
+        time.sleep(0.15)
+        return bool(ctrl.post_touch_up(contact=0).wait().succeeded)
 
     def drag_and_rotate(
         self,

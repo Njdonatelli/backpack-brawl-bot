@@ -167,6 +167,7 @@ class ShopOffer(BaseModel):
     on_sale: bool = False
     locked: bool = False
     confidence: float = 0.0
+    drag_xy: tuple[int, int] | None = None
 
 
 class ScreenState(str, Enum):
@@ -177,6 +178,7 @@ class ScreenState(str, Enum):
     SHOP = "SHOP"
     BATTLE = "BATTLE"
     POST_BATTLE = "POST_BATTLE"
+    RELIC_SELECT = "RELIC_SELECT"
     MATCH_END = "MATCH_END"
     POPUP = "POPUP"
     UNKNOWN = "UNKNOWN"

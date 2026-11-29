@@ -156,3 +156,92 @@ def test_iterative_shop_loop_buys_into_storage_and_solves() -> None:
     assert summary["ops_count"] >= 2
     assert any(g["op"] == "drag" for g in ctrl.gesture_log)
     assert any(g["op"] == "click" for g in ctrl.gesture_log)
+
+
+def test_unknown_screen_ocr_recovery_and_match_completion(tmp_path: Path) -> None:
+    import numpy as np
+
+    from backpack_brawl_bot.automation.runner import _handle_unknown_screen
+    from backpack_brawl_bot.vision.ocr import OcrBox
+
+    cal = load_calibration()
+    ctrl = DryRunController()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _MockOcr:
+        def detect_boxes(
+            self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)
+        ) -> list[OcrBox]:
+            del image, offset_xy
+            return [
+                OcrBox(text="Victory!", score=0.99, x=200, y=200, w=200, h=60),
+                OcrBox(text="Claim", score=0.98, x=260, y=1300, w=200, h=80),
+            ]
+
+        def __call__(self, crop: np.ndarray) -> str:
+            del crop
+            return ""
+
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_MockOcr())
+    act, is_end, texts = _handle_unknown_screen(frame, rec, ctrl, idle_polls=1)
+    assert act == "ocr_tap:Claim"
+    assert is_end is True
+    assert texts == ["Victory!", "Claim"]
+    assert ctrl.gesture_log[-1] == {"op": "click", "x": 360, "y": 1340}
+
+    class _CloudOcr(_MockOcr):
+        def detect_boxes(
+            self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)
+        ) -> list[OcrBox]:
+            del image, offset_xy
+            return [
+                OcrBox(text="Choose Progress", score=0.99, x=200, y=200, w=200, h=60),
+                OcrBox(text="Get from Cloud", score=0.98, x=150, y=1000, w=200, h=80),
+            ]
+
+    rec_cloud = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_CloudOcr())
+    act_c, is_end_c, texts_c = _handle_unknown_screen(frame, rec_cloud, ctrl, idle_polls=1)
+    assert act_c == "cloud_sync:Get from Cloud"
+    assert is_end_c is False
+    assert "Get from Cloud" in texts_c
+
+    class _LoadOcr(_MockOcr):
+        def detect_boxes(
+            self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)
+        ) -> list[OcrBox]:
+            del image, offset_xy
+            return [OcrBox(text="Loading...", score=0.99, x=200, y=800, w=200, h=60)]
+
+    rec_load = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_LoadOcr())
+    act_l, is_end_l, _ = _handle_unknown_screen(frame, rec_load, ctrl, idle_polls=1)
+    assert act_l == "loading_wait"
+    assert is_end_l is False
+
+
+def test_footprint_center_and_popup_priority() -> None:
+    import numpy as np
+
+    from backpack_brawl_bot.automation.actions import _footprint_center
+    from backpack_brawl_bot.models import Coord, ScreenState, load_catalog
+
+    cal = load_calibration()
+    cat = load_catalog()
+    # wooden_sword is 1x2 vertical at rotation=0 -> midpoint between (2,4) and (3,4)
+    sword = cat.get_item("wooden_sword")
+    cx, cy = _footprint_center(cal, Coord(row=2, col=4), sword, rotation=0)
+    assert (cx, cy) == (540, 1620)
+
+    # classify_screen prioritizes POPUP over SHOP when both match above threshold
+    img = np.zeros((240, 180, 3), dtype=np.uint8)
+    img[20:60, 20:80] = (0, 200, 100)
+    img[100:140, 40:120] = (200, 120, 40)
+    tmpls = TemplateLibrary(
+        screens={
+            "shop": img[20:60, 20:80].copy(),
+            "popup": img[100:140, 40:120].copy(),
+        }
+    )
+    rec = BoardRecognizer(cal=cal, templates=tmpls)
+    screen, score = rec.classify_screen(img)
+    assert screen == ScreenState.POPUP
+    assert score >= 0.99

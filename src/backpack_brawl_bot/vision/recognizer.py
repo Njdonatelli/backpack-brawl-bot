@@ -105,9 +105,15 @@ class BoardRecognizer:
         if not self.templates.screens:
             return ScreenState.UNKNOWN, 0.0
 
-        best_name, best_score = _match_best(
-            image, self.templates.screens, scale=self._scale_factors(image)
-        )
+        scale = self._scale_factors(image)
+        # Prioritize POPUP over SHOP since dimmed shop Fight! remains visible behind modals.
+        popup_tmpl = self.templates.screens.get("popup")
+        if popup_tmpl is not None:
+            _, popup_score = _match_best(image, {"popup": popup_tmpl}, scale=scale)
+            if popup_score >= self.screen_threshold:
+                return ScreenState.POPUP, popup_score
+
+        best_name, best_score = _match_best(image, self.templates.screens, scale=scale)
         if best_name is None or best_score < self.screen_threshold:
             return ScreenState.UNKNOWN, best_score
 
@@ -189,8 +195,91 @@ class BoardRecognizer:
             mask.append(row_mask)
         return mask
 
+    def detect_occupied_cells(
+        self,
+        image: np.ndarray,
+        unlocked_mask: list[list[bool]],
+        std_threshold: float = 21.0,
+    ) -> set[Coord]:
+        """Return unlocked cells whose inner patch std-dev indicates an item is present."""
+        height, width = image.shape[:2]
+        scaled = self.cal.scale_to(height, width)
+        occupied: set[Coord] = set()
+        for r, row_mask in enumerate(unlocked_mask):
+            for c, is_unlocked in enumerate(row_mask):
+                if not is_unlocked:
+                    continue
+                x, y, w, h = scaled.cell_rect(r, c)
+                mx = max(2, int(w * 0.22))
+                my = max(2, int(h * 0.22))
+                patch = _crop_roi(image, (x + mx, y + my, max(1, w - 2 * mx), max(1, h - 2 * my)))
+                if patch.size > 0 and float(patch.std()) >= std_threshold:
+                    occupied.add(Coord(row=r, col=c))
+        return occupied
+
+    def detect_live_shop_offers(self, image: np.ndarray) -> list[ShopOffer]:
+        """Detect shop offers dynamically from coin OCR boxes in the shop table."""
+        detect_boxes = getattr(self.ocr_fn, "detect_boxes", None)
+        if detect_boxes is None:
+            return []
+
+        height, width = image.shape[:2]
+        sx, sy = self._scale_factors(image)
+        bx = max(0, int(40 * sx))
+        by = max(0, int(330 * sy))
+        bw = max(1, min(width - bx, int(1000 * sx)))
+        bh = max(1, min(height - by, int(745 * sy)))
+        band = _crop_roi(image, (bx, by, bw, bh))
+        boxes = detect_boxes(band, offset_xy=(bx, by))
+        if not boxes:
+            return []
+
+        coin_boxes = [
+            b
+            for b in boxes
+            if b.text.isdigit() and 1 <= int(b.text) <= 30 and b.score >= 0.75
+        ]
+        sale_boxes = [b for b in boxes if "sale" in b.text.lower()]
+        row_bucket = max(1, int(220 * sy))
+        coin_boxes.sort(key=lambda b: (b.cy // row_bucket, b.cx))
+
+        offers: list[ShopOffer] = []
+        win_w = max(1, int(240 * sx))
+        win_h = max(1, int(260 * sy))
+        for idx, cb in enumerate(coin_boxes):
+            cost = int(cb.text)
+            on_sale = any(
+                abs(sb.cx - cb.cx) < 60 * sx and 0 < sb.cy - cb.cy < 70 * sy
+                for sb in sale_boxes
+            )
+            drag_x = min(width - 10, max(10, int(cb.cx + 45 * sx)))
+            drag_y = min(height - 10, max(10, int(cb.cy + 95 * sy)))
+            crop = _crop_roi(image, (drag_x - win_w // 2, drag_y - win_h // 2, win_w, win_h))
+            best_name, best_score = _match_best(crop, self.templates.items, scale=(sx, sy))
+            item_id = (
+                best_name
+                if best_name is not None and best_score >= self.item_threshold
+                else None
+            )
+            offers.append(
+                ShopOffer(
+                    slot_index=idx,
+                    item_id=item_id,
+                    cost=cost,
+                    on_sale=on_sale,
+                    confidence=best_score,
+                    drag_xy=(drag_x, drag_y),
+                )
+            )
+        return offers
+
     def parse_shop(self, image: np.ndarray) -> list[ShopOffer]:
-        """Match each calibrated shop slot against `templates.items` and parse cost."""
+        """Match shop offers via dynamic coin OCR when available, else fixed ROIs."""
+        if hasattr(self.ocr_fn, "detect_boxes"):
+            live_offers = self.detect_live_shop_offers(image)
+            if live_offers:
+                return live_offers
+
         height, width = image.shape[:2]
         scaled = self.cal.scale_to(height, width)
         offers: list[ShopOffer] = []

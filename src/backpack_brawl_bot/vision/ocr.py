@@ -1,13 +1,36 @@
-"""Pluggable OCR helpers for Backpack Brawl HUD and shop price crops."""
+"""Pluggable OCR helpers for Backpack Brawl HUD, shop coins, and modal buttons."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+
+
+@dataclass(frozen=True)
+class OcrBox:
+    """Single OCR detection with text, confidence, and pixel bounding box."""
+
+    text: str
+    score: float
+    x: int
+    y: int
+    w: int
+    h: int
+
+    @property
+    def cx(self) -> int:
+        """Horizontal center in pixels."""
+        return self.x + self.w // 2
+
+    @property
+    def cy(self) -> int:
+        """Vertical center in pixels."""
+        return self.y + self.h // 2
 
 
 def preprocess_hud_crop(crop: np.ndarray, scale: int = 3) -> np.ndarray:
@@ -107,8 +130,83 @@ class MaaOcrCallable:
         return str(getattr(best, "text", "") or "")
 
 
-def build_default_ocr(templates_dir: Path | None = None) -> Callable[[np.ndarray], str] | None:
+_RAPID_SINGLETON: Any = None
+
+
+def _get_rapid_ocr() -> Any:
+    """Return a lazily initialized process-wide RapidOCR instance."""
+    global _RAPID_SINGLETON
+    if _RAPID_SINGLETON is None:
+        from rapidocr import RapidOCR
+
+        _RAPID_SINGLETON = RapidOCR()
+    return _RAPID_SINGLETON
+
+
+class RapidOcrEngine:
+    """Local ONNX PP-OCR engine supporting both HUD crops and full-frame box detection."""
+
+    def __init__(self, upscale_small: float = 2.0) -> None:
+        self._upscale_small = upscale_small
+
+    def detect_boxes(self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)) -> list[OcrBox]:
+        """Run OCR on `image` and return bounding boxes offset by `offset_xy`."""
+        if image.size == 0:
+            return []
+        h, w = image.shape[:2]
+        scale = self._upscale_small if min(h, w) < 120 else 1.0
+        inp = (
+            cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            if scale != 1.0
+            else image
+        )
+        res = _get_rapid_ocr()(inp)
+        if res is None or res.txts is None or res.boxes is None:
+            return []
+        scores = res.scores if res.scores is not None else [1.0] * len(res.txts)
+        ox, oy = offset_xy
+        out: list[OcrBox] = []
+        for txt, box, sc in zip(res.txts, res.boxes, scores, strict=False):
+            pts = np.asarray(box, dtype=np.float32)
+            x1 = round(float(pts[:, 0].min()) / scale) + ox
+            y1 = round(float(pts[:, 1].min()) / scale) + oy
+            x2 = round(float(pts[:, 0].max()) / scale) + ox
+            y2 = round(float(pts[:, 1].max()) / scale) + oy
+            out.append(
+                OcrBox(
+                    text=str(txt).strip(),
+                    score=float(sc),
+                    x=x1,
+                    y=y1,
+                    w=max(1, x2 - x1),
+                    h=max(1, y2 - y1),
+                )
+            )
+        return out
+
+    def __call__(self, crop: np.ndarray) -> str:
+        """Recognize text in a cropped HUD or price ROI."""
+        boxes = self.detect_boxes(crop)
+        if not boxes:
+            return ""
+        joined = " ".join(b.text for b in boxes).strip()
+        if joined.lower() == "o":
+            return "0"
+        return joined
+
+
+def build_default_ocr(
+    templates_dir: Path | None = None,
+    prefer_rapidocr: bool = True,
+) -> Callable[[np.ndarray], str] | None:
     """Return the best available local OCR callable, or None if unconfigured."""
+    if prefer_rapidocr:
+        try:
+            import rapidocr  # noqa: F401
+
+            return RapidOcrEngine()
+        except ImportError:
+            pass
     if templates_dir is not None:
         digit_ocr = DigitTemplateOcr.from_dir(templates_dir / "digits")
         if digit_ocr is not None:

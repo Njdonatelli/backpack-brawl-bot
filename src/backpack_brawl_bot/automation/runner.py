@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
+
 from backpack_brawl_bot.automation.actions import (
     BackpackShopTurnAction,
+    _button_center,
     _recognize_game_state,
 )
-from backpack_brawl_bot.automation.controller import DryRunController, MaaAdbController
-from backpack_brawl_bot.automation.maa_pipeline import build_tasker
+from backpack_brawl_bot.automation.controller import (
+    DeviceController,
+    DryRunController,
+    MaaAdbController,
+)
 from backpack_brawl_bot.models import Catalog, ScreenState
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
 
@@ -27,6 +36,116 @@ class RunReport:
     turns_executed: int
     matches_completed: int
     gestures_count: int
+
+
+def _save_preview(frame: np.ndarray, path: Path) -> None:
+    """Save a mobile-safe (<150 KB) 540x1200 JPEG preview."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    small = cv2.resize(frame, (540, 1200), interpolation=cv2.INTER_AREA)
+    cv2.imwrite(str(path), small, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+
+
+def _handle_unknown_screen(
+    frame: np.ndarray,
+    recognizer: BoardRecognizer,
+    ctrl: DeviceController,
+    idle_polls: int,
+) -> tuple[str, bool, list[str]]:
+    """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Relic picks, and modals.
+
+    Returns `(action_taken, is_match_end_signal, ocr_texts)`.
+    """
+    detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
+    if detect_boxes is None:
+        return "none", False, []
+
+    boxes = detect_boxes(frame)
+    texts = [b.text for b in boxes[:12]]
+    if not boxes:
+        if idle_polls >= 6:
+            h, w = frame.shape[:2]
+            ctrl.click(int(w * 0.5), int(h * 0.86))
+            return "tap_neutral_bottom", False, texts
+        return "no_ocr_text", False, texts
+
+    joined = " ".join(b.text.lower() for b in boxes)
+    is_match_end = (
+        any(kw in joined for kw in ("defeat", "victory", "match over", "rewards"))
+        and "next fight" not in joined
+    )
+
+    # 1. Loading / Connecting (no taps)
+    if ("loading" in joined or "connecting" in joined) and not any(
+        kw in joined for kw in ("get from cloud", "continue", "play", "claim")
+    ):
+        return "loading_wait", False, texts
+
+    # 2. Cloud Sync (Choose Progress)
+    if "get from cloud" in joined or ("choose progress" in joined and "cloud" in joined):
+        for b in boxes:
+            if "cloud" in b.text.lower():
+                ctrl.click(b.cx, b.cy)
+                return f"cloud_sync:{b.text}", False, texts
+
+    # 3. Launcher / Off-app recovery
+    if idle_polls >= 4 and any(
+        kw in joined for kw in ("projectivy", "play store", "settings", "search apps")
+    ):
+        ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+        return "relaunch_app", False, texts
+
+    # 4. Relic / Unique choice modal
+    if any(kw in joined for kw in ("relic", "unique", "pick one")) or (
+        "choose" in joined and "progress" not in joined
+    ):
+        h, w = frame.shape[:2]
+        ctrl.click(int(w * 0.50), int(h * 0.50))
+        time.sleep(0.8)
+        for btn_kw in ("select", "confirm", "take", "continue"):
+            for b in boxes:
+                if btn_kw in b.text.lower():
+                    ctrl.click(b.cx, b.cy)
+                    return f"relic_{btn_kw}", False, texts
+        return "relic_center_tap", False, texts
+
+    # 5. Priority OCR buttons (never tap "survival" or real-money prices "$")
+    for kw in (
+        "next fight",
+        "claim",
+        "collect",
+        "finish",
+        "continue",
+        "tap to continue",
+        "confirm",
+        "fight",
+        "play",
+        "done",
+        "next",
+        "ok",
+        "skip",
+        "close",
+        "back",
+        "menu",
+        "home",
+    ):
+        max_len = 22 if kw == "tap to continue" else 18
+        pat = re.compile(rf"\b{re.escape(kw)}\b")
+        for b in boxes:
+            txt = b.text.strip()
+            if (
+                len(txt) <= max_len
+                and "$" not in txt
+                and "survival" not in txt.lower()
+                and pat.search(txt.lower())
+            ):
+                ctrl.click(b.cx, b.cy)
+                return f"ocr_tap:{txt}", is_match_end, texts
+
+    if idle_polls >= 12:
+        h, w = frame.shape[:2]
+        ctrl.click(int(w * 0.5), int(h * 0.15))
+        return "tap_neutral_top", is_match_end, texts
+    return "unmatched_ocr", is_match_end, texts
 
 
 class BotRunner:
@@ -93,7 +212,9 @@ class BotRunner:
                     break
                 continue
 
-            summary = shop_action.execute_turn(state)
+            summary = shop_action.execute_turn(
+                state, frame_shape=(int(frame.shape[0]), int(frame.shape[1]))
+            )
             turns += 1
             self._append_jsonl(
                 log_path,
@@ -115,50 +236,232 @@ class BotRunner:
     def run_live(
         self,
         device_address: str = "emulator-5554",
+        hero: str = "ronan",
         max_matches: int = 1,
-        max_turns: int = 20,
+        max_turns: int = 30,
+        max_idle_polls: int = 45,
+        save_previews_dir: Path | None = None,
+        controller: DeviceController | None = None,
+        poll_delay_s: float = 2.5,
     ) -> RunReport:
-        """Run the bot loop against a live ADB device via MaaFramework Tasker."""
-        ctrl = MaaAdbController(address=device_address)
+        """Run the bot loop against a live ADB device via MaaAdbController."""
+        ctrl: DeviceController = controller or MaaAdbController(address=device_address)
         if not ctrl.connect():
             raise RuntimeError(f"Failed to connect to ADB device {device_address}")
+        ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+        if poll_delay_s > 0:
+            time.sleep(2.0)
 
-        bundle = build_tasker(
-            resource_dir=self._resource_dir,
-            controller=ctrl,
-            recognizer=self._recognizer,
-            catalog=self._catalog,
-            calibration=self._calibration,
-        )
         log_path = self._new_log_path()
         self._append_jsonl(
             log_path,
             {
                 "event": "live_start",
                 "device": device_address,
+                "hero": hero,
                 "max_matches": max_matches,
                 "max_turns": max_turns,
             },
         )
 
-        task_job = bundle.tasker.post_task("RankedEntry")
-        try:
-            task_job.wait()
-        except KeyboardInterrupt:
-            bundle.tasker.post_stop().wait()
-        finally:
-            self._append_jsonl(
-                log_path,
-                {
-                    "event": "live_stop",
-                    "succeeded": bool(task_job.succeeded),
-                },
-            )
+        shop_action = BackpackShopTurnAction(
+            recognizer=self._recognizer,
+            catalog=self._catalog,
+            calibration=self._calibration,
+            controller=ctrl,
+            max_shop_steps=8,
+            settle_delay_s=0.6 if poll_delay_s > 0 else 0.0,
+        )
 
+        turns = 0
+        matches = 0
+        idle_polls = 0
+        gestures = 0
+        match_end_seen = False
+        battle_preview_saved = False
+
+        try:
+            while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
+                frame = ctrl.screencap()
+                fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                cal = self._calibration.scale_to(fh, fw)
+                screen, conf = self._recognizer.classify_screen(frame)
+
+                if screen == ScreenState.HOME:
+                    if turns > 0:
+                        # Distinguish Play (new match -> previous finished) vs Continue (resume).
+                        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        home_boxes = detect_boxes(frame) if detect_boxes is not None else []
+                        home_txt = " ".join(b.text.lower() for b in home_boxes)
+                        has_play_btn = any(
+                            len(b.text.strip()) <= 12 and re.search(r"\bplay\b", b.text.lower())
+                            for b in home_boxes
+                        )
+                        if has_play_btn and "continue" not in home_txt:
+                            matches += 1
+                            if save_previews_dir is not None:
+                                _save_preview(frame, save_previews_dir / "ranked_end.jpg")
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "match_completed_at_home",
+                                    "matches_completed": matches,
+                                    "turns": turns,
+                                },
+                            )
+                            if matches >= max_matches:
+                                break
+                    btn = _button_center(cal, "play_ranked")
+                    if btn is not None:
+                        ctrl.click(*btn)
+                        gestures += 1
+                    idle_polls += 1
+                    self._append_jsonl(
+                        log_path, {"screen": "HOME", "conf": round(conf, 3), "action": "play_ranked"}
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(poll_delay_s)
+
+                elif screen == ScreenState.HERO_SELECT:
+                    hero_btn = _button_center(cal, f"hero_{hero.lower()}")
+                    if hero_btn is not None:
+                        ctrl.click(*hero_btn)
+                        gestures += 1
+                        if poll_delay_s > 0:
+                            time.sleep(0.5)
+                    play_btn = _button_center(cal, "hero_play")
+                    if play_btn is not None:
+                        ctrl.click(*play_btn)
+                        gestures += 1
+                    idle_polls = 0
+                    self._append_jsonl(
+                        log_path,
+                        {"screen": "HERO_SELECT", "conf": round(conf, 3), "hero": hero},
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(poll_delay_s)
+
+                elif screen == ScreenState.SHOP:
+                    state = _recognize_game_state(self._recognizer, frame)
+                    turns += 1
+                    idle_polls = 0
+                    if save_previews_dir is not None:
+                        if turns == 1:
+                            _save_preview(frame, save_previews_dir / "ranked_early.jpg")
+                        elif turns == 4:
+                            _save_preview(frame, save_previews_dir / "ranked_mid.jpg")
+                        else:
+                            _save_preview(frame, save_previews_dir / "ranked_late.jpg")
+                    summary = shop_action.execute_turn(
+                        state, frame_shape=(fh, fw), initial_frame=frame
+                    )
+                    gestures += int(summary.get("ops_count", 0))
+                    self._append_jsonl(
+                        log_path,
+                        {"turn": turns, "mode": "live", "conf": round(conf, 3), **summary},
+                    )
+
+                elif screen == ScreenState.POPUP:
+                    btn = _button_center(cal, "popup_fight")
+                    if btn is not None:
+                        ctrl.click(*btn)
+                        gestures += 1
+                    idle_polls += 1
+                    self._append_jsonl(
+                        log_path, {"screen": "POPUP", "conf": round(conf, 3), "action": "popup_fight"}
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(1.5)
+
+                elif screen == ScreenState.BATTLE:
+                    idle_polls = 0
+                    if save_previews_dir is not None and not battle_preview_saved:
+                        _save_preview(frame, save_previews_dir / "ranked_battle.jpg")
+                        battle_preview_saved = True
+                    self._append_jsonl(log_path, {"screen": "BATTLE", "conf": round(conf, 3)})
+                    if poll_delay_s > 0:
+                        time.sleep(max(2.5, poll_delay_s))
+
+                elif screen == ScreenState.POST_BATTLE:
+                    btn = _button_center(cal, "next_round")
+                    if btn is not None:
+                        ctrl.click(*btn)
+                        gestures += 1
+                    idle_polls = 0
+                    self._append_jsonl(
+                        log_path,
+                        {"screen": "POST_BATTLE", "conf": round(conf, 3), "action": "next_round"},
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(poll_delay_s)
+
+                elif screen == ScreenState.MATCH_END:
+                    matches += 1
+                    match_end_seen = True
+                    if save_previews_dir is not None:
+                        _save_preview(frame, save_previews_dir / "ranked_end.jpg")
+                    btn = _button_center(cal, "continue") or _button_center(cal, "claim")
+                    if btn is not None:
+                        ctrl.click(*btn)
+                        gestures += 1
+                    self._append_jsonl(
+                        log_path,
+                        {
+                            "screen": "MATCH_END",
+                            "conf": round(conf, 3),
+                            "matches_completed": matches,
+                        },
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(poll_delay_s)
+
+                else:
+                    act, is_end, ocr_texts = _handle_unknown_screen(
+                        frame, self._recognizer, ctrl, idle_polls + 1
+                    )
+                    if act == "loading_wait":
+                        idle_polls = min(idle_polls + 1, 2)
+                    else:
+                        idle_polls += 1
+                    if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync")):
+                        gestures += 1
+                    if is_end and not match_end_seen:
+                        match_end_seen = True
+                        if save_previews_dir is not None:
+                            _save_preview(frame, save_previews_dir / "ranked_end.jpg")
+                    Path("captures").mkdir(parents=True, exist_ok=True)
+                    cv2.imwrite("captures/unknown_latest.png", frame)
+                    if idle_polls in (1, 5, 10, 15):
+                        cv2.imwrite(f"captures/unknown_{idle_polls}.png", frame)
+                    self._append_jsonl(
+                        log_path,
+                        {
+                            "screen": "UNKNOWN",
+                            "conf": round(conf, 3),
+                            "idle_polls": idle_polls,
+                            "action": act,
+                            "is_match_end": is_end,
+                            "ocr_texts": ocr_texts,
+                        },
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(poll_delay_s)
+        except KeyboardInterrupt:
+            self._append_jsonl(log_path, {"event": "keyboard_interrupt", "turns": turns})
+
+        self._append_jsonl(
+            log_path,
+            {
+                "event": "live_stop",
+                "turns_executed": turns,
+                "matches_completed": matches,
+                "gestures_count": gestures,
+            },
+        )
         return RunReport(
             mode="live",
             log_path=log_path,
-            turns_executed=0,
-            matches_completed=0,
-            gestures_count=0,
+            turns_executed=turns,
+            matches_completed=matches,
+            gestures_count=gestures,
         )

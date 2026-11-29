@@ -13,6 +13,8 @@ from backpack_brawl_bot.vision.calibration import (
 from backpack_brawl_bot.vision.ocr import (
     DigitTemplateOcr,
     MaaOcrCallable,
+    OcrBox,
+    RapidOcrEngine,
     build_default_ocr,
     preprocess_hud_crop,
 )
@@ -29,6 +31,8 @@ __all__ = [
     "CalibrationConfig",
     "DigitTemplateOcr",
     "MaaOcrCallable",
+    "OcrBox",
+    "RapidOcrEngine",
     "RectROI",
     "ResolutionConfig",
     "TemplateLibrary",

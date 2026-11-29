@@ -186,10 +186,12 @@ def solve_demo(
 @app.command()
 def run(
     device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    hero: Annotated[str, typer.Option("--hero", help="Hero to select in Ranked mode.")] = "ronan",
     live: Annotated[bool, typer.Option("--live/--dry-run", help="Run against live ADB or dry-run.")] = False,
     max_matches: Annotated[int, typer.Option("--max-matches", help="Maximum matches to run.")] = 1,
-    max_turns: Annotated[int, typer.Option("--max-turns", help="Maximum turns per run.")] = 20,
+    max_turns: Annotated[int, typer.Option("--max-turns", help="Maximum turns per run.")] = 30,
     frames_dir: Annotated[Path | None, typer.Option("--frames-dir", help="Optional directory of PNG frames for dry-run.")] = None,
+    previews_dir: Annotated[Path | None, typer.Option("--previews-dir", help="Optional directory for compressed (<150 KB) JPEG previews.")] = None,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Run the Backpack Brawl Bot loop (defaults to --dry-run)."""
@@ -208,8 +210,10 @@ def run(
     if live:
         report = runner.run_live(
             device_address=device,
+            hero=hero,
             max_matches=max_matches,
             max_turns=max_turns,
+            save_previews_dir=previews_dir,
         )
     else:
         frames: list[np.ndarray] = []

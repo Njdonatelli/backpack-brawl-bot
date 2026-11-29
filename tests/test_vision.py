@@ -7,7 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from backpack_brawl_bot.models.schemas import ScreenState
+from backpack_brawl_bot.models.schemas import Coord, ScreenState
 from backpack_brawl_bot.vision import (
     BoardRecognizer,
     TemplateLibrary,
@@ -198,3 +198,40 @@ def test_unlocked_mask_and_rotated_multicell_nms(tmp_path: Path) -> None:
     bin_crop = preprocess_hud_crop(canvas, scale=2)
     assert bin_crop.shape == (80, 160)
     assert DigitTemplateOcr({})(canvas) == ""
+
+
+def test_detect_occupied_cells_and_dynamic_shop_coins() -> None:
+    from backpack_brawl_bot.vision.ocr import OcrBox
+
+    cal = load_calibration()
+    img = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+    unlocked = [[False] * 9 for _ in range(6)]
+    unlocked[2][2] = True
+    unlocked[2][3] = True
+    # Draw high-contrast item in (2, 3), leave (2, 2) uniform empty
+    _draw_sword_icon(img, cal.cell_rect(2, 3))
+
+    class _MockOcr:
+        def detect_boxes(
+            self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)
+        ) -> list[OcrBox]:
+            del image, offset_xy
+            return [
+                OcrBox(text="4", score=0.99, x=220, y=400, w=40, h=40),
+                OcrBox(text="2", score=0.98, x=830, y=780, w=40, h=40),
+                OcrBox(text="SALE", score=0.97, x=832, y=820, w=50, h=20),
+            ]
+
+        def __call__(self, crop: np.ndarray) -> str:
+            del crop
+            return ""
+
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_MockOcr())
+    occ = rec.detect_occupied_cells(img, unlocked)
+    assert Coord(row=2, col=3) in occ
+    assert Coord(row=2, col=2) not in occ
+
+    offers = rec.parse_shop(img)
+    assert len(offers) == 2
+    assert offers[0].cost == 4 and offers[0].on_sale is False and offers[0].drag_xy is not None
+    assert offers[1].cost == 2 and offers[1].on_sale is True and offers[1].drag_xy is not None
