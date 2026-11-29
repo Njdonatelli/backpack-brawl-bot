@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from backpack_brawl_bot.models.catalog import Catalog
-from backpack_brawl_bot.models.schemas import GameState, MoveOp
+from backpack_brawl_bot.models.schemas import GameState, HeroDef, MoveOp
 from backpack_brawl_bot.solver.placement import PlacementSolver
+from backpack_brawl_bot.solver.stats import compute_board_stats
 
 
 @dataclass(frozen=True)
@@ -19,7 +20,7 @@ class ShopAction:
 
 
 class ShopPolicy:
-    """Evaluates shop offers against gold, recipes, bags, and placement synergy."""
+    """Evaluates shop offers against gold, recipes, bags, stamina, and placement synergy."""
 
     def __init__(
         self,
@@ -33,23 +34,43 @@ class ShopPolicy:
         self,
         state: GameState,
         catalog: Catalog,
+        hero: HeroDef | None = None,
+        stamina_overdraft_penalty: float = 18.0,
     ) -> list[ShopAction]:
         """Return ranked MoveOps with reasoning strings for the current shop."""
         gold = state.gold if state.gold is not None else 0
         round_num = state.round_num if state.round_num is not None else 1
+        stamina_regen = hero.stamina_regen if hero is not None else None
 
         owned_ids: set[str] = {p.item_id for p in state.grid.placed_items}
         owned_ids.update(state.grid.storage_items)
 
-        baseline = self.solver.solve(state.grid, catalog)
+        baseline = self.solver.solve(
+            state.grid,
+            catalog,
+            stamina_regen=stamina_regen,
+            stamina_overdraft_penalty=stamina_overdraft_penalty,
+        )
+        board_stats = compute_board_stats(state.grid, catalog, hero=hero, solution=baseline)
+
         buy_candidates: list[ShopAction] = []
         lock_candidates: list[ShopAction] = []
+        sell_candidates: list[ShopAction] = []
+
+        best_offer_density = 0.0
+        best_offer_id: str | None = None
 
         for offer in state.shop_offers:
             if offer.item_id is None or offer.item_id not in catalog.items:
                 continue
             item_def = catalog.get_item(offer.item_id)
             cost = offer.cost if offer.cost is not None else item_def.cost
+
+            if not item_def.is_bag:
+                offer_density = item_def.base_power / max(1, len(item_def.cells))
+                if offer_density > best_offer_density:
+                    best_offer_density = offer_density
+                    best_offer_id = offer.item_id
 
             reasons: list[str] = []
             score = item_def.base_power
@@ -77,6 +98,8 @@ class ShopPolicy:
                     state.grid,
                     catalog,
                     extra_items=[(f"shop_{offer.slot_index}_{offer.item_id}", offer.item_id)],
+                    stamina_regen=stamina_regen,
+                    stamina_overdraft_penalty=stamina_overdraft_penalty,
                 )
                 delta = candidate_sol.objective_value - baseline.objective_value
                 if delta > 0:
@@ -118,11 +141,64 @@ class ShopPolicy:
                     )
                 )
 
+        # Recommend selling the weakest non-recipe item when board is full/near-full.
+        if state.grid.placed_items and board_stats.cell_utilization >= 0.8:
+            protected_ids: set[str] = set()
+            for recipe in catalog.recipes.values():
+                ing_a, ing_b = recipe.ingredients
+                if ing_a in owned_ids and ing_b in owned_ids:
+                    protected_ids.add(ing_a)
+                    protected_ids.add(ing_b)
+
+            weakest_item = None
+            weakest_density = float("inf")
+            for placed in state.grid.placed_items:
+                if placed.item_id not in catalog.items or placed.item_id in protected_ids:
+                    continue
+                p_def = catalog.get_item(placed.item_id)
+                if p_def.is_bag:
+                    continue
+                density = p_def.base_power / max(1, len(p_def.cells))
+                if board_stats.stamina_starved and p_def.stamina_cost > 0.0:
+                    density -= 1.5
+                if density < weakest_density:
+                    weakest_density = density
+                    weakest_item = (placed, p_def)
+
+            if weakest_item is not None and (
+                best_offer_density >= weakest_density + 1.0
+                or board_stats.cell_utilization >= 0.9
+                or board_stats.stamina_starved
+            ):
+                placed, p_def = weakest_item
+                sell_score = max(1.0, float(p_def.sell_value) + (best_offer_density - weakest_density))
+                upgrade_note = (
+                    f"to make room for {best_offer_id}"
+                    if best_offer_id is not None and best_offer_density > weakest_density
+                    else "board full/near-full"
+                )
+                sell_candidates.append(
+                    ShopAction(
+                        op=MoveOp(
+                            kind="sell",
+                            item_id=placed.item_id,
+                            src_cell=placed.origin,
+                        ),
+                        score=round(sell_score, 2),
+                        reason=(
+                            f"sell weak {placed.item_id} (+{p_def.sell_value}g, "
+                            f"density {weakest_density:.1f}): {upgrade_note}"
+                        ),
+                    )
+                )
+
         buy_candidates.sort(key=lambda a: a.score, reverse=True)
         lock_candidates.sort(key=lambda a: a.score, reverse=True)
+        sell_candidates.sort(key=lambda a: a.score, reverse=True)
 
         actions: list[ShopAction] = []
         actions.extend(buy_candidates)
+        actions.extend(sell_candidates)
         actions.extend(lock_candidates)
 
         if not buy_candidates and gold >= self.reroll_cost:
@@ -148,6 +224,13 @@ def choose_shop_actions(
     state: GameState,
     catalog: Catalog,
     solver: PlacementSolver | None = None,
+    hero: HeroDef | None = None,
+    stamina_overdraft_penalty: float = 18.0,
 ) -> list[ShopAction]:
     """Convenience wrapper for `ShopPolicy.choose_actions`."""
-    return ShopPolicy(solver=solver).choose_actions(state, catalog)
+    return ShopPolicy(solver=solver).choose_actions(
+        state,
+        catalog,
+        hero=hero,
+        stamina_overdraft_penalty=stamina_overdraft_penalty,
+    )

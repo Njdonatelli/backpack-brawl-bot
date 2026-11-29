@@ -108,6 +108,9 @@ class PlacementSolver:
         grid: GridState,
         catalog: Catalog,
         extra_items: list[tuple[str, str]] | None = None,
+        stamina_regen: float | None = None,
+        stamina_overdraft_penalty: float = 18.0,
+        prior_placements: list[PlacedItem] | None = None,
     ) -> PlacementSolution:
         """Solve for optimal non-overlapping placement of owned items."""
         t0 = time.perf_counter()
@@ -146,8 +149,15 @@ class PlacementSolver:
                 solve_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
+        prior_by_id: dict[str, tuple[Coord, Rotation]] = (
+            {p.instance_id: (p.origin, p.rotation) for p in prior_placements}
+            if prior_placements
+            else {}
+        )
+
         model = cp_model.CpModel()
         x_vars: dict[tuple[int, int], cp_model.IntVar] = {}
+        item_placed_exprs: dict[int, list[cp_model.IntVar]] = {}
         cell_coverers: dict[tuple[int, int], list[cp_model.IntVar]] = defaultdict(list)
         item_cell_coverers: dict[tuple[int, int, int], list[cp_model.IntVar]] = defaultdict(list)
         star_placers: dict[tuple[int, int, int, int], list[cp_model.IntVar]] = defaultdict(list)
@@ -156,19 +166,26 @@ class PlacementSolver:
         for i, cands in enumerate(candidates_by_item):
             if not cands:
                 continue
+            inst_id = owned[i][0]
+            prior_pose = prior_by_id.get(inst_id)
             item_vars: list[cp_model.IntVar] = []
             for p_idx, cand in enumerate(cands):
                 var = model.new_bool_var(f"x_{i}_{p_idx}")
                 x_vars[(i, p_idx)] = var
                 item_vars.append(var)
-                if cand.static_score != 0:
-                    obj_terms.append(cand.static_score * var)
+                score_term = cand.static_score
+                # Tiny tie-breaker (+0.01) to prefer keeping prior pose when scores tie.
+                if prior_pose is not None and (cand.origin, cand.rotation) == prior_pose:
+                    score_term += 1
+                if score_term != 0:
+                    obj_terms.append(score_term * var)
                 for cell in cand.cells:
                     cell_coverers[(cell.row, cell.col)].append(var)
                     item_cell_coverers[(i, cell.row, cell.col)].append(var)
                 for s_idx, scell in cand.star_landings.items():
                     star_placers[(i, s_idx, scell.row, scell.col)].append(var)
             model.add_at_most_one(item_vars)
+            item_placed_exprs[i] = item_vars
 
         for coverers in cell_coverers.values():
             if len(coverers) > 1:
@@ -217,8 +234,8 @@ class PlacementSolver:
                     if i == j:
                         continue
                     cvar = model.new_bool_var(f"craft_{recipe.id}_{i}_{j}")
-                    model.add(cvar <= sum(x_vars[(i, p)] for p in range(len(candidates_by_item[i]))))
-                    model.add(cvar <= sum(x_vars[(j, q)] for q in range(len(candidates_by_item[j]))))
+                    model.add(cvar <= sum(item_placed_exprs[i]))
+                    model.add(cvar <= sum(item_placed_exprs[j]))
                     if recipe.requires_adjacency:
                         for p_idx, cand in enumerate(candidates_by_item[i]):
                             adj_occ: list[cp_model.IntVar] = []
@@ -236,11 +253,52 @@ class PlacementSolver:
                     craft_vars.append((i, j, cvar))
                     obj_terms.append(craft_scaled * cvar)
 
+        # Linear stamina overdraft penalty when hero stamina_regen is provided.
+        if stamina_regen is not None and stamina_overdraft_penalty > 0.0:
+            stamina_terms: list[cp_model.LinearExpr] = []
+            max_demand_scaled = 0
+            for i, item_def in enumerate(item_defs):
+                if i not in item_placed_exprs:
+                    continue
+                if item_def.stamina_cost > 0.0 and item_def.cooldown > 0.0:
+                    rate_scaled = round((item_def.stamina_cost / item_def.cooldown) * SCALE)
+                    if rate_scaled > 0:
+                        stamina_terms.append(rate_scaled * sum(item_placed_exprs[i]))
+                        max_demand_scaled += rate_scaled
+
+            regen_scaled = round(max(0.0, stamina_regen) * SCALE)
+            if stamina_terms and max_demand_scaled > regen_scaled:
+                overdraft = model.new_int_var(
+                    0, max_demand_scaled - regen_scaled, "stamina_overdraft"
+                )
+                model.add(overdraft >= sum(stamina_terms) - regen_scaled)
+                penalty_weight = round(stamina_overdraft_penalty)
+                if penalty_weight > 0:
+                    obj_terms.append(-penalty_weight * overdraft)
+
         model.maximize(sum(obj_terms) if obj_terms else 0)
 
-        # Provide a fast greedy non-overlapping hint so CP-SAT has an instant feasible solution.
+        # Warm-start hint: prefer prior_placements first, then greedy non-overlapping.
         hint_used: set[tuple[int, int]] = set()
+        hinted_items: set[int] = set()
+        if prior_by_id:
+            for i, cands in enumerate(candidates_by_item):
+                prior_pose = prior_by_id.get(owned[i][0])
+                if prior_pose is None:
+                    continue
+                for p_idx, cand in enumerate(cands):
+                    if (cand.origin, cand.rotation) == prior_pose and all(
+                        (c.row, c.col) not in hint_used for c in cand.cells
+                    ):
+                        model.add_hint(x_vars[(i, p_idx)], 1)
+                        for c in cand.cells:
+                            hint_used.add((c.row, c.col))
+                        hinted_items.add(i)
+                        break
+
         for i, cands in enumerate(candidates_by_item):
+            if i in hinted_items:
+                continue
             for p_idx, cand in enumerate(cands):
                 if all((c.row, c.col) not in hint_used for c in cand.cells):
                     model.add_hint(x_vars[(i, p_idx)], 1)

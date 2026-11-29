@@ -1,0 +1,808 @@
+"""Full catalog and hero builder merging starter data with unlocked OCR dumps."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from backpack_brawl_bot.models.catalog import Catalog
+from backpack_brawl_bot.models.schemas import (
+    Coord,
+    HeroDef,
+    ItemDef,
+    RecipeDef,
+    StarOffset,
+)
+
+_NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_STAT_TOKEN_RE = re.compile(
+    r"^[+-]?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?%?(?:\s*\(\d+(?:\.\d+)?/s\))?$"
+)
+_LEADING_FLOAT_RE = re.compile(r"^([+-]?\d+(?:\.\d+)?)")
+_EVERY_SEC_RE = re.compile(r"every\s+(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+_HEAL_RE = re.compile(r"heal(?:\s+(?:for|another))?\s+(\d+(?:\.\d+)?)", re.IGNORECASE)
+_GAIN_RE = re.compile(r"gain\s+\+?(\d+(?:\.\d+)?)", re.IGNORECASE)
+_INFLICT_RE = re.compile(r"inflict\s+\+?(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+_RARITY_BASE_COST: dict[str, int] = {
+    "common": 3,
+    "uncommon": 4,
+    "rare": 5,
+    "epic": 7,
+    "legendary": 9,
+    "mythic": 11,
+}
+
+_RARITY_POWER_BONUS: dict[str, float] = {
+    "common": 1.0,
+    "uncommon": 2.0,
+    "rare": 3.0,
+    "epic": 5.0,
+    "legendary": 7.5,
+    "mythic": 10.0,
+}
+
+# Real crafting recipes (ing_a, ing_b, result_id, craft_bonus) registered when all 3 exist.
+_KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
+    # Enoch
+    ("simple_sickle", "harvest_skull", "grim_scythe", 15.0),
+    ("grim_scythe", "ancient_soul", "soulharvester", 18.0),
+    ("harvest_pumpkin", "lantern", "jack_o_lantern", 14.0),
+    ("jack_o_lantern", "black_cat", "cat_o_lantern", 16.0),
+    ("harvest_pumpkin", "graveyard_soil", "pumpkin_patch", 14.0),
+    ("eyeball", "water_potion", "eyeball_vessel", 12.0),
+    ("broom", "ancient_soul", "flying_broomstick", 15.0),
+    ("broom", "harvest_skull", "cemetery_sweeper", 14.0),
+    ("candy_corn", "boo_bar", "trick_or_treat_bucket", 13.0),
+    ("cave_bat", "eyeball", "all_seeing_bat", 14.0),
+    ("cave_bat", "ancient_soul", "haunted_bat", 14.0),
+    ("bat_visor", "vampire_worm", "bloodsucker_s_visage", 15.0),
+    # Ronan
+    ("wooden_buckler", "cactus", "spiked_shield", 14.0),
+    ("training_blade", "whetstone", "hooked_blade", 12.0),
+    ("hooked_blade", "whetstone", "jagged_blade", 14.0),
+    ("jagged_blade", "iron_bar", "champion_s_ripper", 16.0),
+    ("wooden_buckler", "iron_bar", "heater_shield", 13.0),
+    ("heater_shield", "cactus", "thornwall", 16.0),
+    ("leather_armor", "cactus", "spinegrowth_breastplate", 15.0),
+    ("cactus", "water_potion", "prickly_potion", 12.0),
+    ("wooden_sword", "iron_bar", "knight_s_razor", 14.0),
+    # Shared
+    ("wooden_sword", "bronze_bar", "iron_sword", 12.0),
+    ("iron_sword", "whetstone", "fine_sword", 14.0),
+    ("leather_armor", "iron_bar", "chainmail", 14.0),
+    ("dagger", "nightshade", "poison_dagger", 12.0),
+    ("dagger", "fisherman_s_hook", "hooked_dagger", 12.0),
+    ("apple", "nightshade", "poison_apple", 11.0),
+    ("water_potion", "ginseng_root", "health_potion", 11.0),
+    ("health_potion", "water_potion", "strong_health_potion", 14.0),
+    ("water_potion", "nightshade", "poison_potion", 11.0),
+    ("broom", "shovel", "double_ender", 12.0),
+    ("wooden_stick", "rock", "wooden_club", 10.0),
+    ("brown_rat", "mild_cheese", "muck_rat", 11.0),
+    ("brown_rat", "watermelon", "ratomelon", 12.0),
+    ("wooden_buckler", "bronze_bar", "sturdy_targe", 13.0),
+    ("leather_cap", "iron_bar", "bolstered_helmet", 13.0),
+)
+
+
+def slugify_name(name: str) -> str:
+    """Convert a display name into a lowercase underscore item/hero identifier."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def _parse_sum_float(value: str | None, default: float = 0.0) -> float:
+    """Parse values like '105+10', '5.5 +0.5', '0+10', or '120' into their float sum."""
+    if not value:
+        return default
+    cleaned = value.replace(" ", "").strip()
+    if not cleaned:
+        return default
+    parts = cleaned.split("+")
+    total = 0.0
+    parsed_any = False
+    for part in parts:
+        if not part:
+            continue
+        try:
+            total += float(part)
+            parsed_any = True
+        except ValueError:
+            return default
+    return total if parsed_any else default
+
+
+def _parse_rate(value: str | None, default: float = 1.0) -> float:
+    """Parse stamina regen rates like '1.15/s' into a float."""
+    if not value:
+        return default
+    cleaned = value.lower().replace("/s", "").strip()
+    try:
+        return float(cleaned)
+    except ValueError:
+        return default
+
+
+def _parse_percent(value: str | None, default: float = 0.0) -> float:
+    """Parse percentage strings like '+60%', '20%', '80%' into a decimal fraction."""
+    if not value:
+        return default
+    cleaned = value.strip().lstrip("+")
+    is_pct = cleaned.endswith("%")
+    if is_pct:
+        cleaned = cleaned[:-1].strip()
+    try:
+        num = float(cleaned)
+    except ValueError:
+        return default
+    return num / 100.0 if is_pct or abs(num) > 2.0 else num
+
+
+def _parse_stamina_cost(value: str | None, default: float = 0.0) -> float:
+    """Parse stamina cost tokens like '1.27 (0.51/s)', '1 (0.5/s)', or '0'."""
+    if not value:
+        return default
+    match = _LEADING_FLOAT_RE.match(value.strip())
+    if not match:
+        return default
+    try:
+        return max(0.0, float(match.group(1)))
+    except ValueError:
+        return default
+
+
+def _parse_damage_range(value: str | None) -> tuple[float, float]:
+    """Parse damage strings like '6-8' or '10' into (damage_min, damage_max)."""
+    if not value:
+        return 0.0, 0.0
+    cleaned = value.strip().replace("%", "")
+    if "-" in cleaned:
+        parts = cleaned.split("-", 1)
+        try:
+            lo = float(parts[0].strip())
+            hi = float(parts[1].strip())
+            return min(lo, hi), max(lo, hi)
+        except ValueError:
+            return 0.0, 0.0
+    try:
+        val = float(cleaned)
+        return val, val
+    except ValueError:
+        return 0.0, 0.0
+
+
+def _collect_stat_tokens(
+    raw_ocr: list[str],
+    start_idx: int,
+    count: int,
+    max_scan: int = 8,
+) -> list[str]:
+    """Collect `count` stat-like tokens starting at `start_idx`, skipping stray OCR glyphs."""
+    found: list[str] = []
+    end_idx = min(len(raw_ocr), start_idx + max_scan)
+    for idx in range(start_idx, end_idx):
+        tok = raw_ocr[idx].strip()
+        lower = tok.lower()
+        if lower in (
+            "damage",
+            "accuracy",
+            "stamina cost",
+            "cooldown",
+            "critical chance",
+            "critical damage",
+            "level bonus",
+            "next level",
+        ) or lower.startswith(("on ", "every ", "start ", "when ")):
+            break
+        if _STAT_TOKEN_RE.match(tok):
+            found.append(tok)
+            if len(found) == count:
+                break
+    return found
+
+
+def _parse_hero_raw_ocr_tail(raw_ocr: list[str]) -> tuple[float | None, int | None, float | None]:
+    """Extract (sale_chance, lives, xp_bonus) from hero raw_ocr to avoid 2-col shift bugs."""
+    lower_ocr = [tok.strip().lower() for tok in raw_ocr]
+    sale_chance: float | None = None
+    lives: int | None = None
+    xp_bonus: float | None = None
+
+    if "sale chance" not in lower_ocr:
+        return sale_chance, lives, xp_bonus
+
+    idx = lower_ocr.index("sale chance")
+    headers: list[str] = ["sale_chance"]
+    cursor = idx + 1
+    while cursor < len(lower_ocr) and lower_ocr[cursor] in ("lives", "xp bonus"):
+        headers.append(lower_ocr[cursor].replace(" ", "_"))
+        cursor += 1
+
+    values = _collect_stat_tokens(raw_ocr, cursor, len(headers), max_scan=6)
+    for header, val in zip(headers, values, strict=False):
+        if header == "sale_chance":
+            sale_chance = _parse_percent(val, default=0.10)
+        elif header == "lives":
+            try:
+                lives = int(float(val.rstrip("%")))
+            except ValueError:
+                lives = None
+        elif header == "xp_bonus":
+            xp_bonus = _parse_percent(val, default=0.0)
+    return sale_chance, lives, xp_bonus
+
+
+def load_heroes(heroes_path: Path | None = None) -> dict[str, HeroDef]:
+    """Load all playable heroes from `data/unlocked_heroes.json` keyed by lowercase hero id."""
+    repo_root = Path(__file__).resolve().parents[3]
+    resolved_path = heroes_path or (repo_root / "data" / "unlocked_heroes.json")
+    raw_entries: list[dict[str, Any]] = json.loads(resolved_path.read_text(encoding="utf-8"))
+
+    heroes: dict[str, HeroDef] = {}
+    for entry in raw_entries:
+        name = str(entry["name"])
+        hero_id = slugify_name(name)
+        stats: dict[str, Any] = entry.get("stats") or {}
+        raw_ocr: list[str] = [str(x) for x in (entry.get("raw_ocr") or [])]
+
+        ocr_sale, ocr_lives, ocr_xp = _parse_hero_raw_ocr_tail(raw_ocr)
+
+        sale_chance = (
+            ocr_sale
+            if ocr_sale is not None
+            else _parse_percent(stats.get("sale_chance"), default=0.10)
+        )
+        if ocr_lives is not None:
+            lives = ocr_lives
+        elif stats.get("lives") is not None:
+            lives = int(_parse_sum_float(str(stats["lives"]), default=5.0))
+        else:
+            lives = 5
+
+        xp_bonus = (
+            ocr_xp
+            if ocr_xp is not None
+            else _parse_percent(stats.get("xp_bonus"), default=0.0)
+        )
+
+        heroes[hero_id] = HeroDef(
+            id=hero_id,
+            name=name,
+            owned=bool(entry.get("owned", True)),
+            rating=int(entry.get("rating") or 0),
+            level=int(entry.get("level") or 1),
+            title=str(entry.get("title") or ""),
+            health=_parse_sum_float(stats.get("health"), default=100.0),
+            armor=_parse_sum_float(stats.get("armor"), default=0.0),
+            stamina=_parse_sum_float(stats.get("stamina"), default=5.0),
+            stamina_regen=_parse_rate(stats.get("stamina_regen"), default=1.0),
+            crit_damage=_parse_percent(stats.get("critical_damage"), default=0.5),
+            start_of_combat_bonus=_parse_sum_float(stats.get("start_of_combat"), default=0.0),
+            sale_chance=sale_chance,
+            lives=lives,
+            xp_bonus=xp_bonus,
+        )
+    return heroes
+
+
+def _parse_item_combat_stats(entry: dict[str, Any]) -> dict[str, float]:
+    """Parse combat stats from `raw_ocr` first, falling back to `stats` only if headers missing."""
+    raw_ocr = [str(tok).strip() for tok in (entry.get("raw_ocr") or [])]
+    lower_ocr = [tok.lower() for tok in raw_ocr]
+    effects = [str(line) for line in (entry.get("effects") or [])]
+
+    dmg_min = 0.0
+    dmg_max = 0.0
+    accuracy = 1.0
+    stamina_cost = 0.0
+    cooldown = 0.0
+    crit_chance = 0.05
+    crit_damage = 0.5
+
+    parsed_dmg_block = False
+    parsed_cd_block = False
+
+    # 1. Parse 3-column Damage / Accuracy / Stamina cost block from raw_ocr.
+    for idx in range(len(lower_ocr) - 2):
+        if lower_ocr[idx : idx + 3] == ["damage", "accuracy", "stamina cost"]:
+            vals = _collect_stat_tokens(raw_ocr, idx + 3, 3)
+            if len(vals) >= 1:
+                dmg_min, dmg_max = _parse_damage_range(vals[0])
+            if len(vals) >= 2:
+                accuracy = _parse_percent(vals[1], default=1.0)
+            if len(vals) >= 3:
+                stamina_cost = _parse_stamina_cost(vals[2], default=0.0)
+            parsed_dmg_block = True
+            break
+
+    # 2. Parse 3-column Cooldown / Critical Chance / Critical Damage block, or standalone Cooldown.
+    for idx in range(len(lower_ocr)):
+        if lower_ocr[idx] == "cooldown":
+            if (
+                idx + 2 < len(lower_ocr)
+                and lower_ocr[idx + 1] == "critical chance"
+                and lower_ocr[idx + 2] == "critical damage"
+            ):
+                vals = _collect_stat_tokens(raw_ocr, idx + 3, 3)
+                if len(vals) >= 1:
+                    cooldown = _parse_sum_float(vals[0], default=0.0)
+                if len(vals) >= 2:
+                    crit_chance = _parse_percent(vals[1], default=0.05)
+                if len(vals) >= 3:
+                    crit_damage = _parse_percent(vals[2], default=0.5)
+                parsed_cd_block = True
+            else:
+                vals = _collect_stat_tokens(raw_ocr, idx + 1, 1, max_scan=4)
+                if vals:
+                    cooldown = _parse_sum_float(vals[0], default=0.0)
+                    parsed_cd_block = True
+            break
+
+    # 3. Fallback to `stats` dict ONLY if headers were missing from raw_ocr.
+    stats_dict: dict[str, Any] = entry.get("stats") or {}
+    if not parsed_dmg_block and stats_dict:
+        raw_dmg = stats_dict.get("damage")
+        raw_acc = stats_dict.get("accuracy")
+        raw_stam = stats_dict.get("stamina_cost")
+        if raw_dmg:
+            dmg_min, dmg_max = _parse_damage_range(str(raw_dmg))
+        # Guard against the known 3-column shift bug where accuracy/stamina equal damage.
+        if raw_acc and str(raw_acc) != str(raw_dmg):
+            accuracy = _parse_percent(str(raw_acc), default=1.0)
+        if raw_stam and str(raw_stam) != str(raw_dmg):
+            stamina_cost = _parse_stamina_cost(str(raw_stam), default=0.0)
+
+    if not parsed_cd_block and stats_dict:
+        raw_cd = stats_dict.get("cooldown")
+        raw_cc = stats_dict.get("crit_chance")
+        raw_cdmg = stats_dict.get("crit_damage")
+        if raw_cd:
+            cooldown = _parse_sum_float(str(raw_cd), default=0.0)
+        if raw_cc and str(raw_cc) != str(raw_cd):
+            crit_chance = _parse_percent(str(raw_cc), default=0.05)
+        if raw_cdmg and str(raw_cdmg) != str(raw_cd):
+            crit_damage = _parse_percent(str(raw_cdmg), default=0.5)
+
+    # 4. Periodic non-weapon items ("Every X seconds:").
+    if cooldown <= 0.0:
+        for line in effects:
+            match = _EVERY_SEC_RE.search(line)
+            if match:
+                cooldown = float(match.group(1))
+                break
+
+    return {
+        "damage_min": dmg_min,
+        "damage_max": dmg_max,
+        "accuracy": min(max(accuracy, 0.0), 1.5),
+        "stamina_cost": max(stamina_cost, 0.0),
+        "cooldown": max(cooldown, 0.0),
+        "crit_chance": min(max(crit_chance, 0.0), 1.0),
+        "crit_damage": max(crit_damage, 0.0),
+    }
+
+
+def _extract_tags(entry: dict[str, Any], combat: dict[str, float]) -> tuple[str, ...]:
+    """Extract normalized tags from raw_ocr tag lines plus item metadata."""
+    tags: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tag: str) -> None:
+        norm = slugify_name(tag)
+        if norm and norm not in seen and len(norm) >= 2:
+            seen.add(norm)
+            tags.append(norm)
+
+    raw_ocr = [str(tok).strip() for tok in (entry.get("raw_ocr") or [])]
+    for idx, tok in enumerate(raw_ocr):
+        if tok.lower().startswith("level ") and idx + 1 < len(raw_ocr):
+            next_tok = raw_ocr[idx + 1]
+            # Tag lines in raw_ocr look like "Bee,", "Weapon, Melee", "Honey,"
+            if "," in next_tok and not next_tok.lower().startswith(("on ", "every ", "start ", "when ")):
+                for part in next_tok.split(","):
+                    part_clean = part.strip()
+                    if part_clean and part_clean.replace(" ", "").isalpha():
+                        _add(part_clean)
+            break
+
+    name_lower = str(entry.get("name") or "").lower()
+    hero = str(entry.get("hero") or "Shared")
+    if entry.get("is_bag"):
+        _add("bag")
+    if combat["damage_max"] > 0.0:
+        _add("weapon")
+
+    keyword_tags: tuple[tuple[tuple[str, ...], str], ...] = (
+        (("sword", "blade", "axe", "dagger", "knife", "scythe", "sickle", "hammer", "club", "lance", "spear", "broom"), "melee"),
+        (("bow", "crossbow", "quiver", "dart", "sling"), "ranged"),
+        (("shield", "buckler", "targe", "aegis", "wall"), "shield"),
+        (("armor", "helmet", "cap", "hat", "cloak", "boots", "chainmail", "breastplate", "robe", "visor", "mask"), "armor"),
+        (("potion", "elixir", "brew", "flask"), "potion"),
+        (("apple", "banana", "carrot", "cheese", "sausage", "honey", "candy", "sweet", "pumpkin", "melon", "berry", "stew", "cookie"), "food"),
+        (("wand", "staff", "book", "crystal", "soul", "mana", "essence", "arcane", "magic"), "magic"),
+        (("bee", "fly", "rat", "bat", "cat", "spider", "widow", "worm", "slug", "fish", "shark", "tuna", "cod", "carp", "guppy"), "pet"),
+        (("herb", "flower", "rose", "clover", "root", "cactus", "cactrio", "seed", "mushroom", "nightshade", "agaric"), "nature"),
+        (("thorn", "cactus", "cactrio", "spiked", "prickly", "spine", "bramble"), "thorns"),
+        (("fire", "flame", "torch", "lava", "blazing", "pyre", "lantern"), "fire"),
+    )
+    for keywords, tag in keyword_tags:
+        if any(kw in name_lower for kw in keywords):
+            _add(tag)
+
+    if hero != "Shared":
+        _add(hero.lower())
+
+    if not tags:
+        _add("accessory")
+
+    return tuple(tags)
+
+
+def _extract_effects(entry: dict[str, Any], tags: tuple[str, ...]) -> dict[str, float]:
+    """Infer defensive and status-effect magnitudes from OCR effect text and item flavor."""
+    name_lower = str(entry.get("name") or "").lower()
+    hero_lower = str(entry.get("hero") or "").lower()
+    effects = [str(line) for line in (entry.get("effects") or [])]
+
+    # Stop before "Level Bonus" so base stats are not double-counted.
+    base_lines: list[str] = []
+    for line in effects:
+        if line.strip().lower() == "level bonus":
+            break
+        base_lines.append(line)
+    joined = " ".join(base_lines)
+
+    armor_gain = 0.0
+    thorns_gain = 0.0
+    heal_amount = 0.0
+    poison_apply = 0.0
+    burn_apply = 0.0
+    curse_apply = 0.0
+    bleed_apply = 0.0
+    lifesteal_gain = 0.0
+
+    for m in _HEAL_RE.finditer(joined):
+        heal_amount += float(m.group(1))
+
+    gains = [float(m.group(1)) for m in _GAIN_RE.finditer(joined)]
+    inflicts = [float(m.group(1)) for m in _INFLICT_RE.finditer(joined)]
+    total_gain = sum(gains)
+    total_inflict = sum(inflicts)
+
+    if "thorns" in tags or any(k in name_lower for k in ("thorn", "cactus", "cactrio", "spiked", "prickly", "spine", "bramble")):
+        thorns_gain += max(total_gain, 2.0)
+    if "armor" in tags or "shield" in tags or any(k in name_lower for k in ("armor", "shield", "buckler", "helmet", "chainmail", "breastplate", "targe", "aegis")):
+        armor_gain += max(total_gain, 4.0)
+    if any(k in name_lower for k in ("vampire", "blood", "bat", "leech")):
+        lifesteal_gain += max(total_gain * 0.5, 1.0)
+    if "food" in tags and heal_amount == 0.0 and total_gain > 0.0:
+        heal_amount += total_gain
+
+    if total_inflict > 0.0:
+        if any(k in name_lower for k in ("poison", "venom", "plague", "botulinum", "nightshade", "spider", "widow", "stinkbug", "foul", "agaric")):
+            poison_apply += total_inflict
+        elif "fire" in tags or any(k in name_lower for k in ("fire", "flame", "torch", "lava", "blazing", "pyre", "burn", "sun")):
+            burn_apply += total_inflict
+        elif any(k in name_lower for k in ("bleed", "fanged", "hooked", "jagged", "ripper", "razor", "teeth", "tusk", "lance")):
+            bleed_apply += total_inflict
+        elif hero_lower == "enoch" or any(k in name_lower for k in ("curse", "skull", "soul", "scythe", "haunted", "dusk", "spectral", "boo", "eyeball")):
+            curse_apply += total_inflict
+        elif hero_lower == "buzz" or hero_lower == "mycella":
+            poison_apply += total_inflict
+        elif hero_lower == "chana":
+            burn_apply += total_inflict
+        elif hero_lower == "ronan":
+            bleed_apply += total_inflict
+        else:
+            poison_apply += total_inflict * 0.5
+
+    return {
+        "armor_gain": armor_gain,
+        "thorns_gain": thorns_gain,
+        "heal_amount": heal_amount,
+        "poison_apply": poison_apply,
+        "burn_apply": burn_apply,
+        "curse_apply": curse_apply,
+        "bleed_apply": bleed_apply,
+        "lifesteal_gain": lifesteal_gain,
+    }
+
+
+def _infer_cells(entry: dict[str, Any], tags: tuple[str, ...]) -> tuple[Coord, ...]:
+    """Infer a realistic backpack footprint for an unlocked catalog item."""
+    name_lower = str(entry.get("name") or "").lower()
+    is_bag = bool(entry.get("is_bag"))
+
+    if is_bag:
+        if any(k in name_lower for k in ("fanny", "pouch", "sash", "quiver")):
+            return (Coord(row=0, col=0), Coord(row=0, col=1))
+        if any(k in name_lower for k in ("satchel", "belt")):
+            return (Coord(row=0, col=0), Coord(row=0, col=1), Coord(row=1, col=0))
+        return (
+            Coord(row=0, col=0),
+            Coord(row=0, col=1),
+            Coord(row=1, col=0),
+            Coord(row=1, col=1),
+        )
+
+    # 2x2 large items
+    if any(
+        k in name_lower
+        for k in (
+            "shield",
+            "buckler",
+            "aegis",
+            "targe",
+            "thornwall",
+            "armor",
+            "chainmail",
+            "breastplate",
+            "cauldron",
+            "pumpkin patch",
+            "weapons rack",
+            "scarecrow",
+            "golem",
+        )
+    ):
+        return (
+            Coord(row=0, col=0),
+            Coord(row=0, col=1),
+            Coord(row=1, col=0),
+            Coord(row=1, col=1),
+        )
+
+    # 3x1 long weapons
+    if any(
+        k in name_lower
+        for k in (
+            "scythe",
+            "soulharvester",
+            "duskreaver",
+            "bow",
+            "lance",
+            "staff",
+            "broom",
+            "sweeper",
+            "harpoon",
+            "shovel",
+            "double ender",
+            "twinmaw",
+        )
+    ):
+        return (Coord(row=0, col=0), Coord(row=1, col=0), Coord(row=2, col=0))
+
+    # 2x1 medium items (weapons, helmets, robes, cloaks, lanterns, buckets)
+    if (
+        "weapon" in tags
+        and not any(k in name_lower for k in ("dagger", "knife", "bee", "fly", "rat", "bat", "worm", "fang", "teeth", "tusk", "claw", "rock"))
+    ) or any(
+        k in name_lower
+        for k in ("helmet", "cap", "hat", "robe", "cloak", "boots", "lantern", "bucket", "book", "visor", "mask", "cowl")
+    ):
+        return (Coord(row=0, col=0), Coord(row=1, col=0))
+
+    # Default 1x1 compact item (food, potions, herbs, gems, pets, daggers, accessories)
+    return (Coord(row=0, col=0),)
+
+
+def _infer_stars(
+    entry: dict[str, Any],
+    tags: tuple[str, ...],
+    cells: tuple[Coord, ...],
+) -> tuple[StarOffset, ...]:
+    """Infer sensible star synergy offsets for items with cross-item interactions."""
+    if entry.get("is_bag"):
+        return ()
+
+    hero = str(entry.get("hero") or "Shared")
+    rarity = str(entry.get("rarity") or "common").lower()
+    bonus = 2.0 if rarity in ("common", "uncommon") else (2.5 if rarity == "rare" else 3.0)
+    max_r = max(c.row for c in cells)
+
+    if hero == "Enoch":
+        if any(t in tags for t in ("food", "magic", "accessory")) or "lantern" in str(entry.get("name", "")).lower():
+            return (
+                StarOffset(row=0, col=1, tag_filter=("enoch", "weapon", "food"), bonus=bonus),
+                StarOffset(row=0, col=-1, tag_filter=("enoch", "weapon", "food"), bonus=bonus),
+            )
+        if "weapon" in tags:
+            return (StarOffset(row=0, col=1, tag_filter=("enoch", "magic", "food"), bonus=bonus),)
+
+    if hero == "Ronan":
+        if "armor" in tags or "shield" in tags or "thorns" in tags:
+            return (StarOffset(row=0, col=1, tag_filter=("armor", "weapon", "thorns"), bonus=bonus),)
+        if "weapon" in tags:
+            return (StarOffset(row=0, col=1, tag_filter=("armor", "weapon"), bonus=bonus),)
+
+    if "bee" in tags or "nature" in tags or "food" in tags:
+        return (StarOffset(row=0, col=1, tag_filter=("food", "nature", "pet"), bonus=bonus * 0.8),)
+
+    if "weapon" in tags and max_r >= 1:
+        return (StarOffset(row=0, col=1, tag_filter=("weapon", "accessory"), bonus=bonus * 0.8),)
+
+    return ()
+
+
+def _infer_base_power(
+    rarity: str,
+    cost: int,
+    combat: dict[str, float],
+    effects: dict[str, float],
+    is_bag: bool,
+) -> float:
+    """Compute a consistent base_power score on the ~1.0..24.0 scale."""
+    if is_bag:
+        return 1.0
+
+    avg_dmg = 0.5 * (combat["damage_min"] + combat["damage_max"])
+    cd = combat["cooldown"] if combat["cooldown"] > 0.0 else 4.0
+    crit_mult = 1.0 + combat["crit_chance"] * combat["crit_damage"]
+    dps = (avg_dmg * combat["accuracy"] * crit_mult) / cd if avg_dmg > 0.0 else 0.0
+
+    effect_score = (
+        effects["armor_gain"] * 0.25
+        + effects["thorns_gain"] * 0.5
+        + effects["heal_amount"] * 0.3
+        + effects["poison_apply"] * 0.8
+        + effects["burn_apply"] * 0.8
+        + effects["curse_apply"] * 0.9
+        + effects["bleed_apply"] * 0.7
+        + effects["lifesteal_gain"] * 0.9
+    )
+
+    rarity_bonus = _RARITY_POWER_BONUS.get(rarity, 1.5)
+    raw_power = rarity_bonus + dps * 1.4 + effect_score + cost * 0.25
+    return round(max(1.5, min(raw_power, 26.0)), 2)
+
+
+def _build_item_from_unlocked(entry: dict[str, Any], item_id: str) -> ItemDef:
+    """Convert one raw entry from `unlocked_catalog.json` into an `ItemDef`."""
+    name = str(entry["name"])
+    hero = str(entry.get("hero") or "Shared")
+    rarity = str(entry.get("rarity") or "common").lower()
+    is_bag = bool(entry.get("is_bag", False))
+    raw_cost = entry.get("cost")
+    cost = int(raw_cost) if isinstance(raw_cost, int) and raw_cost >= 0 else _RARITY_BASE_COST.get(rarity, 4)
+    sell_value = max(1, cost // 2)
+
+    combat = _parse_item_combat_stats(entry)
+    tags = _extract_tags(entry, combat)
+    effects = _extract_effects(entry, tags)
+    cells = _infer_cells(entry, tags)
+    stars = _infer_stars(entry, tags, cells)
+    base_power = _infer_base_power(rarity, cost, combat, effects, is_bag)
+
+    bag_bonus_tags: tuple[str, ...] = ()
+    bag_bonus_value = 0.0
+    if is_bag:
+        if hero != "Shared":
+            bag_bonus_tags = (hero.lower(), "weapon", "armor")
+            bag_bonus_value = 1.5
+        else:
+            bag_bonus_tags = ("weapon", "armor", "food")
+            bag_bonus_value = 1.0
+
+    return ItemDef(
+        id=item_id,
+        name=name,
+        cost=cost,
+        sell_value=sell_value,
+        rarity=rarity,
+        tags=tags,
+        cells=cells,
+        stars=stars,
+        base_power=base_power,
+        is_bag=is_bag,
+        bag_bonus_tags=bag_bonus_tags,
+        bag_bonus_value=bag_bonus_value,
+        hero=hero,
+        stamina_cost=combat["stamina_cost"],
+        cooldown=combat["cooldown"],
+        damage_min=combat["damage_min"],
+        damage_max=combat["damage_max"],
+        accuracy=combat["accuracy"],
+        crit_chance=combat["crit_chance"],
+        crit_damage=combat["crit_damage"],
+        armor_gain=effects["armor_gain"],
+        thorns_gain=effects["thorns_gain"],
+        heal_amount=effects["heal_amount"],
+        poison_apply=effects["poison_apply"],
+        burn_apply=effects["burn_apply"],
+        curse_apply=effects["curse_apply"],
+        bleed_apply=effects["bleed_apply"],
+        lifesteal_gain=effects["lifesteal_gain"],
+    )
+
+
+def load_full_catalog(
+    items_path: Path | None = None,
+    recipes_path: Path | None = None,
+    unlocked_path: Path | None = None,
+) -> Catalog:
+    """Merge starter items & recipes with all 422 unlocked items and real crafting recipes."""
+    repo_root = Path(__file__).resolve().parents[3]
+    resolved_items = items_path or (repo_root / "data" / "items_starter.json")
+    resolved_recipes = recipes_path or (repo_root / "data" / "recipes_starter.json")
+    resolved_unlocked = unlocked_path or (repo_root / "data" / "unlocked_catalog.json")
+
+    items_raw = json.loads(resolved_items.read_text(encoding="utf-8"))
+    recipes_raw = json.loads(resolved_recipes.read_text(encoding="utf-8"))
+    unlocked_raw: list[dict[str, Any]] = json.loads(resolved_unlocked.read_text(encoding="utf-8"))
+
+    starter_items: dict[str, ItemDef] = {
+        entry["id"]: ItemDef.model_validate(entry)
+        for entry in items_raw["items"]
+    }
+    items: dict[str, ItemDef] = dict(starter_items)
+
+    # Track slugs added from unlocked_catalog.json so OCR duplicates get unique IDs.
+    seen_unlocked_ids: set[str] = set()
+    for entry in unlocked_raw:
+        base_slug = slugify_name(str(entry["name"])) or "unknown_item"
+        hero_slug = slugify_name(str(entry.get("hero") or "shared"))
+
+        if base_slug in starter_items and base_slug not in seen_unlocked_ids:
+            # Enrich starter item with parsed combat/stamina/effect stats while preserving
+            # starter geometry (cells, stars, base_power, tags).
+            built = _build_item_from_unlocked(entry, base_slug)
+            starter = starter_items[base_slug]
+            merged_tags = tuple(dict.fromkeys((*starter.tags, *built.tags)))
+            items[base_slug] = starter.model_copy(
+                update={
+                    "hero": built.hero,
+                    "tags": merged_tags,
+                    "stamina_cost": built.stamina_cost,
+                    "cooldown": built.cooldown,
+                    "damage_min": built.damage_min,
+                    "damage_max": built.damage_max,
+                    "accuracy": built.accuracy,
+                    "crit_chance": built.crit_chance,
+                    "crit_damage": built.crit_damage,
+                    "armor_gain": built.armor_gain,
+                    "thorns_gain": built.thorns_gain,
+                    "heal_amount": built.heal_amount,
+                    "poison_apply": built.poison_apply,
+                    "burn_apply": built.burn_apply,
+                    "curse_apply": built.curse_apply,
+                    "bleed_apply": built.bleed_apply,
+                    "lifesteal_gain": built.lifesteal_gain,
+                }
+            )
+            seen_unlocked_ids.add(base_slug)
+            continue
+
+        item_id = base_slug
+        if item_id in items:
+            item_id = f"{base_slug}_{hero_slug}"
+            counter = 2
+            while item_id in items:
+                item_id = f"{base_slug}_{hero_slug}_{counter}"
+                counter += 1
+
+        items[item_id] = _build_item_from_unlocked(entry, item_id)
+        seen_unlocked_ids.add(item_id)
+
+    recipes: dict[str, RecipeDef] = {
+        entry["id"]: RecipeDef.model_validate(entry)
+        for entry in recipes_raw["recipes"]
+    }
+    existing_pairs: set[frozenset[str]] = {
+        frozenset(r.ingredients) for r in recipes.values()
+    }
+
+    for ing_a, ing_b, result_id, bonus in _KNOWN_RECIPES:
+        if ing_a in items and ing_b in items and result_id in items:
+            pair = frozenset((ing_a, ing_b))
+            if pair not in existing_pairs and result_id not in recipes:
+                recipes[result_id] = RecipeDef(
+                    id=result_id,
+                    ingredients=(ing_a, ing_b),
+                    result_id=result_id,
+                    craft_bonus=bonus,
+                    requires_adjacency=True,
+                )
+                existing_pairs.add(pair)
+
+    return Catalog(items=items, recipes=recipes, starter_seed=False)

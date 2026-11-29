@@ -29,8 +29,14 @@ class Catalog:
 def load_catalog(
     items_path: Path | None = None,
     recipes_path: Path | None = None,
+    include_unlocked: bool = False,
 ) -> Catalog:
-    """Load starter items and recipes from JSON files."""
+    """Load starter items and recipes from JSON files, optionally merging unlocked items."""
+    if include_unlocked:
+        from backpack_brawl_bot.models.catalog_builder import load_full_catalog
+
+        return load_full_catalog(items_path=items_path, recipes_path=recipes_path)
+
     repo_root = Path(__file__).resolve().parents[3]
     resolved_items = items_path or (repo_root / "data" / "items_starter.json")
     resolved_recipes = recipes_path or (repo_root / "data" / "recipes_starter.json")

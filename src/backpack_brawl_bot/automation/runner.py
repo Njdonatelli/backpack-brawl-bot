@@ -23,7 +23,8 @@ from backpack_brawl_bot.automation.controller import (
     DryRunController,
     MaaAdbController,
 )
-from backpack_brawl_bot.models import Catalog, ScreenState
+from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
+from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
 
 
@@ -177,12 +178,29 @@ class BotRunner:
         recognizer: BoardRecognizer,
         runs_dir: Path = Path("runs"),
         resource_dir: Path = Path("assets/maa_resource"),
+        heroes: dict[str, HeroDef] | None = None,
     ) -> None:
         self._catalog = catalog
         self._calibration = calibration
         self._recognizer = recognizer
         self._runs_dir = runs_dir
         self._resource_dir = resource_dir
+        if heroes is not None:
+            self._heroes: dict[str, HeroDef] = heroes
+        else:
+            try:
+                self._heroes = load_heroes()
+            except (FileNotFoundError, OSError, ValueError):
+                self._heroes = {}
+
+    def _new_tracker(self, hero: str) -> PersistentBoardTracker:
+        return PersistentBoardTracker.for_hero(
+            hero,
+            self._catalog,
+            heroes=self._heroes,
+            rows=self._calibration.board_grid.rows,
+            cols=self._calibration.board_grid.cols,
+        )
 
     def _new_log_path(self) -> Path:
         self._runs_dir.mkdir(parents=True, exist_ok=True)
@@ -199,25 +217,32 @@ class BotRunner:
         controller: DryRunController | None = None,
         max_matches: int = 1,
         max_turns: int = 20,
+        hero: str = "ronan",
     ) -> RunReport:
         """Run the bot loop against a DryRunController and write JSONL telemetry."""
         ctrl = controller or DryRunController()
         ctrl.connect()
         log_path = self._new_log_path()
+        tracker = self._new_tracker(hero)
         shop_action = BackpackShopTurnAction(
             recognizer=self._recognizer,
             catalog=self._catalog,
             calibration=self._calibration,
             controller=ctrl,
+            hero=hero,
+            tracker=tracker,
+            hero_def=self._heroes.get(hero.lower()),
         )
 
         turns = 0
         matches = 0
+        match_idx = 1
         for turn_idx in range(max_turns):
             frame = ctrl.screencap()
             state = _recognize_game_state(self._recognizer, frame)
             if state.screen == ScreenState.MATCH_END:
                 matches += 1
+                tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                 self._append_jsonl(
                     log_path,
                     {
@@ -229,12 +254,16 @@ class BotRunner:
                 )
                 if matches >= max_matches:
                     break
+                match_idx += 1
+                tracker = self._new_tracker(hero)
+                shop_action.set_tracker(tracker)
                 continue
 
             summary = shop_action.execute_turn(
                 state, frame_shape=(int(frame.shape[0]), int(frame.shape[1]))
             )
             turns += 1
+            tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
             self._append_jsonl(
                 log_path,
                 {
@@ -284,6 +313,7 @@ class BotRunner:
             },
         )
 
+        tracker = self._new_tracker(hero)
         shop_action = BackpackShopTurnAction(
             recognizer=self._recognizer,
             catalog=self._catalog,
@@ -292,6 +322,8 @@ class BotRunner:
             max_shop_steps=14,
             settle_delay_s=0.6 if poll_delay_s > 0 else 0.0,
             hero=hero,
+            tracker=tracker,
+            hero_def=self._heroes.get(hero.lower()),
         )
 
         turns = 0
@@ -352,6 +384,8 @@ class BotRunner:
                             match_turns = 0
                             match_outcome = "UNKNOWN"
                             match_end_seen = False
+                            tracker = self._new_tracker(hero)
+                            shop_action.set_tracker(tracker)
                     btn = _button_center(cal, "play_ranked")
                     if btn is not None:
                         ctrl.click(*btn)
@@ -405,6 +439,7 @@ class BotRunner:
                     summary = shop_action.execute_turn(
                         state, frame_shape=(fh, fw), initial_frame=frame
                     )
+                    tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                     gestures += int(summary.get("ops_count", 0))
                     self._append_jsonl(
                         log_path,
@@ -449,6 +484,7 @@ class BotRunner:
                 elif screen == ScreenState.MATCH_END:
                     matches += 1
                     match_end_seen = True
+                    tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                     if save_previews_dir is not None:
                         _save_preview(frame, save_previews_dir / "ranked_end.jpg")
                     btn = _button_center(cal, "continue") or _button_center(cal, "claim")
@@ -463,6 +499,11 @@ class BotRunner:
                             "matches_completed": matches,
                         },
                     )
+                    if matches < max_matches:
+                        match_idx += 1
+                        match_turns = 0
+                        tracker = self._new_tracker(hero)
+                        shop_action.set_tracker(tracker)
                     if poll_delay_s > 0:
                         time.sleep(poll_delay_s)
 

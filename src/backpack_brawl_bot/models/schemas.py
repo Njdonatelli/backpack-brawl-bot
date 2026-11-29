@@ -117,6 +117,67 @@ class ItemDef(BaseModel):
     is_bag: bool = False
     bag_bonus_tags: tuple[str, ...] = ()
     bag_bonus_value: float = 0.0
+    hero: str = "Shared"
+    stamina_cost: float = 0.0
+    cooldown: float = 0.0
+    damage_min: float = 0.0
+    damage_max: float = 0.0
+    accuracy: float = 1.0
+    crit_chance: float = 0.05
+    crit_damage: float = 0.5
+    armor_gain: float = 0.0
+    thorns_gain: float = 0.0
+    heal_amount: float = 0.0
+    poison_apply: float = 0.0
+    burn_apply: float = 0.0
+    curse_apply: float = 0.0
+    bleed_apply: float = 0.0
+    lifesteal_gain: float = 0.0
+
+
+class HeroDef(BaseModel):
+    """Static definition of a playable hero."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    name: str
+    owned: bool = True
+    rating: int = 0
+    level: int = 1
+    title: str = ""
+    health: float = 100.0
+    armor: float = 0.0
+    stamina: float = 5.0
+    stamina_regen: float = 1.0
+    crit_damage: float = 0.5
+    start_of_combat_bonus: float = 0.0
+    sale_chance: float = 0.10
+    lives: int = 5
+    xp_bonus: float = 0.0
+
+
+class CPStatReport(BaseModel):
+    """Board telemetry and combat/stamina statistics for CP-STAT."""
+
+    model_config = ConfigDict(frozen=True)
+
+    placed_count: int
+    occupied_cells: int
+    unlocked_cells: int
+    cell_utilization: float
+    weapon_count: int
+    bag_bonus_hits: int
+    active_star_hits: int
+    craft_pair_count: int
+    stamina_demand_per_sec: float
+    stamina_regen_per_sec: float
+    stamina_utilization: float
+    stamina_starved: bool
+    estimated_dps: float
+    estimated_ehp_per_sec: float
+    objective_value: float
+    solve_ms: float
 
 
 class RecipeDef(BaseModel):
