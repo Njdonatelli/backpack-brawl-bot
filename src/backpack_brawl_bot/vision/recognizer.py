@@ -277,11 +277,19 @@ class BoardRecognizer:
                 )
             )
 
+        storage_items: list[str] = []
+        for roi in scaled.storage_slots:
+            scrop = _crop_roi(image, roi.to_tuple())
+            s_name, s_score = _match_best(scrop, self.templates.items, scale=(sx, sy))
+            if s_name is not None and s_score >= self.item_threshold:
+                storage_items.append(s_name)
+
         return GridState(
             rows=rows,
             cols=cols,
             unlocked_mask=unlocked_mask,
             placed_items=placed,
+            storage_items=storage_items,
         )
 
     def parse_hud_int(self, image: np.ndarray, roi_name: str) -> int | None:

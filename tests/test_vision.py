@@ -157,3 +157,44 @@ def test_empty_templates_graceful_unknown(tmp_path: Path) -> None:
     offers = recognizer.parse_shop(img)
     assert all(o.item_id is None for o in offers)
     assert recognizer.parse_hud_int(img, "gold") is None
+
+
+def test_unlocked_mask_and_rotated_multicell_nms(tmp_path: Path) -> None:
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.vision import DigitTemplateOcr, preprocess_hud_crop
+
+    cal = load_calibration()
+    catalog = load_catalog()
+    img = np.full((2400, 1080, 3), 20, dtype=np.uint8)
+
+    (tmp_path / "ui").mkdir()
+    (tmp_path / "items").mkdir()
+    lx, ly, lw, lh = cal.cell_rect(0, 0)
+    cv2.rectangle(img, (lx + 4, ly + 4), (lx + lw - 4, ly + lh - 4), (40, 40, 90), -1)
+    cv2.line(img, (lx + 8, ly + 8), (lx + lw - 8, ly + lh - 8), (0, 0, 200), 3)
+    cv2.imwrite(str(tmp_path / "ui" / "cell_locked.png"), img[ly : ly + lh, lx : lx + lw].copy())
+
+    c1 = cal.cell_rect(0, 1)
+    c2 = cal.cell_rect(0, 2)
+    x1, y1, w1, h1 = c1[0] + 6, c1[1] + 6, (c2[0] + c2[2] - 6) - (c1[0] + 6), c1[3] - 12
+    cv2.rectangle(img, (x1, y1), (x1 + w1, y1 + h1), (40, 40, 60), -1)
+    cv2.line(img, (x1 + 12, y1 + h1 // 2), (x1 + w1 - 12, y1 + h1 // 2), (0, 220, 255), 6)
+    cv2.circle(img, (x1 + 24, y1 + h1 // 2), 10, (0, 120, 255), -1)
+    horiz_crop = img[y1 : y1 + h1, x1 : x1 + w1].copy()
+    vert_tmpl = cv2.rotate(horiz_crop, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    cv2.imwrite(str(tmp_path / "items" / "wooden_sword.png"), vert_tmpl)
+
+    lib = load_templates(tmp_path)
+    recognizer = BoardRecognizer(cal=cal, templates=lib, catalog=catalog, item_threshold=0.8)
+    grid = recognizer.parse_grid(img)
+    assert grid.unlocked_mask[0][0] is False
+    assert grid.unlocked_mask[0][1] is True
+    assert len(grid.placed_items) == 1
+    assert grid.placed_items[0].item_id == "wooden_sword"
+    assert grid.placed_items[0].rotation == 90
+
+    canvas = np.zeros((40, 80, 3), dtype=np.uint8)
+    cv2.putText(canvas, "42", (8, 30), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+    bin_crop = preprocess_hud_crop(canvas, scale=2)
+    assert bin_crop.shape == (80, 160)
+    assert DigitTemplateOcr({})(canvas) == ""

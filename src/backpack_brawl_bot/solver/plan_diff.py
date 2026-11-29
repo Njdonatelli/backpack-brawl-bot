@@ -66,7 +66,12 @@ def build_move_plan(
     for inst_id, dst in target_by_id.items():
         src = current_by_id.get(inst_id)
         if src is None:
-            pending_storage.append((dst, _rotation_steps(0, dst.rotation), 0))
+            slot_idx = 0
+            if inst_id.startswith("storage_"):
+                parts = inst_id.split("_", 2)
+                if len(parts) >= 2 and parts[1].isdigit():
+                    slot_idx = int(parts[1])
+            pending_storage.append((dst, _rotation_steps(0, dst.rotation), slot_idx))
         elif src.origin != dst.origin or src.rotation != dst.rotation:
             pending_board[inst_id] = (src, dst)
 

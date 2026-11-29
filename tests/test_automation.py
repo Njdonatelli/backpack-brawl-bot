@@ -17,7 +17,12 @@ from backpack_brawl_bot.automation.controller import DryRunController
 from backpack_brawl_bot.automation.runner import BotRunner
 from backpack_brawl_bot.cli import app
 from backpack_brawl_bot.models import load_catalog
-from backpack_brawl_bot.vision import BoardRecognizer, load_calibration, load_templates
+from backpack_brawl_bot.vision import (
+    BoardRecognizer,
+    TemplateLibrary,
+    load_calibration,
+    load_templates,
+)
 
 
 def test_maa_resource_loads_ranked_loop_and_registers_custom_handlers() -> None:
@@ -93,3 +98,61 @@ def test_cli_commands_via_runner(tmp_path: Path) -> None:
     res_run = cli_runner.invoke(app, ["run", "--dry-run", "--max-turns", "1"])
     assert res_run.exit_code == 0
     assert "Run complete (dry_run):" in res_run.stdout
+
+    res_doc = cli_runner.invoke(app, ["doctor"])
+    assert res_doc.exit_code == 0
+    assert "Python:" in res_doc.stdout
+    assert "AVD list:" in res_doc.stdout
+
+
+def test_iterative_shop_loop_buys_into_storage_and_solves() -> None:
+    from backpack_brawl_bot.models import (
+        Coord,
+        GameState,
+        GridState,
+        PlacedItem,
+        ScreenState,
+        ShopOffer,
+    )
+
+    cal = load_calibration()
+    catalog = load_catalog()
+    ctrl = DryRunController()
+    recognizer = BoardRecognizer(cal=cal, templates=TemplateLibrary())
+    action = BackpackShopTurnAction(
+        recognizer=recognizer,
+        catalog=catalog,
+        calibration=cal,
+        controller=ctrl,
+        max_shop_steps=2,
+        settle_delay_s=0.0,
+    )
+    state = GameState(
+        screen=ScreenState.SHOP,
+        round_num=1,
+        gold=5,
+        lives=5,
+        trophies=0,
+        grid=GridState(
+            rows=5,
+            cols=7,
+            unlocked_mask=[[True] * 7 for _ in range(5)],
+            placed_items=[
+                PlacedItem(
+                    instance_id="s1",
+                    item_id="wooden_sword",
+                    origin=Coord(row=0, col=0),
+                    rotation=0,
+                )
+            ],
+            storage_items=[],
+        ),
+        shop_offers=[
+            ShopOffer(slot_index=0, item_id="whetstone", cost=3, confidence=0.95),
+        ],
+    )
+    summary = action.execute_turn(state)
+    assert summary["buys"] >= 1
+    assert summary["ops_count"] >= 2
+    assert any(g["op"] == "drag" for g in ctrl.gesture_log)
+    assert any(g["op"] == "click" for g in ctrl.gesture_log)

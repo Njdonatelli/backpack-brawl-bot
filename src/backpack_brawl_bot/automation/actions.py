@@ -33,12 +33,7 @@ def _recognize_game_state(recognizer: BoardRecognizer, image: Any) -> GameState:
 
 def _cell_center(calibration: CalibrationConfig, cell: Coord) -> tuple[int, int]:
     """Convert a board (row, col) coordinate to pixel (x, y) center."""
-    grid = calibration.board_grid
-    cell_w = grid.bounds.width / grid.cols
-    cell_h = grid.bounds.height / grid.rows
-    cx = int(grid.bounds.x + (cell.col + 0.5) * cell_w)
-    cy = int(grid.bounds.y + (cell.row + 0.5) * cell_h)
-    return cx, cy
+    return calibration.cell_center(cell.row, cell.col)
 
 
 def _storage_center(calibration: CalibrationConfig, index: int = 0) -> tuple[int, int]:
@@ -46,7 +41,7 @@ def _storage_center(calibration: CalibrationConfig, index: int = 0) -> tuple[int
     if calibration.storage_slots:
         roi = calibration.storage_slots[index % len(calibration.storage_slots)]
         return roi.x + roi.width // 2, roi.y + roi.height // 2
-    return calibration.board_grid.bounds.x + 80, calibration.board_grid.bounds.y - 120
+    return calibration.board_grid.x + 80, calibration.board_grid.y - 120
 
 
 def _shop_center(calibration: CalibrationConfig, slot_index: int) -> tuple[int, int]:
@@ -198,6 +193,8 @@ class BackpackShopTurnAction(CustomAction):
             frame = self._controller.screencap()
             refreshed = _recognize_game_state(self._recognizer, frame)
             if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
+                if not refreshed.grid.storage_items and current_state.grid.storage_items:
+                    refreshed.grid.storage_items.extend(current_state.grid.storage_items)
                 current_state = refreshed
                 bought_slots.clear()
 
