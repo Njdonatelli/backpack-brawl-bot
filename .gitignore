@@ -4,5 +4,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 runs/
+captures/
 debug_*.png
 assets/templates/raw/

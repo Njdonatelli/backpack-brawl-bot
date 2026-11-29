@@ -21,11 +21,21 @@ def build_move_plan(
     current: GridState,
     target: PlacementSolution,
     catalog: Catalog,
+    max_storage_slots: int = 5,
 ) -> list[MoveOp]:
     """Compute a collision-free sequence of MoveOps from `current` to `target`."""
     ops: list[MoveOp] = []
     current_by_id: dict[str, PlacedItem] = {p.instance_id: p for p in current.placed_items}
     target_by_id: dict[str, PlacedItem] = {p.instance_id: p for p in target.placements}
+
+    used_storage_slots: set[int] = set(range(min(len(current.storage_items), max_storage_slots)))
+
+    def _alloc_storage_slot() -> int:
+        for idx in range(max_storage_slots):
+            if idx not in used_storage_slots:
+                used_storage_slots.add(idx)
+                return idx
+        return 0
 
     occupied: dict[Coord, str] = {}
     for p in current.placed_items:
@@ -37,11 +47,13 @@ def build_move_plan(
     for inst_id, src in current_by_id.items():
         if inst_id not in target_by_id:
             item_def = catalog.get_item(src.item_id)
+            slot_idx = _alloc_storage_slot()
             ops.append(
                 MoveOp(
                     kind="move_to_storage",
                     item_id=src.item_id,
                     src_cell=src.origin,
+                    slot_index=slot_idx,
                 )
             )
             for cell in src.occupied_cells(item_def):
@@ -49,12 +61,12 @@ def build_move_plan(
                     del occupied[cell]
 
     pending_board: dict[str, tuple[PlacedItem, PlacedItem]] = {}
-    pending_storage: list[tuple[PlacedItem, int]] = []
+    pending_storage: list[tuple[PlacedItem, int, int]] = []
 
     for inst_id, dst in target_by_id.items():
         src = current_by_id.get(inst_id)
         if src is None:
-            pending_storage.append((dst, _rotation_steps(0, dst.rotation)))
+            pending_storage.append((dst, _rotation_steps(0, dst.rotation), 0))
         elif src.origin != dst.origin or src.rotation != dst.rotation:
             pending_board[inst_id] = (src, dst)
 
@@ -93,17 +105,19 @@ def build_move_plan(
             for cell in src.occupied_cells(item_def):
                 if occupied.get(cell) == victim_id:
                     del occupied[cell]
+            slot_idx = _alloc_storage_slot()
             ops.append(
                 MoveOp(
                     kind="move_to_storage",
                     item_id=src.item_id,
                     src_cell=src.origin,
+                    slot_index=slot_idx,
                 )
             )
-            pending_storage.append((dst, _rotation_steps(src.rotation, dst.rotation)))
+            pending_storage.append((dst, _rotation_steps(src.rotation, dst.rotation), slot_idx))
 
     # 3. Place items from storage onto the board.
-    for dst, rot_steps in pending_storage:
+    for dst, rot_steps, slot_idx in pending_storage:
         item_def = catalog.get_item(dst.item_id)
         for cell in dst.occupied_cells(item_def):
             occupied[cell] = dst.instance_id
@@ -113,6 +127,7 @@ def build_move_plan(
                 item_id=dst.item_id,
                 dst_cell=dst.origin,
                 rotation_steps=rot_steps,
+                slot_index=slot_idx,
             )
         )
 

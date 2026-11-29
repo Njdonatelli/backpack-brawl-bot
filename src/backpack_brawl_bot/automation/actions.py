@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from maa.context import Context
@@ -114,6 +115,8 @@ class BackpackShopTurnAction(CustomAction):
         controller: DeviceController,
         shop_policy: ShopPolicy | None = None,
         solver: PlacementSolver | None = None,
+        max_shop_steps: int = 8,
+        settle_delay_s: float = 0.0,
     ) -> None:
         super().__init__()
         self._recognizer = recognizer
@@ -122,27 +125,89 @@ class BackpackShopTurnAction(CustomAction):
         self._controller = controller
         self._shop_policy = shop_policy or ShopPolicy()
         self._solver = solver or PlacementSolver()
+        self._max_shop_steps = max_shop_steps
+        self._settle_delay_s = settle_delay_s
         self.last_turn_summary: dict[str, Any] | None = None
 
-    def execute_turn(self, state: GameState) -> dict[str, Any]:
-        """Plan and execute a single shop turn for the given GameState."""
-        shop_actions = self._shop_policy.choose_actions(state, self._catalog)
-        solution = self._solver.solve(state.grid, self._catalog)
-        moves = build_move_plan(state.grid, solution, self._catalog)
+    def _free_storage_or_board_xy(self, state: GameState) -> tuple[int, int]:
+        """Return pixel (x, y) of the first free storage slot, or first free unlocked cell."""
+        n_storage = len(self._calibration.storage_slots)
+        used = len(state.grid.storage_items)
+        if n_storage > 0 and used < n_storage:
+            return _storage_center(self._calibration, used)
 
+        occupied: set[Coord] = set()
+        for p in state.grid.placed_items:
+            if p.item_id in self._catalog.items:
+                occupied.update(p.occupied_cells(self._catalog.get_item(p.item_id)))
+            else:
+                occupied.add(p.origin)
+        for r, row_mask in enumerate(state.grid.unlocked_mask):
+            for c, is_unlocked in enumerate(row_mask):
+                coord = Coord(row=r, col=c)
+                if is_unlocked and coord not in occupied:
+                    return _cell_center(self._calibration, coord)
+        return _storage_center(self._calibration, 0)
+
+    def execute_turn(self, state: GameState) -> dict[str, Any]:
+        """Plan and execute an iterative shop turn for the given GameState."""
+        current_state = state
         executed_ops: list[dict[str, Any]] = []
-        for action in shop_actions:
-            op = action.op
+        buys = 0
+        rerolls = 0
+        bought_slots: set[int] = set()
+
+        for _ in range(self._max_shop_steps):
+            shop_actions = self._shop_policy.choose_actions(current_state, self._catalog)
+            actionable = [
+                a for a in shop_actions
+                if a.op.kind in ("buy", "sell", "reroll", "lock")
+                and not (a.op.kind == "buy" and a.op.slot_index in bought_slots)
+            ]
+            if not actionable:
+                break
+            op = actionable[0].op
             if op.kind == "buy" and op.slot_index is not None:
                 sx, sy = _shop_center(self._calibration, op.slot_index)
-                dst = _cell_center(self._calibration, Coord(row=0, col=0))
-                self._controller.drag(sx, sy, dst[0], dst[1])
-                executed_ops.append({"kind": "buy", "slot_index": op.slot_index})
+                dx, dy = self._free_storage_or_board_xy(current_state)
+                self._controller.drag(sx, sy, dx, dy)
+                executed_ops.append({"kind": "buy", "slot_index": op.slot_index, "item_id": op.item_id})
+                buys += 1
+                bought_slots.add(op.slot_index)
+                if op.item_id is not None:
+                    current_state.grid.storage_items.append(op.item_id)
+                if current_state.gold is not None and op.item_id in self._catalog.items:
+                    current_state.gold = max(
+                        0, current_state.gold - self._catalog.get_item(op.item_id).cost
+                    )
             elif op.kind == "reroll":
                 btn = _button_center(self._calibration, "reroll")
-                if btn is not None:
-                    self._controller.click(*btn)
-                    executed_ops.append({"kind": "reroll"})
+                if btn is None:
+                    break
+                self._controller.click(*btn)
+                executed_ops.append({"kind": "reroll"})
+                rerolls += 1
+                bought_slots.clear()
+                if current_state.gold is not None:
+                    current_state.gold = max(0, current_state.gold - 1)
+            else:
+                break
+
+            if self._settle_delay_s > 0:
+                time.sleep(self._settle_delay_s)
+            frame = self._controller.screencap()
+            refreshed = _recognize_game_state(self._recognizer, frame)
+            if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
+                current_state = refreshed
+                bought_slots.clear()
+
+        solution = self._solver.solve(current_state.grid, self._catalog)
+        moves = build_move_plan(
+            current_state.grid,
+            solution,
+            self._catalog,
+            max_storage_slots=max(1, len(self._calibration.storage_slots)),
+        )
 
         for op in moves:
             self._execute_move_op(op)
@@ -154,9 +219,11 @@ class BackpackShopTurnAction(CustomAction):
             executed_ops.append({"kind": "fight"})
 
         summary = {
-            "screen": state.screen.value,
-            "round_num": state.round_num,
-            "gold": state.gold,
+            "screen": current_state.screen.value,
+            "round_num": current_state.round_num,
+            "gold": current_state.gold,
+            "buys": buys,
+            "rerolls": rerolls,
             "solver_status": solution.status,
             "objective_value": solution.objective_value,
             "active_star_hits": solution.active_star_hits,
@@ -169,6 +236,7 @@ class BackpackShopTurnAction(CustomAction):
 
     def _execute_move_op(self, op: MoveOp) -> None:
         """Translate a MoveOp into controller gestures."""
+        slot_idx = op.slot_index if op.slot_index is not None else 0
         if op.src_cell is not None and op.dst_cell is not None:
             x1, y1 = _cell_center(self._calibration, op.src_cell)
             x2, y2 = _cell_center(self._calibration, op.dst_cell)
@@ -178,12 +246,15 @@ class BackpackShopTurnAction(CustomAction):
                 self._controller.drag(x1, y1, x2, y2)
         elif op.kind == "move_to_storage" and op.src_cell is not None:
             x1, y1 = _cell_center(self._calibration, op.src_cell)
-            x2, y2 = _storage_center(self._calibration)
+            x2, y2 = _storage_center(self._calibration, slot_idx)
             self._controller.drag(x1, y1, x2, y2)
         elif op.kind == "move_from_storage" and op.dst_cell is not None:
-            x1, y1 = _storage_center(self._calibration)
+            x1, y1 = _storage_center(self._calibration, slot_idx)
             x2, y2 = _cell_center(self._calibration, op.dst_cell)
-            self._controller.drag(x1, y1, x2, y2)
+            if op.rotation_steps % 4 != 0:
+                self._controller.drag_and_rotate(x1, y1, x2, y2, op.rotation_steps)
+            else:
+                self._controller.drag(x1, y1, x2, y2)
 
     def run(
         self,

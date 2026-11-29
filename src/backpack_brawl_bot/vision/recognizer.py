@@ -8,17 +8,31 @@ from collections.abc import Callable
 import cv2
 import numpy as np
 
+from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.schemas import (
     Coord,
     GridState,
     PlacedItem,
+    Rotation,
     ScreenState,
     ShopOffer,
+    unique_rotations,
 )
 from backpack_brawl_bot.vision.calibration import CalibrationConfig
 from backpack_brawl_bot.vision.templates import TemplateLibrary, _crop_roi
 
 _INT_RE = re.compile(r"\d+")
+
+
+def _rotate_image(image: np.ndarray, rotation: Rotation) -> np.ndarray:
+    """Rotate a BGR image clockwise by 0, 90, 180, or 270 degrees."""
+    if rotation == 90:
+        return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+    if rotation == 180:
+        return cv2.rotate(image, cv2.ROTATE_180)
+    if rotation == 270:
+        return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return image
 
 
 def _match_best(
@@ -68,12 +82,18 @@ class BoardRecognizer:
         templates: TemplateLibrary,
         screen_threshold: float = 0.75,
         item_threshold: float = 0.75,
+        locked_threshold: float = 0.78,
+        catalog: Catalog | None = None,
+        multi_rotation: bool = False,
         ocr_fn: Callable[[np.ndarray], str] | None = None,
     ) -> None:
         self.cal = cal
         self.templates = templates
         self.screen_threshold = screen_threshold
         self.item_threshold = item_threshold
+        self.locked_threshold = locked_threshold
+        self.catalog = catalog
+        self.multi_rotation = multi_rotation
         self.ocr_fn = ocr_fn
 
     def _scale_factors(self, image: np.ndarray) -> tuple[float, float]:
@@ -97,53 +117,165 @@ class BoardRecognizer:
             return ScreenState.UNKNOWN, best_score
         return state, best_score
 
+    def detect_unlocked_mask(self, image: np.ndarray) -> list[list[bool]]:
+        """Detect which board cells are unlocked using `templates.ui` if present."""
+        height, width = image.shape[:2]
+        scaled = self.cal.scale_to(height, width)
+        rows = scaled.board_grid.rows
+        cols = scaled.board_grid.cols
+        locked_tmpl = self.templates.ui.get("cell_locked")
+        unlocked_tmpl = self.templates.ui.get("cell_unlocked_empty")
+        if locked_tmpl is None and unlocked_tmpl is None:
+            return [[True] * cols for _ in range(rows)]
+
+        scale = self._scale_factors(image)
+        mask: list[list[bool]] = []
+        for r in range(rows):
+            row_mask: list[bool] = []
+            for c in range(cols):
+                crop = _crop_roi(image, scaled.cell_rect(r, c))
+                locked_score = (
+                    _match_best(crop, {"locked": locked_tmpl}, scale=scale)[1]
+                    if locked_tmpl is not None
+                    else 0.0
+                )
+                unlocked_score = (
+                    _match_best(crop, {"unlocked": unlocked_tmpl}, scale=scale)[1]
+                    if unlocked_tmpl is not None
+                    else 0.0
+                )
+                is_unlocked = (locked_score < self.locked_threshold) or (
+                    unlocked_score > locked_score
+                )
+                row_mask.append(is_unlocked)
+            mask.append(row_mask)
+        return mask
+
     def parse_shop(self, image: np.ndarray) -> list[ShopOffer]:
-        """Match each calibrated shop slot against `templates.items`."""
+        """Match each calibrated shop slot against `templates.items` and parse cost."""
         height, width = image.shape[:2]
         scaled = self.cal.scale_to(height, width)
         offers: list[ShopOffer] = []
 
         scale = self._scale_factors(image)
         for idx in sorted(scaled.shop_slots):
-            crop = _crop_roi(image, scaled.shop_slot_rect(idx))
+            slot_rect = scaled.shop_slot_rect(idx)
+            crop = _crop_roi(image, slot_rect)
             best_name, best_score = _match_best(crop, self.templates.items, scale=scale)
             item_id = (
                 best_name
                 if best_name is not None and best_score >= self.item_threshold
                 else None
             )
+            cost: int | None = None
+            if (
+                self.ocr_fn is not None
+                and item_id is not None
+                and idx in scaled.shop_price_rois
+            ):
+                price_crop = _crop_roi(image, scaled.shop_price_rois[idx].to_tuple())
+                if price_crop.size > 0:
+                    m = _INT_RE.search(self.ocr_fn(price_crop))
+                    if m:
+                        cost = int(m.group(0))
             offers.append(
                 ShopOffer(
                     slot_index=idx,
                     item_id=item_id,
+                    cost=cost,
                     confidence=best_score,
                 )
             )
         return offers
 
+    def _candidate_rotations(self, item_id: str) -> list[Rotation]:
+        if self.catalog is not None and item_id in self.catalog.items:
+            item_def = self.catalog.items[item_id]
+            return unique_rotations(item_def.cells, item_def.stars)
+        if self.multi_rotation:
+            return [0, 90, 180, 270]
+        return [0]
+
     def parse_grid(self, image: np.ndarray) -> GridState:
-        """Match each calibrated board cell against `templates.items`."""
+        """Match board items across rotations with greedy cell-level NMS."""
         height, width = image.shape[:2]
         scaled = self.cal.scale_to(height, width)
         rows = scaled.board_grid.rows
         cols = scaled.board_grid.cols
-        unlocked_mask = [[True] * cols for _ in range(rows)]
+        unlocked_mask = self.detect_unlocked_mask(image)
+        if not self.templates.items:
+            return GridState(rows=rows, cols=cols, unlocked_mask=unlocked_mask, placed_items=[])
+
+        board_crop = _crop_roi(image, scaled.board_rect())
+        if board_crop.size == 0:
+            return GridState(rows=rows, cols=cols, unlocked_mask=unlocked_mask, placed_items=[])
+
+        b_h, b_w = board_crop.shape[:2]
+        cell_w = scaled.board_grid.width / cols
+        cell_h = scaled.board_grid.height / rows
+        sx, sy = self._scale_factors(image)
+
+        # (score, footprint_size, item_id, origin, rotation, occupied_cells)
+        candidates: list[tuple[float, int, str, Coord, Rotation, tuple[Coord, ...]]] = []
+
+        for item_id, base_tmpl in self.templates.items.items():
+            if base_tmpl.size == 0:
+                continue
+            item_def = (
+                self.catalog.items.get(item_id) if self.catalog is not None else None
+            )
+            for rot in self._candidate_rotations(item_id):
+                rot_tmpl = _rotate_image(base_tmpl, rot)
+                t_h, t_w = rot_tmpl.shape[:2]
+                if sx != 1.0 or sy != 1.0:
+                    t_w = max(1, round(t_w * sx))
+                    t_h = max(1, round(t_h * sy))
+                    rot_tmpl = cv2.resize(rot_tmpl, (t_w, t_h), interpolation=cv2.INTER_AREA)
+                if t_h > b_h or t_w > b_w:
+                    continue
+
+                res = cv2.matchTemplate(board_crop, rot_tmpl, cv2.TM_CCOEFF_NORMED)
+                ys, xs = np.where(res >= self.item_threshold)
+                for py, px in zip(ys.tolist(), xs.tolist(), strict=True):
+                    score = float(res[py, px])
+                    col = max(0, min(cols - 1, round(px / cell_w)))
+                    row = max(0, min(rows - 1, round(py / cell_h)))
+                    origin = Coord(row=row, col=col)
+                    placed_candidate = PlacedItem(
+                        instance_id="_tmp",
+                        item_id=item_id,
+                        origin=origin,
+                        rotation=rot,
+                    )
+                    occ = (
+                        placed_candidate.occupied_cells(item_def)
+                        if item_def is not None
+                        else (origin,)
+                    )
+                    candidates.append((score, len(occ), item_id, origin, rot, occ))
+
+        candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+        claimed: set[Coord] = set()
         placed: list[PlacedItem] = []
 
-        scale = self._scale_factors(image)
-        for r in range(rows):
-            for c in range(cols):
-                crop = _crop_roi(image, scaled.cell_rect(r, c))
-                best_name, best_score = _match_best(crop, self.templates.items, scale=scale)
-                if best_name is not None and best_score >= self.item_threshold:
-                    placed.append(
-                        PlacedItem(
-                            instance_id=f"{best_name}_{r}_{c}",
-                            item_id=best_name,
-                            origin=Coord(row=r, col=c),
-                            rotation=0,
-                        )
-                    )
+        for score, _size, item_id, origin, rot, occ in candidates:
+            del score
+            if any(
+                not (0 <= c.row < rows and 0 <= c.col < cols)
+                or not unlocked_mask[c.row][c.col]
+                or c in claimed
+                for c in occ
+            ):
+                continue
+            claimed.update(occ)
+            placed.append(
+                PlacedItem(
+                    instance_id=f"{item_id}_{origin.row}_{origin.col}",
+                    item_id=item_id,
+                    origin=origin,
+                    rotation=rot,
+                )
+            )
 
         return GridState(
             rows=rows,

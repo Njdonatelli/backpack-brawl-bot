@@ -61,6 +61,7 @@ class CalibrationConfig(BaseModel):
     board_grid: BoardGridConfig
     storage_slots: list[RectROI] = Field(default_factory=list)
     shop_slots: dict[int, RectROI] = Field(default_factory=dict)
+    shop_price_rois: dict[int, RectROI] = Field(default_factory=dict)
     hud_rois: dict[str, RectROI] = Field(default_factory=dict)
     buttons: dict[str, RectROI] = Field(default_factory=dict)
 
@@ -86,9 +87,15 @@ class CalibrationConfig(BaseModel):
             ),
             storage_slots=[slot.scaled(sx, sy) for slot in self.storage_slots],
             shop_slots={idx: roi.scaled(sx, sy) for idx, roi in self.shop_slots.items()},
+            shop_price_rois={idx: roi.scaled(sx, sy) for idx, roi in self.shop_price_rois.items()},
             hud_rois={name: roi.scaled(sx, sy) for name, roi in self.hud_rois.items()},
             buttons={name: roi.scaled(sx, sy) for name, roi in self.buttons.items()},
         )
+
+    def board_rect(self) -> tuple[int, int, int, int]:
+        """Return (x, y, width, height) of the entire board grid."""
+        g = self.board_grid
+        return (g.x, g.y, g.width, g.height)
 
     def cell_rect(self, row: int, col: int) -> tuple[int, int, int, int]:
         """Return (x, y, width, height) for the given board cell."""

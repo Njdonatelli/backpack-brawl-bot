@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +21,7 @@ from backpack_brawl_bot.models import Coord, GridState, PlacedItem, load_catalog
 from backpack_brawl_bot.solver import PlacementSolver, build_move_plan
 from backpack_brawl_bot.vision import (
     BoardRecognizer,
+    build_default_ocr,
     load_calibration,
     load_templates,
     render_debug_overlay,
@@ -54,6 +58,21 @@ def _run_cmd_with_timeout(args: list[str], timeout: int = 3) -> str:
         return f"not found ({args[0]})"
 
 
+def _find_emulator_exe() -> str:
+    """Resolve emulator.exe from PATH or standard Android SDK location."""
+    found = shutil.which("emulator")
+    if found:
+        return found
+    sdk_emu = (
+        Path(os.environ.get("LOCALAPPDATA", ""))
+        / "Android"
+        / "Sdk"
+        / "emulator"
+        / "emulator.exe"
+    )
+    return str(sdk_emu) if sdk_emu.exists() else "emulator"
+
+
 @app.command()
 def doctor() -> None:
     """Check Python, dependencies, ADB devices, and available AVDs."""
@@ -61,10 +80,24 @@ def doctor() -> None:
     typer.echo(f"maafw:   {_pkg_version('maafw')}")
     typer.echo(f"ortools: {_pkg_version('ortools')}")
     typer.echo(f"cv2:     {cv2.__version__}")
+    adb_out = _run_cmd_with_timeout(["adb", "devices"], timeout=3)
     typer.echo("ADB devices:")
-    typer.echo(f"  {_run_cmd_with_timeout(['adb', 'devices'], timeout=3)}")
+    typer.echo(f"  {adb_out}")
+    for line in adb_out.splitlines():
+        m = re.match(r"^(emulator-\d+)\s+device\b", line.strip())
+        if m:
+            serial = m.group(1)
+            boot = _run_cmd_with_timeout(
+                ["adb", "-s", serial, "shell", "getprop", "sys.boot_completed"], timeout=3
+            )
+            size = _run_cmd_with_timeout(["adb", "-s", serial, "shell", "wm", "size"], timeout=3)
+            pkg = _run_cmd_with_timeout(
+                ["adb", "-s", serial, "shell", "pm", "path", "com.rapidfiregames.backpackbrawl"],
+                timeout=3,
+            )
+            typer.echo(f"  [{serial}] boot={boot} | size={size} | backpack_brawl={pkg}")
     typer.echo("AVD list:")
-    typer.echo(f"  {_run_cmd_with_timeout(['emulator', '-list-avds'], timeout=3)}")
+    typer.echo(f"  {_run_cmd_with_timeout([_find_emulator_exe(), '-list-avds'], timeout=3)}")
 
 
 @app.command()
@@ -163,7 +196,13 @@ def run(
     catalog = load_catalog()
     calibration = load_calibration(config)
     templates = load_templates(DEFAULT_TEMPLATES)
-    recognizer = BoardRecognizer(cal=calibration, templates=templates)
+    ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
+    recognizer = BoardRecognizer(
+        cal=calibration,
+        templates=templates,
+        catalog=catalog,
+        ocr_fn=ocr_fn,
+    )
     runner = BotRunner(catalog=catalog, calibration=calibration, recognizer=recognizer)
 
     if live:
