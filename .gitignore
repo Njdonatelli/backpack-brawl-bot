@@ -7,3 +7,5 @@ runs/
 captures/
 debug_*.png
 assets/templates/raw/
+
+assets/templates/items_catalog/
