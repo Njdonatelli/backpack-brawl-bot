@@ -282,7 +282,7 @@ def _board_candidate_targets(
         xy = _cell_center(cal, c0)
         if xy not in targets:
             targets.append(xy)
-    return targets[:3]
+    return targets[:6]
 
 
 class BackpackStateRecognition(CustomRecognition):
@@ -799,7 +799,9 @@ class BackpackShopTurnAction(CustomAction):
                         break
 
             if not did_shop_op:
-                if (gold >= 4 or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < 3:
+                max_rr = 5 if self._hero == "enoch" else 3
+                min_gold = 3 if self._hero == "enoch" else 4
+                if (gold >= min_gold or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < max_rr:
                     btn = _button_center(cal, "reroll")
                     if btn is None:
                         break

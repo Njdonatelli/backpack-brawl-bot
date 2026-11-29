@@ -134,25 +134,29 @@ def score_enoch_offer(
     score = 2.5
     reasons: list[str] = []
 
-    if is_bag and unlocked_cells < 30:
-        score += 22.0
-        reasons.append("bag_expansion(+22)")
+    if is_bag and unlocked_cells < 28:
+        score += 24.0
+        reasons.append("bag_expansion(+24)")
 
-    if any(k in low for k in _ENOCH_TIER_S):
-        score += 12.0
-        reasons.append("enoch_s(+12)")
-    elif any(k in low for k in _ENOCH_TIER_A):
-        score += 6.5
-        reasons.append("enoch_a(+6.5)")
+    in_tier_s = any(k in low for k in _ENOCH_TIER_S)
+    in_tier_a = any(k in low for k in _ENOCH_TIER_A)
+    if in_tier_s:
+        score += 15.0
+        reasons.append("enoch_s(+15)")
+    elif in_tier_a:
+        score += 7.5
+        reasons.append("enoch_a(+7.5)")
 
-    is_junk = any(k in low for k in _ENOCH_JUNK) or (round_num > 4 and "broom" in low and "flying" not in low)
+    is_junk = any(k in low for k in _ENOCH_JUNK) or (
+        round_num > 4 and "broom" in low and "flying" not in low
+    )
     if is_junk:
-        score -= 6.0
-        reasons.append("junk(-6)")
-
-    if empty_cells >= 3 and not is_junk and not is_bag:
-        score += 4.0
-        reasons.append("fill_board(+4)")
+        score -= 8.0
+        reasons.append("junk(-8)")
+    elif not is_bag and not in_tier_s and not in_tier_a and rarity in ("common", "uncommon"):
+        # Heroic discipline: do not waste gold/cells on off-class common filler (rats, bugs, carp).
+        score -= 5.0
+        reasons.append("off_class_filler(-5)")
 
     r_bonus = _RARITY_BONUS.get(rarity, 0.0)
     if r_bonus > 0:
@@ -160,11 +164,11 @@ def score_enoch_offer(
         reasons.append(f"{rarity}(+{r_bonus:.0f})")
 
     if on_sale:
-        score += 3.5
-        reasons.append("sale(+3.5)")
+        score += 4.0
+        reasons.append("sale(+4)")
     if has_craft:
-        score += 2.5
-        reasons.append("craft(+2.5)")
+        score += 3.5
+        reasons.append("craft(+3.5)")
 
     # Enoch has 6.0 stamina (1.15/s): strongly prioritize getting 2-3 weapons first!
     weapon_cap = 2 if round_num <= 5 else 3
