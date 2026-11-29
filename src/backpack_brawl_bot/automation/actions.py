@@ -23,6 +23,7 @@ from backpack_brawl_bot.models import (
     ScreenState,
 )
 from backpack_brawl_bot.solver import PlacementSolver, ShopPolicy, build_move_plan
+from backpack_brawl_bot.solver.enoch_strategy import score_enoch_boon, score_enoch_offer
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon, score_ronan_offer
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
 from backpack_brawl_bot.vision.tooltip import ItemTooltip, inspect_shop_offer_tooltip
@@ -336,6 +337,7 @@ class BackpackShopTurnAction(CustomAction):
         solver: PlacementSolver | None = None,
         max_shop_steps: int = 8,
         settle_delay_s: float = 0.0,
+        hero: str = "ronan",
     ) -> None:
         super().__init__()
         self._recognizer = recognizer
@@ -346,6 +348,7 @@ class BackpackShopTurnAction(CustomAction):
         self._solver = solver or PlacementSolver()
         self._max_shop_steps = max_shop_steps
         self._settle_delay_s = settle_delay_s
+        self._hero = hero.lower()
         self._tooltip_cache: dict[str, ItemTooltip] = {}
         self.last_turn_summary: dict[str, Any] | None = None
 
@@ -421,10 +424,10 @@ class BackpackShopTurnAction(CustomAction):
             else 0
         )
         cur_sx, cur_sy = sx, sy
-        for dx, dy in cands:
+        for idx, (dx, dy) in enumerate(cands):
             self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=450)
             if self._settle_delay_s > 0:
-                time.sleep(0.45)
+                time.sleep(0.42)
             frame = self._controller.screencap()
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now = len(self._recognizer.detect_occupied_cells(frame, unlocked_mask))
@@ -432,7 +435,11 @@ class BackpackShopTurnAction(CustomAction):
                     return True, frame
             else:
                 return True, frame
-            cur_sx, cur_sy = _storage_center(cal, 0)
+            if idx == 0:
+                # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
+                cur_sx, cur_sy = sx, sy + 25
+            else:
+                cur_sx, cur_sy = _storage_center(cal, 0)
         return False, None
 
     def _rescue_storage_sweep(
@@ -474,12 +481,23 @@ class BackpackShopTurnAction(CustomAction):
             if not cands:
                 break
             dx, dy = cands[0]
+            before_occ = len(occ_now)
             self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=450)
             executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
-            moved += 1
             if self._settle_delay_s > 0:
                 time.sleep(0.35)
-            last_frame = self._controller.screencap()
+            after_frame = self._controller.screencap()
+            if hasattr(self._recognizer, "detect_occupied_cells"):
+                after_occ = len(
+                    self._recognizer.detect_occupied_cells(
+                        after_frame, current_state.grid.unlocked_mask
+                    )
+                )
+                if after_occ > before_occ:
+                    moved += 1
+            else:
+                moved += 1
+            last_frame = after_frame
         return last_frame, current_state
 
     def execute_turn(
@@ -568,7 +586,10 @@ class BackpackShopTurnAction(CustomAction):
                         col_txt = " ".join(
                             b.text for b in top_boxes if col_x1 <= b.cx <= col_x2
                         )
-                        sc = score_ronan_boon(col_txt)
+                        boon_fn = (
+                            score_enoch_boon if self._hero == "enoch" else score_ronan_boon
+                        )
+                        sc = boon_fn(col_txt)
                         if sc > best_bscore:
                             best_bscore = sc
                             best_btn = btn_c
@@ -713,7 +734,10 @@ class BackpackShopTurnAction(CustomAction):
                             o.drag_xy,
                             self._tooltip_cache,
                         )
-                    sc, reason = score_ronan_offer(
+                    score_fn = (
+                        score_enoch_offer if self._hero == "enoch" else score_ronan_offer
+                    )
+                    sc, reason = score_fn(
                         tooltip=tip,
                         item_id=o.item_id,
                         cost=o.cost,
@@ -726,9 +750,9 @@ class BackpackShopTurnAction(CustomAction):
                     if sc > 0:
                         scored_offers.append((sc, o, tip, reason))
                 scored_offers.sort(key=lambda x: x[0], reverse=True)
-                if scored_offers:
-                    _sc, go, tip, reason = scored_offers[0]
+                for _sc, go, tip, reason in scored_offers:
                     sx, sy = go.drag_xy  # type: ignore[misc]
+                    tried_slots.add(go.slot_index)
                     is_bag_offer = (tip is not None and tip.is_bag) or (
                         go.item_id is not None
                         and go.item_id in self._catalog.items
@@ -753,13 +777,17 @@ class BackpackShopTurnAction(CustomAction):
                     if ok:
                         label = (tip.name if tip is not None else None) or go.item_id or "item"
                         executed_ops.append(
-                            {"kind": "buy_ronan", "slot_index": go.slot_index, "name": label, "reason": reason}
+                            {
+                                "kind": f"buy_{self._hero}",
+                                "slot_index": go.slot_index,
+                                "name": label,
+                                "reason": reason,
+                            }
                         )
                         bought_names.append(label)
                         if tip is not None and tip.category == "weapon" and tip.stamina_cost > 0:
                             weapons_bought += 1
                         buys += 1
-                        tried_slots.add(go.slot_index)
                         if current_state.gold is not None and go.cost is not None:
                             current_state.gold = max(0, current_state.gold - go.cost)
                         if after_frame is not None:
@@ -768,6 +796,7 @@ class BackpackShopTurnAction(CustomAction):
                                 last_frame
                             )
                         did_shop_op = True
+                        break
 
             if not did_shop_op:
                 if (gold >= 4 or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < 3:

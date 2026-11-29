@@ -47,3 +47,4 @@ buttons:
   popup_fight: {x: 560, y: 1055, width: 325, height: 115}
   hero_play: {x: 378, y: 2225, width: 324, height: 115}
   hero_ronan: {x: 315, y: 1410, width: 215, height: 265}
+  hero_enoch: {x: 315, y: 855, width: 215, height: 265}

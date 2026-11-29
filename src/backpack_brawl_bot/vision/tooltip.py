@@ -44,11 +44,31 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
     cleaned = [t.strip() for t in texts if t.strip()]
     joined = " ".join(cleaned).lower()
 
-    # Extract item name from first non-version, non-tag title line.
+    # Extract item name from first non-version, non-tag, non-effect title line.
     name = "unknown"
     for line in cleaned:
         low = line.lower()
-        if any(skip in low for skip in ("8.0.", "gold", "sale", "fight!", "shop", "uses:")):
+        if (
+            line[0] in ("·", "•", "-", "+", "*", "★")
+            or any(
+                skip in low
+                for skip in (
+                    "8.0.",
+                    "gold",
+                    "sale",
+                    "fight!",
+                    "shop",
+                    "uses:",
+                    "level bonus",
+                    "chance to",
+                    "inflict ",
+                    "gain ",
+                    "every ",
+                    "on hit",
+                    "on shop",
+                )
+            )
+        ):
             continue
         if len(line) >= 2 and not line.isdigit():
             name = line

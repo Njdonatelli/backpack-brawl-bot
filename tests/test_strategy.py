@@ -127,3 +127,34 @@ def test_score_ronan_boon_and_survival_never_clicked(tmp_path: Path) -> None:
     )
     _, is_end_bare, _ = _handle_unknown_screen(frame, rec_bare, ctrl, idle_polls=1)
     assert is_end_bare is False
+
+
+def test_score_enoch_offer_and_boon() -> None:
+    from backpack_brawl_bot.solver.enoch_strategy import score_enoch_boon, score_enoch_offer
+
+    pumpkin = ItemTooltip(
+        name="Harvest Pumpkin",
+        category="accessory",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc_p, _ = score_enoch_offer(
+        pumpkin, None, cost=2, on_sale=False, round_num=2,
+        unlocked_cells=12, weapons_count=1, empty_cells=4,
+    )
+    scythe = ItemTooltip(
+        name="Grim Scythe",
+        category="weapon",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=1.0,
+        has_craft=False,
+    )
+    sc_w, _ = score_enoch_offer(
+        scythe, None, cost=8, on_sale=False, round_num=2,
+        unlocked_cells=12, weapons_count=1, empty_cells=4,
+    )
+    assert sc_w > sc_p > 10.0
+    assert score_enoch_boon("Inflict Curse and gain Lifesteal") > score_enoch_boon("Random")

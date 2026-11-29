@@ -199,7 +199,7 @@ class BoardRecognizer:
         self,
         image: np.ndarray,
         unlocked_mask: list[list[bool]],
-        std_threshold: float = 21.0,
+        std_threshold: float = 31.0,
     ) -> set[Coord]:
         """Return unlocked cells whose inner patch std-dev indicates an item is present."""
         height, width = image.shape[:2]
@@ -253,7 +253,7 @@ class BoardRecognizer:
                 for sb in sale_boxes
             )
             drag_x = min(width - 10, max(10, int(cb.cx + 45 * sx)))
-            drag_y = min(height - 10, max(10, int(cb.cy + 95 * sy)))
+            drag_y = min(height - 10, max(10, int(cb.cy + 65 * sy)))
             crop = _crop_roi(image, (drag_x - win_w // 2, drag_y - win_h // 2, win_w, win_h))
             best_name, best_score = _match_best(crop, self.templates.items, scale=(sx, sy))
             item_id = (

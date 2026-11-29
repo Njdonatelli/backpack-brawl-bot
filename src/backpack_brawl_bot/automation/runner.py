@@ -289,8 +289,9 @@ class BotRunner:
             catalog=self._catalog,
             calibration=self._calibration,
             controller=ctrl,
-            max_shop_steps=8,
+            max_shop_steps=14,
             settle_delay_s=0.6 if poll_delay_s > 0 else 0.0,
+            hero=hero,
         )
 
         turns = 0
@@ -387,19 +388,20 @@ class BotRunner:
                     match_turns += 1
                     idle_polls = 0
                     if save_previews_dir is not None:
+                        prefix = f"{hero.lower()}_m{match_idx}"
                         if match_turns == 1:
-                            _save_preview(frame, save_previews_dir / f"m{match_idx}_r1_shop.jpg")
+                            _save_preview(frame, save_previews_dir / f"{prefix}_r1_shop.jpg")
                         elif match_turns == 5:
-                            _save_preview(frame, save_previews_dir / f"m{match_idx}_mid_shop.jpg")
+                            _save_preview(frame, save_previews_dir / f"{prefix}_mid_shop.jpg")
                         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
                         if detect_boxes is not None:
                             top_txt = " ".join(
                                 b.text.lower() for b in detect_boxes(frame[: int(fh * 0.45), :])
                             )
                             if "boon" in top_txt:
-                                _save_preview(frame, save_previews_dir / f"m{match_idx}_boon.jpg")
+                                _save_preview(frame, save_previews_dir / f"{prefix}_boon.jpg")
                             elif "relic" in top_txt or "unique" in top_txt:
-                                _save_preview(frame, save_previews_dir / f"m{match_idx}_relic.jpg")
+                                _save_preview(frame, save_previews_dir / f"{prefix}_relic.jpg")
                     summary = shop_action.execute_turn(
                         state, frame_shape=(fh, fw), initial_frame=frame
                     )
@@ -424,7 +426,9 @@ class BotRunner:
                 elif screen == ScreenState.BATTLE:
                     idle_polls = 0
                     if save_previews_dir is not None:
-                        _save_preview(frame, save_previews_dir / f"m{match_idx}_late_battle.jpg")
+                        _save_preview(
+                            frame, save_previews_dir / f"{hero.lower()}_m{match_idx}_late_battle.jpg"
+                        )
                     self._append_jsonl(log_path, {"screen": "BATTLE", "conf": round(conf, 3)})
                     if poll_delay_s > 0:
                         time.sleep(max(2.5, poll_delay_s))
@@ -474,19 +478,21 @@ class BotRunner:
                         gestures += 1
                     if is_end:
                         joined_ocr = " ".join(t.lower() for t in ocr_texts)
-                        if (
-                            "victory" in joined_ocr
+                        has_real_victory = (
+                            "victory!" in joined_ocr
+                            or ("victory" in joined_ocr and "victory bonus" not in joined_ocr)
                             or "survival" in joined_ocr
-                            or "15" in joined_ocr
-                        ) and "defeat" not in joined_ocr:
-                            match_outcome = "WIN"
-                        elif "defeat" in joined_ocr and match_outcome != "WIN":
+                        )
+                        if "defeat" in joined_ocr:
                             match_outcome = "LOSS"
+                        elif has_real_victory and match_turns >= 15 and match_outcome != "LOSS":
+                            match_outcome = "WIN"
                         if not match_end_seen:
                             match_end_seen = True
                             if save_previews_dir is not None:
                                 _save_preview(
-                                    frame, save_previews_dir / f"m{match_idx}_summary.jpg"
+                                    frame,
+                                    save_previews_dir / f"{hero.lower()}_m{match_idx}_summary.jpg",
                                 )
                     Path("captures").mkdir(parents=True, exist_ok=True)
                     cv2.imwrite("captures/unknown_latest.png", frame)
