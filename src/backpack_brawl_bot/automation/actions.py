@@ -23,7 +23,9 @@ from backpack_brawl_bot.models import (
     ScreenState,
 )
 from backpack_brawl_bot.solver import PlacementSolver, ShopPolicy, build_move_plan
+from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon, score_ronan_offer
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
+from backpack_brawl_bot.vision.tooltip import ItemTooltip, inspect_shop_offer_tooltip
 
 
 def _recognize_game_state(recognizer: BoardRecognizer, image: Any) -> GameState:
@@ -169,9 +171,10 @@ def _find_empty_unlocked_cells(
     unlocked_mask: list[list[bool]],
     occupied: set[Coord],
 ) -> list[Coord]:
-    """Return empty unlocked cells, prioritizing cells with a vertical empty neighbor."""
+    """Return empty unlocked cells: Champion Bag first, then vertical pairs, then singles."""
     rows = len(unlocked_mask)
     cols = len(unlocked_mask[0]) if rows else 0
+    champ_first: list[Coord] = []
     tall_first: list[Coord] = []
     singles: list[Coord] = []
     for r in range(rows):
@@ -179,12 +182,106 @@ def _find_empty_unlocked_cells(
             coord = Coord(row=r, col=c)
             if not unlocked_mask[r][c] or coord in occupied:
                 continue
+            if r in (2, 3) and c in (4, 5, 6):
+                champ_first.append(coord)
+                continue
             below = Coord(row=r + 1, col=c)
             if r + 1 < rows and unlocked_mask[r + 1][c] and below not in occupied:
                 tall_first.append(coord)
             else:
                 singles.append(coord)
-    return tall_first + singles
+    return champ_first + tall_first + singles
+
+
+def _bag_candidate_targets(
+    cal: CalibrationConfig, unlocked_mask: list[list[bool]]
+) -> list[tuple[int, int]]:
+    """Return up to 4 candidate locked targets (2x2 centers, 1x2/2x1 midpoints, 1x1 centers)."""
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+    cands_2x2: list[tuple[int, int]] = []
+    cands_1x2: list[tuple[int, int]] = []
+    cands_1x1: list[tuple[int, int]] = []
+    for r in range(rows):
+        for c in range(cols):
+            if unlocked_mask[r][c]:
+                continue
+            adj = any(
+                0 <= r + dr < rows and 0 <= c + dc < cols and unlocked_mask[r + dr][c + dc]
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            )
+            if not adj:
+                continue
+            if (
+                r + 1 < rows
+                and c + 1 < cols
+                and not unlocked_mask[r + 1][c]
+                and not unlocked_mask[r][c + 1]
+                and not unlocked_mask[r + 1][c + 1]
+            ):
+                pts = [
+                    _cell_center(cal, Coord(row=r, col=c)),
+                    _cell_center(cal, Coord(row=r + 1, col=c)),
+                    _cell_center(cal, Coord(row=r, col=c + 1)),
+                    _cell_center(cal, Coord(row=r + 1, col=c + 1)),
+                ]
+                cands_2x2.append(
+                    (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
+                )
+            elif r + 1 < rows and not unlocked_mask[r + 1][c]:
+                p1 = _cell_center(cal, Coord(row=r, col=c))
+                p2 = _cell_center(cal, Coord(row=r + 1, col=c))
+                cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
+            elif c + 1 < cols and not unlocked_mask[r][c + 1]:
+                p1 = _cell_center(cal, Coord(row=r, col=c))
+                p2 = _cell_center(cal, Coord(row=r, col=c + 1))
+                cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
+            else:
+                cands_1x1.append(_cell_center(cal, Coord(row=r, col=c)))
+    return (cands_2x2 + cands_1x2 + cands_1x1)[:4]
+
+
+def _board_candidate_targets(
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    empty_cells: list[Coord],
+    is_2x2: bool = False,
+) -> list[tuple[int, int]]:
+    """Return up to 3 distinct candidate board targets for placing an item."""
+    empty_set = set(empty_cells)
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+    targets: list[tuple[int, int]] = []
+    if is_2x2:
+        for c0 in empty_cells:
+            if (
+                c0.row + 1 < rows
+                and c0.col + 1 < cols
+                and Coord(row=c0.row + 1, col=c0.col) in empty_set
+                and Coord(row=c0.row, col=c0.col + 1) in empty_set
+                and Coord(row=c0.row + 1, col=c0.col + 1) in empty_set
+            ):
+                pts = [
+                    _cell_center(cal, c0),
+                    _cell_center(cal, Coord(row=c0.row + 1, col=c0.col)),
+                    _cell_center(cal, Coord(row=c0.row, col=c0.col + 1)),
+                    _cell_center(cal, Coord(row=c0.row + 1, col=c0.col + 1)),
+                ]
+                targets.append(
+                    (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
+                )
+    for c0 in empty_cells:
+        if c0.row + 1 < rows and Coord(row=c0.row + 1, col=c0.col) in empty_set:
+            p1 = _cell_center(cal, c0)
+            p2 = _cell_center(cal, Coord(row=c0.row + 1, col=c0.col))
+            xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
+            if xy not in targets:
+                targets.append(xy)
+    for c0 in empty_cells:
+        xy = _cell_center(cal, c0)
+        if xy not in targets:
+            targets.append(xy)
+    return targets[:3]
 
 
 class BackpackStateRecognition(CustomRecognition):
@@ -249,6 +346,7 @@ class BackpackShopTurnAction(CustomAction):
         self._solver = solver or PlacementSolver()
         self._max_shop_steps = max_shop_steps
         self._settle_delay_s = settle_delay_s
+        self._tooltip_cache: dict[str, ItemTooltip] = {}
         self.last_turn_summary: dict[str, Any] | None = None
 
     def _free_storage_or_board_xy(
@@ -276,6 +374,114 @@ class BackpackShopTurnAction(CustomAction):
                     return _cell_center(active_cal, coord)
         return _storage_center(active_cal, 0)
 
+    def _try_place_bag(
+        self,
+        sx: int,
+        sy: int,
+        cal: CalibrationConfig,
+        unlocked_mask: list[list[bool]],
+        dy_off: int,
+    ) -> tuple[bool, Any]:
+        """Drag a bag onto candidate locked cells and verify unlocked count increases."""
+        before_cnt = sum(sum(r) for r in unlocked_mask)
+        cands = _bag_candidate_targets(cal, unlocked_mask)
+        if not cands:
+            return False, None
+        cur_sx, cur_sy = sx, sy
+        for dx, dy in cands:
+            for y_adj in (0, dy_off):
+                self._controller.drag(cur_sx, cur_sy, dx, dy + y_adj, duration_ms=450)
+                if self._settle_delay_s > 0:
+                    time.sleep(0.45)
+                frame = self._controller.screencap()
+                new_mask = self._recognizer.detect_unlocked_mask(frame)
+                if sum(sum(r) for r in new_mask) > before_cnt:
+                    return True, frame
+                cur_sx, cur_sy = _storage_center(cal, 0)
+        return False, None
+
+    def _try_place_item(
+        self,
+        sx: int,
+        sy: int,
+        cal: CalibrationConfig,
+        unlocked_mask: list[list[bool]],
+        empty_cells: list[Coord],
+        dy_off: int,
+        before_frame: Any = None,
+        is_2x2: bool = False,
+    ) -> tuple[bool, Any]:
+        """Drag an item onto candidate board cells and verify occupied count increases."""
+        cands = _board_candidate_targets(cal, unlocked_mask, empty_cells, is_2x2=is_2x2)
+        if not cands:
+            return False, None
+        before_occ = (
+            len(self._recognizer.detect_occupied_cells(before_frame, unlocked_mask))
+            if before_frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
+            else 0
+        )
+        cur_sx, cur_sy = sx, sy
+        for dx, dy in cands:
+            self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=450)
+            if self._settle_delay_s > 0:
+                time.sleep(0.45)
+            frame = self._controller.screencap()
+            if hasattr(self._recognizer, "detect_occupied_cells"):
+                occ_now = len(self._recognizer.detect_occupied_cells(frame, unlocked_mask))
+                if occ_now > before_occ:
+                    return True, frame
+            else:
+                return True, frame
+            cur_sx, cur_sy = _storage_center(cal, 0)
+        return False, None
+
+    def _rescue_storage_sweep(
+        self,
+        last_frame: Any,
+        current_state: GameState,
+        cal: CalibrationConfig,
+        dy_off: int,
+        executed_ops: list[dict[str, Any]],
+    ) -> tuple[Any, GameState]:
+        """Sweep 7 horizontal slots in Storage and move items onto empty board cells (no OCR)."""
+        if last_frame is None:
+            return last_frame, current_state
+        fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
+        sy = int(2210 * fh / 2400)
+        half_w = max(20, int(65 * fw / 1080))
+        half_h = max(20, int(65 * fh / 2400))
+        moved = 0
+        for s_idx, xf in enumerate((0.09, 0.23, 0.37, 0.50, 0.63, 0.77, 0.91)):
+            if moved >= 5:
+                break
+            if hasattr(self._recognizer, "detect_occupied_cells"):
+                occ_now = self._recognizer.detect_occupied_cells(
+                    last_frame, current_state.grid.unlocked_mask
+                )
+            else:
+                occ_now = set()
+            empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
+            if not empty_now:
+                break
+            sx = int(fw * xf)
+            scrop = last_frame[
+                max(0, sy - half_h) : min(fh, sy + half_h),
+                max(0, sx - half_w) : min(fw, sx + half_w),
+            ]
+            if scrop.size == 0 or float(scrop.std()) < 18.0:
+                continue
+            cands = _board_candidate_targets(cal, current_state.grid.unlocked_mask, empty_now)
+            if not cands:
+                break
+            dx, dy = cands[0]
+            self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=450)
+            executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
+            moved += 1
+            if self._settle_delay_s > 0:
+                time.sleep(0.35)
+            last_frame = self._controller.screencap()
+        return last_frame, current_state
+
     def execute_turn(
         self,
         state: GameState,
@@ -294,45 +500,79 @@ class BackpackShopTurnAction(CustomAction):
         executed_ops: list[dict[str, Any]] = []
         buys = 0
         rerolls = 0
+        weapons_bought = 0
+        bought_names: list[str] = []
         tried_slots: set[int] = set()
 
-        # Handle in-shop Boon / Relic choice ("Choose a Boon" / "Choose a Relic").
+        # Tooltip-open safety guard: if <6 unlocked cells detected, dismiss stray overlay.
+        if last_frame is not None and sum(sum(r) for r in current_state.grid.unlocked_mask) < 6:
+            fw_g, fh_g = int(last_frame.shape[1]), int(last_frame.shape[0])
+            self._controller.click(int(fw_g * 0.50), int(fh_g * 0.04))
+            if self._settle_delay_s > 0:
+                time.sleep(0.4)
+            last_frame = self._controller.screencap()
+            refreshed_g = _recognize_game_state(self._recognizer, last_frame)
+            if refreshed_g.screen == ScreenState.SHOP:
+                current_state = refreshed_g
+
+        # Handle in-shop Boon / Relic / Unique choice.
         dy_off = round(120 * cal.resolution.height / 2400)
         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
         if last_frame is not None and detect_boxes is not None:
             fh_top = int(last_frame.shape[0] * 0.5)
+            fw_f, fh_f = int(last_frame.shape[1]), int(last_frame.shape[0])
             top_boxes = detect_boxes(last_frame[:fh_top, :])
             top_joined = " ".join(b.text.lower() for b in top_boxes)
-            if "relic" in top_joined:
-                fw_f, fh_f = int(last_frame.shape[1]), int(last_frame.shape[0])
-                occ_r = (
-                    self._recognizer.detect_occupied_cells(
-                        last_frame, current_state.grid.unlocked_mask
+            if "relic" in top_joined or "unique" in top_joined:
+                for x_frac in (0.25, 0.42):
+                    occ_r = (
+                        self._recognizer.detect_occupied_cells(
+                            last_frame, current_state.grid.unlocked_mask
+                        )
+                        if hasattr(self._recognizer, "detect_occupied_cells")
+                        else set()
                     )
-                    if hasattr(self._recognizer, "detect_occupied_cells")
-                    else set()
-                )
-                empty_r = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_r)
-                if empty_r:
-                    dx_r, dy_r = _best_generic_target_xy(
+                    empty_r = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_r)
+                    if not empty_r:
+                        break
+                    dx_r, dy_r = _board_candidate_targets(
                         cal, current_state.grid.unlocked_mask, empty_r
-                    )
+                    )[0]
                     self._controller.drag(
-                        int(fw_f * 0.25), int(fh_f * 0.315), dx_r, dy_r + dy_off, duration_ms=550
+                        int(fw_f * x_frac), int(fh_f * 0.315), dx_r, dy_r + dy_off, duration_ms=550
                     )
                     executed_ops.append({"kind": "choose_relic"})
                     if self._settle_delay_s > 0:
                         time.sleep(1.0)
                     last_frame = self._controller.screencap()
-                    refreshed = _recognize_game_state(self._recognizer, last_frame)
-                    if refreshed.screen == ScreenState.SHOP:
-                        current_state = refreshed
-            elif any("boon" in b.text.lower() or b.text.strip().lower() == "choose" for b in top_boxes):
-                choose_btn = next(
-                    (b for b in top_boxes if b.text.strip().lower() == "choose"), None
+                    chk_boxes = detect_boxes(last_frame[:fh_top, :])
+                    chk_joined = " ".join(b.text.lower() for b in chk_boxes)
+                    if "relic" not in chk_joined and "unique" not in chk_joined:
+                        refreshed = _recognize_game_state(self._recognizer, last_frame)
+                        if refreshed.screen == ScreenState.SHOP:
+                            current_state = refreshed
+                        break
+            elif any(
+                "boon" in b.text.lower() or b.text.strip().lower() == "choose" for b in top_boxes
+            ):
+                choose_btns = sorted(
+                    (b for b in top_boxes if b.text.strip().lower() == "choose"),
+                    key=lambda b: b.cx,
                 )
-                if choose_btn is not None:
-                    self._controller.click(choose_btn.cx, choose_btn.cy)
+                if choose_btns:
+                    best_btn = choose_btns[0]
+                    best_bscore = -1.0
+                    for idx_c, btn_c in enumerate(choose_btns):
+                        col_x1 = int(fw_f * (idx_c / max(1, len(choose_btns))))
+                        col_x2 = int(fw_f * ((idx_c + 1) / max(1, len(choose_btns))))
+                        col_txt = " ".join(
+                            b.text for b in top_boxes if col_x1 <= b.cx <= col_x2
+                        )
+                        sc = score_ronan_boon(col_txt)
+                        if sc > best_bscore:
+                            best_bscore = sc
+                            best_btn = btn_c
+                    self._controller.click(best_btn.cx, best_btn.cy)
                     executed_ops.append({"kind": "choose_boon"})
                     if self._settle_delay_s > 0:
                         time.sleep(0.8)
@@ -342,38 +582,9 @@ class BackpackShopTurnAction(CustomAction):
                         current_state = refreshed
 
         # Rescue items sitting in Storage onto empty unlocked board cells before shopping.
-        if last_frame is not None and cal.storage_slots:
-            for s_idx, s_roi in enumerate(cal.storage_slots):
-                if hasattr(self._recognizer, "detect_occupied_cells"):
-                    occ_now = self._recognizer.detect_occupied_cells(
-                        last_frame, current_state.grid.unlocked_mask
-                    )
-                else:
-                    occ_now = set()
-                empty_now = _find_empty_unlocked_cells(
-                    current_state.grid.unlocked_mask, occ_now
-                )
-                if not empty_now:
-                    break
-                mx, my = max(2, int(s_roi.width * 0.2)), max(2, int(s_roi.height * 0.2))
-                scrop = last_frame[
-                    s_roi.y + my : s_roi.y + s_roi.height - my,
-                    s_roi.x + mx : s_roi.x + s_roi.width - mx,
-                ]
-                if scrop.size == 0 or float(scrop.std()) < 18.0:
-                    continue
-                sx, sy = _storage_center(cal, s_idx)
-                dx, dy = _best_generic_target_xy(
-                    cal, current_state.grid.unlocked_mask, empty_now
-                )
-                self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=450)
-                executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
-                if self._settle_delay_s > 0:
-                    time.sleep(self._settle_delay_s)
-                last_frame = self._controller.screencap()
-                refreshed = _recognize_game_state(self._recognizer, last_frame)
-                if refreshed.screen == ScreenState.SHOP:
-                    current_state = refreshed
+        last_frame, current_state = self._rescue_storage_sweep(
+            last_frame, current_state, cal, dy_off, executed_ops
+        )
 
         for _ in range(self._max_shop_steps):
             if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells"):
@@ -481,34 +692,85 @@ class BackpackShopTurnAction(CustomAction):
                         )
                     did_shop_op = True
 
-            if not did_shop_op and allow_unknown_buys and empty_cells:
-                generic_offers = [
-                    o
-                    for o in current_state.shop_offers
-                    if o.slot_index not in tried_slots
-                    and o.drag_xy is not None
-                    and o.cost is not None
-                    and o.cost <= gold
-                ]
-                generic_offers.sort(key=lambda o: (not o.on_sale, o.cost or 99))
-                if generic_offers:
-                    go = generic_offers[0]
+            if not did_shop_op and allow_unknown_buys:
+                unlocked_cnt = sum(sum(r) for r in current_state.grid.unlocked_mask)
+                round_num = current_state.round_num if current_state.round_num is not None else 1
+                scored_offers: list[tuple[float, Any, ItemTooltip | None, str]] = []
+                for o in current_state.shop_offers:
+                    if (
+                        o.slot_index in tried_slots
+                        or o.drag_xy is None
+                        or o.cost is None
+                        or o.cost > gold
+                    ):
+                        continue
+                    tip: ItemTooltip | None = None
+                    if o.item_id is None and last_frame is not None:
+                        tip = inspect_shop_offer_tooltip(
+                            self._controller,
+                            self._recognizer,
+                            last_frame,
+                            o.drag_xy,
+                            self._tooltip_cache,
+                        )
+                    sc, reason = score_ronan_offer(
+                        tooltip=tip,
+                        item_id=o.item_id,
+                        cost=o.cost,
+                        on_sale=o.on_sale,
+                        round_num=round_num,
+                        unlocked_cells=unlocked_cnt,
+                        weapons_count=weapons_bought,
+                        empty_cells=len(empty_cells),
+                    )
+                    if sc > 0:
+                        scored_offers.append((sc, o, tip, reason))
+                scored_offers.sort(key=lambda x: x[0], reverse=True)
+                if scored_offers:
+                    _sc, go, tip, reason = scored_offers[0]
                     sx, sy = go.drag_xy  # type: ignore[misc]
-                    dx, dy = _best_generic_target_xy(
-                        cal, current_state.grid.unlocked_mask, empty_cells
+                    is_bag_offer = (tip is not None and tip.is_bag) or (
+                        go.item_id is not None
+                        and go.item_id in self._catalog.items
+                        and self._catalog.get_item(go.item_id).is_bag
                     )
-                    self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=450)
-                    executed_ops.append(
-                        {"kind": "buy_generic", "slot_index": go.slot_index, "cost": go.cost}
-                    )
-                    buys += 1
-                    tried_slots.add(go.slot_index)
-                    if current_state.gold is not None and go.cost is not None:
-                        current_state.gold = max(0, current_state.gold - go.cost)
-                    did_shop_op = True
+                    if is_bag_offer:
+                        ok, after_frame = self._try_place_bag(
+                            sx, sy, cal, current_state.grid.unlocked_mask, dy_off
+                        )
+                    elif empty_cells:
+                        ok, after_frame = self._try_place_item(
+                            sx,
+                            sy,
+                            cal,
+                            current_state.grid.unlocked_mask,
+                            empty_cells,
+                            dy_off,
+                            before_frame=last_frame,
+                        )
+                    else:
+                        ok, after_frame = False, None
+                    if ok:
+                        label = (tip.name if tip is not None else None) or go.item_id or "item"
+                        executed_ops.append(
+                            {"kind": "buy_ronan", "slot_index": go.slot_index, "name": label, "reason": reason}
+                        )
+                        bought_names.append(label)
+                        if tip is not None and tip.category == "weapon" and tip.stamina_cost > 0:
+                            weapons_bought += 1
+                        buys += 1
+                        tried_slots.add(go.slot_index)
+                        if current_state.gold is not None and go.cost is not None:
+                            current_state.gold = max(0, current_state.gold - go.cost)
+                        if after_frame is not None:
+                            last_frame = after_frame
+                            current_state.grid.unlocked_mask = self._recognizer.detect_unlocked_mask(
+                                last_frame
+                            )
+                        did_shop_op = True
 
             if not did_shop_op:
-                if gold >= 4 and len(empty_cells) >= 2 and rerolls < 2:
+                if (gold >= 4 or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < 3:
                     btn = _button_center(cal, "reroll")
                     if btn is None:
                         break
@@ -521,16 +783,16 @@ class BackpackShopTurnAction(CustomAction):
                 else:
                     break
 
-            if self._settle_delay_s > 0:
-                time.sleep(self._settle_delay_s)
-            frame = self._controller.screencap()
-            last_frame = frame
-            refreshed = _recognize_game_state(self._recognizer, frame)
-            if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
-                if not refreshed.grid.storage_items and current_state.grid.storage_items:
-                    refreshed.grid.storage_items.extend(current_state.grid.storage_items)
-                current_state = refreshed
-                if did_shop_op and not executed_ops[-1]["kind"].startswith("buy"):
+            if executed_ops and executed_ops[-1]["kind"] == "reroll":
+                if self._settle_delay_s > 0:
+                    time.sleep(self._settle_delay_s)
+                frame = self._controller.screencap()
+                last_frame = frame
+                refreshed = _recognize_game_state(self._recognizer, frame)
+                if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
+                    if not refreshed.grid.storage_items and current_state.grid.storage_items:
+                        refreshed.grid.storage_items.extend(current_state.grid.storage_items)
+                    current_state = refreshed
                     tried_slots.clear()
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.
@@ -567,17 +829,23 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
-            (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
-        }
-        for op in moves:
-            src_rot: Rotation = (
-                src_rot_by_cell.get((op.item_id, op.src_cell), 0)
-                if op.src_cell is not None
-                else 0
-            )
-            self._execute_move_op(op, cal, src_rotation=src_rot)
-            executed_ops.append({"kind": op.kind, "item_id": op.item_id})
+        if solution.craft_pairs or solution.active_star_hits > 0:
+            src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
+                (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
+            }
+            for op in moves:
+                src_rot: Rotation = (
+                    src_rot_by_cell.get((op.item_id, op.src_cell), 0)
+                    if op.src_cell is not None
+                    else 0
+                )
+                self._execute_move_op(op, cal, src_rotation=src_rot)
+                executed_ops.append({"kind": op.kind, "item_id": op.item_id})
+
+        # Final storage sweep before Fight! if empty unlocked cells remain.
+        last_frame, current_state = self._rescue_storage_sweep(
+            last_frame, current_state, cal, dy_off, executed_ops
+        )
 
         fight_btn = _button_center(cal, "fight")
         if fight_btn is not None:
@@ -599,12 +867,25 @@ class BackpackShopTurnAction(CustomAction):
                         self._controller.click(*pbtn)
                         executed_ops.append({"kind": "popup_fight"})
 
+        unlocked_cells = sum(sum(r) for r in current_state.grid.unlocked_mask)
+        occupied_cells = (
+            len(
+                self._recognizer.detect_occupied_cells(
+                    last_frame, current_state.grid.unlocked_mask
+                )
+            )
+            if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
+            else len(current_state.grid.placed_items)
+        )
         summary = {
             "screen": current_state.screen.value,
             "round_num": current_state.round_num,
             "gold": current_state.gold,
             "buys": buys,
             "rerolls": rerolls,
+            "unlocked_cells": unlocked_cells,
+            "occupied_cells": occupied_cells,
+            "bought_names": bought_names,
             "solver_status": solution.status,
             "objective_value": solution.objective_value,
             "active_star_hits": solution.active_star_hits,

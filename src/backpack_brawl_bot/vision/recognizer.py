@@ -426,11 +426,28 @@ class BoardRecognizer:
         height, width = image.shape[:2]
         scaled = self.cal.scale_to(height, width)
         crop = _crop_roi(image, scaled.hud_rois[roi_name].to_tuple())
-        if crop.size == 0:
-            return None
-        raw = self.ocr_fn(crop)
-        match = _INT_RE.search(raw)
-        return int(match.group(0)) if match else None
+        if crop.size > 0:
+            raw = self.ocr_fn(crop)
+            match = _INT_RE.search(raw)
+            if match:
+                return int(match.group(0))
+        if roi_name == "gold":
+            detect_boxes = getattr(self.ocr_fn, "detect_boxes", None)
+            if detect_boxes is not None:
+                sx, sy = self._scale_factors(image)
+                band = _crop_roi(
+                    image,
+                    (int(380 * sx), int(1090 * sy), int(320 * sx), int(115 * sy)),
+                )
+                if band.size > 0:
+                    boxes = detect_boxes(band)
+                    int_boxes = [b for b in boxes if _INT_RE.search(b.text)]
+                    if int_boxes:
+                        int_boxes.sort(key=lambda b: b.cx, reverse=True)
+                        m = _INT_RE.search(int_boxes[0].text)
+                        if m:
+                            return int(m.group(0))
+        return None
 
     def parse_hud(self, image: np.ndarray) -> dict[str, int | None]:
         """Parse `gold`, `round`, `lives`, and `trophies` from HUD ROIs."""

@@ -190,6 +190,7 @@ def run(
     live: Annotated[bool, typer.Option("--live/--dry-run", help="Run against live ADB or dry-run.")] = False,
     max_matches: Annotated[int, typer.Option("--max-matches", help="Maximum matches to run.")] = 1,
     max_turns: Annotated[int, typer.Option("--max-turns", help="Maximum turns per run.")] = 30,
+    target_win_streak: Annotated[int, typer.Option("--target-win-streak", help="Stop after N consecutive Ranked wins (0=disabled).")] = 0,
     frames_dir: Annotated[Path | None, typer.Option("--frames-dir", help="Optional directory of PNG frames for dry-run.")] = None,
     previews_dir: Annotated[Path | None, typer.Option("--previews-dir", help="Optional directory for compressed (<150 KB) JPEG previews.")] = None,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
@@ -213,6 +214,7 @@ def run(
             hero=hero,
             max_matches=max_matches,
             max_turns=max_turns,
+            target_win_streak=target_win_streak,
             save_previews_dir=previews_dir,
         )
     else:
@@ -227,6 +229,7 @@ def run(
 
     typer.echo(
         f"Run complete ({report.mode}): turns={report.turns_executed}, "
-        f"matches={report.matches_completed}, gestures={report.gestures_count}, "
-        f"log={report.log_path}"
+        f"matches={report.matches_completed}, wins={report.wins}, "
+        f"streak={report.consecutive_wins}/{report.max_win_streak}, "
+        f"gestures={report.gestures_count}, log={report.log_path}"
     )

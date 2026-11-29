@@ -36,13 +36,16 @@ class RunReport:
     turns_executed: int
     matches_completed: int
     gestures_count: int
+    wins: int = 0
+    max_win_streak: int = 0
+    consecutive_wins: int = 0
 
 
 def _save_preview(frame: np.ndarray, path: Path) -> None:
     """Save a mobile-safe (<150 KB) 540x1200 JPEG preview."""
     path.parent.mkdir(parents=True, exist_ok=True)
     small = cv2.resize(frame, (540, 1200), interpolation=cv2.INTER_AREA)
-    cv2.imwrite(str(path), small, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+    cv2.imwrite(str(path), small, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
 
 
 def _handle_unknown_screen(
@@ -69,9 +72,19 @@ def _handle_unknown_screen(
         return "no_ocr_text", False, texts
 
     joined = " ".join(b.text.lower() for b in boxes)
-    is_match_end = (
-        any(kw in joined for kw in ("defeat", "victory", "match over", "rewards"))
-        and "next fight" not in joined
+    is_match_end = "next fight" not in joined and any(
+        kw in joined
+        for kw in (
+            "trophies",
+            "rating",
+            "victory bonus",
+            "tap to continue",
+            "finish",
+            "survival",
+            "match over",
+            "rewards",
+            "claim",
+        )
     )
 
     # 1. Loading / Connecting (no taps)
@@ -108,12 +121,14 @@ def _handle_unknown_screen(
                     return f"relic_{btn_kw}", False, texts
         return "relic_center_tap", False, texts
 
-    # 5. Priority OCR buttons (never tap "survival" or real-money prices "$")
+    # 5. Priority OCR buttons (never tap "survival", ads, or real-money prices)
     for kw in (
-        "next fight",
+        "finish",
         "claim",
         "collect",
-        "finish",
+        "end run",
+        "leave",
+        "next fight",
         "continue",
         "tap to continue",
         "confirm",
@@ -132,11 +147,15 @@ def _handle_unknown_screen(
         pat = re.compile(rf"\b{re.escape(kw)}\b")
         for b in boxes:
             txt = b.text.strip()
+            low = txt.lower()
             if (
                 len(txt) <= max_len
                 and "$" not in txt
-                and "survival" not in txt.lower()
-                and pat.search(txt.lower())
+                and not any(
+                    bad in low for bad in ("survival", "buy", "gems", "pass", "watch ad")
+                )
+                and low != "ad"
+                and pat.search(low)
             ):
                 ctrl.click(b.cx, b.cy)
                 return f"ocr_tap:{txt}", is_match_end, texts
@@ -240,6 +259,7 @@ class BotRunner:
         max_matches: int = 1,
         max_turns: int = 30,
         max_idle_polls: int = 45,
+        target_win_streak: int = 0,
         save_previews_dir: Path | None = None,
         controller: DeviceController | None = None,
         poll_delay_s: float = 2.5,
@@ -275,10 +295,15 @@ class BotRunner:
 
         turns = 0
         matches = 0
+        wins = 0
+        consecutive_wins = 0
+        max_win_streak = 0
+        match_idx = 1
+        match_turns = 0
+        match_outcome = "UNKNOWN"
         idle_polls = 0
         gestures = 0
         match_end_seen = False
-        battle_preview_saved = False
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -288,7 +313,7 @@ class BotRunner:
                 screen, conf = self._recognizer.classify_screen(frame)
 
                 if screen == ScreenState.HOME:
-                    if turns > 0:
+                    if match_turns > 0:
                         # Distinguish Play (new match -> previous finished) vs Continue (resume).
                         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
                         home_boxes = detect_boxes(frame) if detect_boxes is not None else []
@@ -299,18 +324,33 @@ class BotRunner:
                         )
                         if has_play_btn and "continue" not in home_txt:
                             matches += 1
-                            if save_previews_dir is not None:
-                                _save_preview(frame, save_previews_dir / "ranked_end.jpg")
+                            if match_outcome == "WIN":
+                                wins += 1
+                                consecutive_wins += 1
+                                max_win_streak = max(max_win_streak, consecutive_wins)
+                            else:
+                                consecutive_wins = 0
                             self._append_jsonl(
                                 log_path,
                                 {
-                                    "event": "match_completed_at_home",
+                                    "event": "match_summary",
+                                    "match_idx": match_idx,
+                                    "outcome": match_outcome,
+                                    "match_turns": match_turns,
                                     "matches_completed": matches,
-                                    "turns": turns,
+                                    "wins": wins,
+                                    "consecutive_wins": consecutive_wins,
+                                    "max_win_streak": max_win_streak,
                                 },
                             )
-                            if matches >= max_matches:
+                            if (
+                                target_win_streak > 0 and consecutive_wins >= target_win_streak
+                            ) or (target_win_streak == 0 and matches >= max_matches):
                                 break
+                            match_idx += 1
+                            match_turns = 0
+                            match_outcome = "UNKNOWN"
+                            match_end_seen = False
                     btn = _button_center(cal, "play_ranked")
                     if btn is not None:
                         ctrl.click(*btn)
@@ -344,14 +384,22 @@ class BotRunner:
                 elif screen == ScreenState.SHOP:
                     state = _recognize_game_state(self._recognizer, frame)
                     turns += 1
+                    match_turns += 1
                     idle_polls = 0
                     if save_previews_dir is not None:
-                        if turns == 1:
-                            _save_preview(frame, save_previews_dir / "ranked_early.jpg")
-                        elif turns == 4:
-                            _save_preview(frame, save_previews_dir / "ranked_mid.jpg")
-                        else:
-                            _save_preview(frame, save_previews_dir / "ranked_late.jpg")
+                        if match_turns == 1:
+                            _save_preview(frame, save_previews_dir / f"m{match_idx}_r1_shop.jpg")
+                        elif match_turns == 5:
+                            _save_preview(frame, save_previews_dir / f"m{match_idx}_mid_shop.jpg")
+                        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        if detect_boxes is not None:
+                            top_txt = " ".join(
+                                b.text.lower() for b in detect_boxes(frame[: int(fh * 0.45), :])
+                            )
+                            if "boon" in top_txt:
+                                _save_preview(frame, save_previews_dir / f"m{match_idx}_boon.jpg")
+                            elif "relic" in top_txt or "unique" in top_txt:
+                                _save_preview(frame, save_previews_dir / f"m{match_idx}_relic.jpg")
                     summary = shop_action.execute_turn(
                         state, frame_shape=(fh, fw), initial_frame=frame
                     )
@@ -375,9 +423,8 @@ class BotRunner:
 
                 elif screen == ScreenState.BATTLE:
                     idle_polls = 0
-                    if save_previews_dir is not None and not battle_preview_saved:
-                        _save_preview(frame, save_previews_dir / "ranked_battle.jpg")
-                        battle_preview_saved = True
+                    if save_previews_dir is not None:
+                        _save_preview(frame, save_previews_dir / f"m{match_idx}_late_battle.jpg")
                     self._append_jsonl(log_path, {"screen": "BATTLE", "conf": round(conf, 3)})
                     if poll_delay_s > 0:
                         time.sleep(max(2.5, poll_delay_s))
@@ -425,10 +472,22 @@ class BotRunner:
                         idle_polls += 1
                     if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync")):
                         gestures += 1
-                    if is_end and not match_end_seen:
-                        match_end_seen = True
-                        if save_previews_dir is not None:
-                            _save_preview(frame, save_previews_dir / "ranked_end.jpg")
+                    if is_end:
+                        joined_ocr = " ".join(t.lower() for t in ocr_texts)
+                        if (
+                            "victory" in joined_ocr
+                            or "survival" in joined_ocr
+                            or "15" in joined_ocr
+                        ) and "defeat" not in joined_ocr:
+                            match_outcome = "WIN"
+                        elif "defeat" in joined_ocr and match_outcome != "WIN":
+                            match_outcome = "LOSS"
+                        if not match_end_seen:
+                            match_end_seen = True
+                            if save_previews_dir is not None:
+                                _save_preview(
+                                    frame, save_previews_dir / f"m{match_idx}_summary.jpg"
+                                )
                     Path("captures").mkdir(parents=True, exist_ok=True)
                     cv2.imwrite("captures/unknown_latest.png", frame)
                     if idle_polls in (1, 5, 10, 15):
@@ -464,4 +523,7 @@ class BotRunner:
             turns_executed=turns,
             matches_completed=matches,
             gestures_count=gestures,
+            wins=wins,
+            max_win_streak=max_win_streak,
+            consecutive_wins=consecutive_wins,
         )

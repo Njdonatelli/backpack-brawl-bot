@@ -1,0 +1,163 @@
+"""Ronan-specific shop, stamina, bag, and Boon scoring strategy."""
+
+from __future__ import annotations
+
+from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+_TIER_S = (
+    "whetstone",
+    "steel bar",
+    "iron bar",
+    "hero sword",
+    "knight",
+    "champion",
+    "excalibur",
+    "twinblade",
+    "spiked shield",
+    "tower shield",
+    "plate armor",
+    "chainmail",
+    "cactus",
+    "stamina potion",
+    "heroic potion",
+    "banana",
+    "clover",
+    "unique",
+)
+
+_TIER_A = (
+    "wooden sword",
+    "buckler",
+    "shield",
+    "armor",
+    "helm",
+    "dagger",
+    "apple",
+    "herb",
+    "health potion",
+    "ruby",
+    "emerald",
+    "topaz",
+    "sapphire",
+    "amethyst",
+    "gloves",
+    "boots",
+    "ring",
+    "amulet",
+    "torch",
+    "axe",
+    "spear",
+    "lance",
+    "hammer",
+    "mace",
+)
+
+_AVOID_ALWAYS = ("wand", "staff", "spellbook", "mana orb")
+_AVOID_LATE = ("broom", "wooden stick")
+_JUNK_ITEMS = ("rock", "pebble", "coal", "fisherman", "hook")
+
+_RARITY_BONUS = {
+    "mythic": 14.0,
+    "legendary": 11.0,
+    "epic": 8.0,
+    "rare": 5.0,
+    "uncommon": 2.0,
+    "common": 0.0,
+}
+
+_BOON_KEYWORDS: dict[str, float] = {
+    "thorn": 5.0,
+    "armor": 4.5,
+    "block": 4.5,
+    "shield": 4.5,
+    "stamina": 5.0,
+    "weapon": 4.0,
+    "melee": 4.0,
+    "crit": 3.5,
+    "health": 3.0,
+    "regen": 3.0,
+    "gold": 3.0,
+    "haste": 3.5,
+    "speed": 3.5,
+    "bleed": 3.0,
+}
+
+
+def score_ronan_offer(
+    tooltip: ItemTooltip | None,
+    item_id: str | None,
+    cost: int,
+    on_sale: bool,
+    round_num: int,
+    unlocked_cells: int,
+    weapons_count: int,
+    empty_cells: int,
+) -> tuple[float, str]:
+    """Score a shop offer for Ronan, enforcing bag priority and stamina caps."""
+    label = (tooltip.name if tooltip is not None else None) or item_id or "unknown"
+    low = label.lower()
+    is_bag = tooltip.is_bag if tooltip is not None else ("bag" in low or "pack" in low)
+    category = tooltip.category if tooltip is not None else ("bag" if is_bag else "accessory")
+    rarity = tooltip.rarity if tooltip is not None else "common"
+    stamina_cost = tooltip.stamina_cost if tooltip is not None else 0.0
+    has_craft = tooltip.has_craft if tooltip is not None else False
+
+    score = 2.0
+    reasons: list[str] = []
+
+    if is_bag and unlocked_cells < 28:
+        score += 20.0
+        reasons.append("bag_expansion(+20)")
+
+    if any(k in low for k in _TIER_S):
+        score += 10.0
+        reasons.append("tier_s(+10)")
+    elif any(k in low for k in _TIER_A):
+        score += 6.0
+        reasons.append("tier_a(+6)")
+
+    is_off_class = any(k in low for k in _AVOID_ALWAYS) or (
+        round_num > 4 and any(k in low for k in _AVOID_LATE)
+    )
+    if is_off_class:
+        score -= 7.0
+        reasons.append("off_class(-7)")
+    is_junk = any(k in low for k in _JUNK_ITEMS)
+    if is_junk:
+        score -= 5.0
+        reasons.append("junk(-5)")
+
+    if empty_cells >= 4 and not is_off_class and not is_junk and not is_bag:
+        score += 3.5
+        reasons.append("fill_board(+3.5)")
+
+    r_bonus = _RARITY_BONUS.get(rarity, 0.0)
+    if r_bonus > 0:
+        score += r_bonus
+        reasons.append(f"{rarity}(+{r_bonus:.0f})")
+
+    if on_sale:
+        score += 3.0
+        reasons.append("sale(+3)")
+    if has_craft:
+        score += 2.5
+        reasons.append("craft(+2.5)")
+
+    # Stamina guardrail: cap stamina-consuming weapons at 2 early, 3 mid/late.
+    weapon_cap = 2 if round_num <= 5 else 3
+    if category == "weapon" and stamina_cost > 0:
+        if weapons_count >= weapon_cap:
+            score -= 12.0
+            reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-12)")
+    elif not is_bag and stamina_cost == 0.0 and weapons_count >= 2:
+        score += 3.0
+        reasons.append("zero_stam_synergy(+3)")
+
+    net = score - float(cost) * 0.9
+    return net, f"{label} ({cost}g): " + (", ".join(reasons) if reasons else "base")
+
+
+def score_ronan_boon(card_text: str) -> float:
+    """Score a Boon card's OCR text for Ronan synergy."""
+    low = card_text.lower()
+    return sum(weight for kw, weight in _BOON_KEYWORDS.items() if kw in low)

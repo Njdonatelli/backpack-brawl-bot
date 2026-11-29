@@ -1,0 +1,140 @@
+"""Tooltip OCR inspection and sprite-hash caching for shop items."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import cv2
+import numpy as np
+
+_RARITIES = ("mythic", "legendary", "epic", "rare", "uncommon", "common")
+_BAG_WORDS = ("bag", "pouch", "pack", "satchel", "sack", "belt", "quiver")
+_STAMINA_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:stamina|stam)\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ItemTooltip:
+    """Parsed metadata from an in-game item tooltip overlay."""
+
+    name: str
+    category: str
+    rarity: str
+    is_bag: bool
+    stamina_cost: float
+    has_craft: bool
+    raw_texts: tuple[str, ...] = ()
+
+
+def sprite_hash(crop: np.ndarray) -> str:
+    """Return a stable MD5 hash of a downsampled 16x16 grayscale sprite crop."""
+    if crop.size == 0:
+        return "empty"
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+    small = cv2.resize(gray, (16, 16), interpolation=cv2.INTER_AREA)
+    quantized = (small // 16).astype(np.uint8).tobytes()
+    return hashlib.md5(quantized).hexdigest()
+
+
+def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
+    """Parse raw OCR lines from a Backpack Brawl tooltip into structured metadata."""
+    cleaned = [t.strip() for t in texts if t.strip()]
+    joined = " ".join(cleaned).lower()
+
+    # Extract item name from first non-version, non-tag title line.
+    name = "unknown"
+    for line in cleaned:
+        low = line.lower()
+        if any(skip in low for skip in ("8.0.", "gold", "sale", "fight!", "shop", "uses:")):
+            continue
+        if len(line) >= 2 and not line.isdigit():
+            name = line
+            break
+
+    rarity = "common"
+    for r in _RARITIES:
+        if r in joined:
+            rarity = r
+            break
+
+    is_bag = any(bw in name.lower() or bw in joined for bw in _BAG_WORDS)
+
+    if is_bag:
+        category = "bag"
+    elif any(k in joined for k in ("weapon", "melee", "ranged", "damage", "dps")):
+        category = "weapon"
+    elif any(k in joined for k in ("armor", "shield", "block")):
+        category = "armor"
+    elif "potion" in joined:
+        category = "potion"
+    elif any(k in joined for k in ("food", "fruit", "herb")):
+        category = "food"
+    elif "relic" in joined:
+        category = "relic"
+    else:
+        category = "accessory"
+
+    stamina_cost = 0.0
+    m = _STAMINA_RE.search(joined)
+    if m:
+        stamina_cost = float(m.group(1))
+    elif category == "weapon" and "dagger" not in name.lower():
+        stamina_cost = 1.0
+
+    has_craft = any(k in joined for k in ("craft", "recipe", "combines", "+"))
+
+    return ItemTooltip(
+        name=name,
+        category=category,
+        rarity=rarity,
+        is_bag=is_bag,
+        stamina_cost=stamina_cost,
+        has_craft=has_craft,
+        raw_texts=tuple(cleaned),
+    )
+
+
+def inspect_shop_offer_tooltip(
+    ctrl: Any,
+    recognizer: Any,
+    frame: np.ndarray,
+    drag_xy: tuple[int, int],
+    cache: dict[str, ItemTooltip],
+) -> ItemTooltip | None:
+    """Tap a shop offer to read its tooltip OCR (cached by sprite hash), then dismiss."""
+    fh, fw = frame.shape[:2]
+    cx, cy = int(drag_xy[0]), int(drag_xy[1])
+    if cy < int(fh * 0.14) or cy > int(fh * 0.48):
+        return None
+    win = max(40, int(140 * fw / 1080))
+    x1 = max(0, cx - win // 2)
+    y1 = max(0, cy - win // 2)
+    x2 = min(fw, cx + win // 2)
+    y2 = min(fh, cy + win // 2)
+    crop = frame[y1:y2, x1:x2]
+    key = sprite_hash(crop)
+    if key in cache:
+        return cache[key]
+
+    detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
+    if detect_boxes is None:
+        return None
+
+    ctrl.click(cx, cy)
+    time.sleep(0.28)
+    tip_frame = ctrl.screencap()
+    th, _tw = tip_frame.shape[:2]
+    overlay = tip_frame[int(th * 0.15) : int(th * 0.85), :]
+    boxes = detect_boxes(overlay)
+    tooltip = parse_tooltip_texts([b.text for b in boxes])
+
+    # Dismiss tooltip by tapping the blank dark top area (never hit "Shop ▲" at y=12%).
+    ctrl.click(int(fw * 0.50), int(fh * 0.04))
+    time.sleep(0.22)
+
+    if tooltip.name != "unknown":
+        cache[key] = tooltip
+    return tooltip
