@@ -40,20 +40,20 @@ def test_calibration_load_and_scaling() -> None:
     cal = load_calibration()
     assert cal.resolution.width == 1080
     assert cal.resolution.height == 2400
-    assert cal.board_grid.rows == 7
+    assert cal.board_grid.rows == 6
     assert cal.board_grid.cols == 9
 
     x, y, w, h = cal.cell_rect(0, 0)
-    assert (x, y, w, h) == (72, 620, 104, 104)
-    assert cal.cell_center(0, 0) == (124, 672)
-    assert cal.shop_slot_rect(0) == (80, 1650, 170, 210)
-    assert cal.button_center("fight") == (880, 2140)
+    assert (x, y, w, h) == (0, 1260, 120, 120)
+    assert cal.cell_center(0, 0) == (60, 1320)
+    assert cal.shop_slot_rect(0) == (185, 380, 170, 270)
+    assert cal.button_center("fight") == (872, 112)
 
     scaled = cal.scale_to(1600, 720)
     assert scaled.resolution.width == 720
     assert scaled.resolution.height == 1600
     sx, sy, sw, sh = scaled.cell_rect(0, 0)
-    assert (sx, sy) == (48, 413)
+    assert (sx, sy) == (0, 840)
     assert sw > 0 and sh > 0
 
 
@@ -71,11 +71,11 @@ def test_slice_board_and_shop(tmp_path: Path) -> None:
     cal = load_calibration()
     img = np.full((2400, 1080, 3), 25, dtype=np.uint8)
     paths = slice_board_and_shop(img, cal, tmp_path / "slices")
-    assert len(paths) == 7 * 9 + 5
+    assert len(paths) == 6 * 9 + 5
     cell_00 = cv2.imread(str(tmp_path / "slices" / "cell_r0_c0.png"))
     shop_0 = cv2.imread(str(tmp_path / "slices" / "shop_0.png"))
-    assert cell_00 is not None and cell_00.shape[:2] == (104, 104)
-    assert shop_0 is not None and shop_0.shape[:2] == (210, 170)
+    assert cell_00 is not None and cell_00.shape[:2] == (120, 120)
+    assert shop_0 is not None and shop_0.shape[:2] == (270, 170)
 
 
 def test_recognizer_screen_items_and_ocr(tmp_path: Path) -> None:
@@ -106,7 +106,7 @@ def test_recognizer_screen_items_and_ocr(tmp_path: Path) -> None:
     cv2.imwrite(str(tmp_path / "items" / "buckler.png"), shield_tmpl)
 
     lib = load_templates(tmp_path)
-    ocr_values = iter(["Gold: 14", "R3", "5 lives", "2"])
+    ocr_values = iter(["5", "Gold: 14", "R3", "5 lives", "2"])
     recognizer = BoardRecognizer(
         cal=cal,
         templates=lib,

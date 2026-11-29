@@ -3,37 +3,45 @@ resolution:
   height: 2400
 
 board_grid:
-  rows: 7
+  rows: 6
   cols: 9
-  x: 72
-  y: 620
-  width: 936
-  height: 728
+  x: 0
+  y: 1260
+  width: 1080
+  height: 720
 
 storage_slots:
-  - {x: 80, y: 1420, width: 140, height: 140}
-  - {x: 240, y: 1420, width: 140, height: 140}
-  - {x: 400, y: 1420, width: 140, height: 140}
-  - {x: 560, y: 1420, width: 140, height: 140}
-  - {x: 720, y: 1420, width: 140, height: 140}
+  - {x: 60, y: 2130, width: 160, height: 160}
+  - {x: 260, y: 2130, width: 160, height: 160}
+  - {x: 460, y: 2130, width: 160, height: 160}
+  - {x: 660, y: 2130, width: 160, height: 160}
+  - {x: 860, y: 2130, width: 160, height: 160}
 
 shop_slots:
-  0: {x: 80, y: 1650, width: 170, height: 210}
-  1: {x: 265, y: 1650, width: 170, height: 210}
-  2: {x: 450, y: 1650, width: 170, height: 210}
-  3: {x: 635, y: 1650, width: 170, height: 210}
-  4: {x: 820, y: 1650, width: 170, height: 210}
+  0: {x: 185, y: 380, width: 170, height: 270}
+  1: {x: 685, y: 355, width: 170, height: 275}
+  2: {x: 110, y: 710, width: 175, height: 380}
+  3: {x: 450, y: 665, width: 165, height: 285}
+  4: {x: 800, y: 765, width: 145, height: 275}
+
+shop_price_rois:
+  0: {x: 205, y: 385, width: 75, height: 75}
+  1: {x: 705, y: 355, width: 75, height: 75}
+  2: {x: 120, y: 710, width: 75, height: 75}
+  3: {x: 450, y: 660, width: 75, height: 75}
+  4: {x: 820, y: 765, width: 75, height: 75}
 
 hud_rois:
-  gold: {x: 420, y: 80, width: 160, height: 64}
-  round: {x: 40, y: 80, width: 180, height: 64}
-  lives: {x: 680, y: 80, width: 140, height: 64}
-  trophies: {x: 860, y: 80, width: 160, height: 64}
+  gold: {x: 565, y: 1100, width: 105, height: 95}
+  round: {x: 270, y: 145, width: 75, height: 80}
+  lives: {x: 355, y: 145, width: 75, height: 80}
+  trophies: {x: 435, y: 145, width: 75, height: 80}
 
 buttons:
-  play_ranked: {x: 340, y: 1860, width: 400, height: 130}
-  fight: {x: 740, y: 2080, width: 280, height: 120}
-  reroll: {x: 80, y: 2080, width: 240, height: 120}
-  next_round: {x: 340, y: 1920, width: 400, height: 120}
-  continue: {x: 340, y: 1920, width: 400, height: 120}
-  claim: {x: 340, y: 1920, width: 400, height: 120}
+  play_ranked: {x: 265, y: 1445, width: 550, height: 200}
+  fight: {x: 710, y: 60, width: 325, height: 105}
+  reroll: {x: 940, y: 1085, width: 110, height: 110}
+  next_round: {x: 340, y: 1960, width: 400, height: 145}
+  continue: {x: 340, y: 1960, width: 400, height: 145}
+  claim: {x: 340, y: 1960, width: 400, height: 145}
+  popup_fight: {x: 560, y: 1055, width: 325, height: 115}
