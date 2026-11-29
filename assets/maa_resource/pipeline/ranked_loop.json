@@ -3,11 +3,33 @@
     "recognition": "DirectHit",
     "action": "DoNothing",
     "next": [
+      "DetectPopup",
       "DetectShop",
+      "DetectHeroSelect",
       "DetectHome",
       "DetectPostBattle",
       "DetectMatchEnd",
       "DetectBattle"
+    ]
+  },
+  "DetectPopup": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "POPUP"
+    },
+    "next": [
+      "ConfirmPopup"
+    ]
+  },
+  "DetectHeroSelect": {
+    "recognition": "Custom",
+    "custom_recognition": "BackpackStateRecognition",
+    "custom_recognition_param": {
+      "expected_screen": "HERO_SELECT"
+    },
+    "next": [
+      "ConfirmHero"
     ]
   },
   "DetectShop": {
@@ -113,6 +135,31 @@
       "button": "continue"
     },
     "post_delay": 1500,
+    "next": [
+      "RankedEntry"
+    ]
+  },
+  "ConfirmPopup": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "BackpackMenuAction",
+    "custom_action_param": {
+      "button": "popup_fight"
+    },
+    "post_delay": 1200,
+    "next": [
+      "WaitBattle",
+      "RankedEntry"
+    ]
+  },
+  "ConfirmHero": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "BackpackMenuAction",
+    "custom_action_param": {
+      "button": "hero_play"
+    },
+    "post_delay": 2500,
     "next": [
       "RankedEntry"
     ]

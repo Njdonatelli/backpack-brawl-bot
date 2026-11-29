@@ -232,6 +232,50 @@
       "cells": [{"row": 0, "col": 0}],
       "stars": [],
       "base_power": 6.0
+    },
+    {
+      "id": "cactus",
+      "name": "Cactus",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["nature", "thorns"],
+      "cells": [{"row": 0, "col": 0}],
+      "stars": [],
+      "base_power": 4.0
+    },
+    {
+      "id": "broom",
+      "name": "Broom",
+      "cost": 3,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["weapon", "melee"],
+      "cells": [{"row": 0, "col": 0}, {"row": 1, "col": 0}, {"row": 2, "col": 0}],
+      "stars": [],
+      "base_power": 4.5
+    },
+    {
+      "id": "wooden_stick",
+      "name": "Wooden Stick",
+      "cost": 2,
+      "sell_value": 1,
+      "rarity": "common",
+      "tags": ["weapon", "nature"],
+      "cells": [{"row": 0, "col": 0}, {"row": 1, "col": 0}],
+      "stars": [],
+      "base_power": 3.0
+    },
+    {
+      "id": "knight_sword",
+      "name": "Knight Sword",
+      "cost": 4,
+      "sell_value": 2,
+      "rarity": "common",
+      "tags": ["weapon", "melee"],
+      "cells": [{"row": 0, "col": 0}, {"row": 1, "col": 0}],
+      "stars": [{"row": 0, "col": 1, "tag_filter": ["armor", "weapon"], "bonus": 2.5}],
+      "base_power": 6.0
     }
   ]
 }

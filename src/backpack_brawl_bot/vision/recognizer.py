@@ -117,6 +117,23 @@ class BoardRecognizer:
             return ScreenState.UNKNOWN, best_score
         return state, best_score
 
+    @staticmethod
+    def _corner_median_blue(cell: np.ndarray) -> float:
+        """Return median blue channel of the 4 inner corners (bag fabric vs stone)."""
+        h, w = cell.shape[:2]
+        m1 = max(1, min(h, w) // 14)
+        m2 = max(m1 + 2, min(h, w) // 5)
+        corners = np.concatenate(
+            [
+                cell[m1:m2, m1:m2].reshape(-1, 3),
+                cell[m1:m2, w - m2 : w - m1].reshape(-1, 3),
+                cell[h - m2 : h - m1, m1:m2].reshape(-1, 3),
+                cell[h - m2 : h - m1, w - m2 : w - m1].reshape(-1, 3),
+            ],
+            axis=0,
+        )
+        return float(np.median(corners[:, 0]))
+
     def detect_unlocked_mask(self, image: np.ndarray) -> list[list[bool]]:
         """Detect which board cells are unlocked using `templates.ui` if present."""
         height, width = image.shape[:2]
@@ -128,25 +145,46 @@ class BoardRecognizer:
         if locked_tmpl is None and unlocked_tmpl is None:
             return [[True] * cols for _ in range(rows)]
 
+        use_corner_blue = (
+            locked_tmpl is not None
+            and unlocked_tmpl is not None
+            and locked_tmpl.ndim == 3
+            and unlocked_tmpl.ndim == 3
+        )
+        blue_mid = 0.0
+        locked_higher_blue = True
+        if use_corner_blue:
+            lb = self._corner_median_blue(locked_tmpl)
+            ub = self._corner_median_blue(unlocked_tmpl)
+            if abs(lb - ub) >= 12.0:
+                blue_mid = (lb + ub) / 2.0
+                locked_higher_blue = lb > ub
+            else:
+                use_corner_blue = False
+
         scale = self._scale_factors(image)
         mask: list[list[bool]] = []
         for r in range(rows):
             row_mask: list[bool] = []
             for c in range(cols):
                 crop = _crop_roi(image, scaled.cell_rect(r, c))
-                locked_score = (
-                    _match_best(crop, {"locked": locked_tmpl}, scale=scale)[1]
-                    if locked_tmpl is not None
-                    else 0.0
-                )
-                unlocked_score = (
-                    _match_best(crop, {"unlocked": unlocked_tmpl}, scale=scale)[1]
-                    if unlocked_tmpl is not None
-                    else 0.0
-                )
-                is_unlocked = (locked_score < self.locked_threshold) or (
-                    unlocked_score > locked_score
-                )
+                if use_corner_blue and crop.size > 0:
+                    cb = self._corner_median_blue(crop)
+                    is_unlocked = (cb < blue_mid) if locked_higher_blue else (cb > blue_mid)
+                else:
+                    locked_score = (
+                        _match_best(crop, {"locked": locked_tmpl}, scale=scale)[1]
+                        if locked_tmpl is not None
+                        else 0.0
+                    )
+                    unlocked_score = (
+                        _match_best(crop, {"unlocked": unlocked_tmpl}, scale=scale)[1]
+                        if unlocked_tmpl is not None
+                        else 0.0
+                    )
+                    is_unlocked = (locked_score < self.locked_threshold) or (
+                        unlocked_score > locked_score
+                    )
                 row_mask.append(is_unlocked)
             mask.append(row_mask)
         return mask

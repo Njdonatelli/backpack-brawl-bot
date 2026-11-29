@@ -124,12 +124,17 @@ class BackpackShopTurnAction(CustomAction):
         self._settle_delay_s = settle_delay_s
         self.last_turn_summary: dict[str, Any] | None = None
 
-    def _free_storage_or_board_xy(self, state: GameState) -> tuple[int, int]:
+    def _free_storage_or_board_xy(
+        self,
+        state: GameState,
+        cal: CalibrationConfig | None = None,
+    ) -> tuple[int, int]:
         """Return pixel (x, y) of the first free storage slot, or first free unlocked cell."""
-        n_storage = len(self._calibration.storage_slots)
+        active_cal = cal or self._calibration
+        n_storage = len(active_cal.storage_slots)
         used = len(state.grid.storage_items)
         if n_storage > 0 and used < n_storage:
-            return _storage_center(self._calibration, used)
+            return _storage_center(active_cal, used)
 
         occupied: set[Coord] = set()
         for p in state.grid.placed_items:
@@ -141,11 +146,20 @@ class BackpackShopTurnAction(CustomAction):
             for c, is_unlocked in enumerate(row_mask):
                 coord = Coord(row=r, col=c)
                 if is_unlocked and coord not in occupied:
-                    return _cell_center(self._calibration, coord)
-        return _storage_center(self._calibration, 0)
+                    return _cell_center(active_cal, coord)
+        return _storage_center(active_cal, 0)
 
-    def execute_turn(self, state: GameState) -> dict[str, Any]:
+    def execute_turn(
+        self,
+        state: GameState,
+        frame_shape: tuple[int, int] | None = None,
+    ) -> dict[str, Any]:
         """Plan and execute an iterative shop turn for the given GameState."""
+        cal = (
+            self._calibration.scale_to(frame_shape[0], frame_shape[1])
+            if frame_shape is not None
+            else self._calibration
+        )
         current_state = state
         executed_ops: list[dict[str, Any]] = []
         buys = 0
@@ -163,8 +177,8 @@ class BackpackShopTurnAction(CustomAction):
                 break
             op = actionable[0].op
             if op.kind == "buy" and op.slot_index is not None:
-                sx, sy = _shop_center(self._calibration, op.slot_index)
-                dx, dy = self._free_storage_or_board_xy(current_state)
+                sx, sy = _shop_center(cal, op.slot_index)
+                dx, dy = self._free_storage_or_board_xy(current_state, cal)
                 self._controller.drag(sx, sy, dx, dy)
                 executed_ops.append({"kind": "buy", "slot_index": op.slot_index, "item_id": op.item_id})
                 buys += 1
@@ -176,7 +190,7 @@ class BackpackShopTurnAction(CustomAction):
                         0, current_state.gold - self._catalog.get_item(op.item_id).cost
                     )
             elif op.kind == "reroll":
-                btn = _button_center(self._calibration, "reroll")
+                btn = _button_center(cal, "reroll")
                 if btn is None:
                     break
                 self._controller.click(*btn)
@@ -203,14 +217,14 @@ class BackpackShopTurnAction(CustomAction):
             current_state.grid,
             solution,
             self._catalog,
-            max_storage_slots=max(1, len(self._calibration.storage_slots)),
+            max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
         for op in moves:
-            self._execute_move_op(op)
+            self._execute_move_op(op, cal)
             executed_ops.append({"kind": op.kind, "item_id": op.item_id})
 
-        fight_btn = _button_center(self._calibration, "fight")
+        fight_btn = _button_center(cal, "fight")
         if fight_btn is not None:
             self._controller.click(*fight_btn)
             executed_ops.append({"kind": "fight"})
@@ -231,23 +245,28 @@ class BackpackShopTurnAction(CustomAction):
         self.last_turn_summary = summary
         return summary
 
-    def _execute_move_op(self, op: MoveOp) -> None:
+    def _execute_move_op(
+        self,
+        op: MoveOp,
+        cal: CalibrationConfig | None = None,
+    ) -> None:
         """Translate a MoveOp into controller gestures."""
+        active_cal = cal or self._calibration
         slot_idx = op.slot_index if op.slot_index is not None else 0
         if op.src_cell is not None and op.dst_cell is not None:
-            x1, y1 = _cell_center(self._calibration, op.src_cell)
-            x2, y2 = _cell_center(self._calibration, op.dst_cell)
+            x1, y1 = _cell_center(active_cal, op.src_cell)
+            x2, y2 = _cell_center(active_cal, op.dst_cell)
             if op.rotation_steps % 4 != 0:
                 self._controller.drag_and_rotate(x1, y1, x2, y2, op.rotation_steps)
             else:
                 self._controller.drag(x1, y1, x2, y2)
         elif op.kind == "move_to_storage" and op.src_cell is not None:
-            x1, y1 = _cell_center(self._calibration, op.src_cell)
-            x2, y2 = _storage_center(self._calibration, slot_idx)
+            x1, y1 = _cell_center(active_cal, op.src_cell)
+            x2, y2 = _storage_center(active_cal, slot_idx)
             self._controller.drag(x1, y1, x2, y2)
         elif op.kind == "move_from_storage" and op.dst_cell is not None:
-            x1, y1 = _storage_center(self._calibration, slot_idx)
-            x2, y2 = _cell_center(self._calibration, op.dst_cell)
+            x1, y1 = _storage_center(active_cal, slot_idx)
+            x2, y2 = _cell_center(active_cal, op.dst_cell)
             if op.rotation_steps % 4 != 0:
                 self._controller.drag_and_rotate(x1, y1, x2, y2, op.rotation_steps)
             else:
@@ -264,7 +283,7 @@ class BackpackShopTurnAction(CustomAction):
         state = _recognize_game_state(self._recognizer, frame)
         if state.screen not in (ScreenState.SHOP, ScreenState.UNKNOWN):
             return CustomAction.RunResult(success=False)
-        self.execute_turn(state)
+        self.execute_turn(state, frame_shape=(int(frame.shape[0]), int(frame.shape[1])))
         return CustomAction.RunResult(success=True)
 
 
@@ -294,7 +313,9 @@ class BackpackMenuAction(CustomAction):
                 button = str(params.get("button", button))
             except json.JSONDecodeError:
                 pass
-        center = _button_center(self._calibration, button)
+        frame = self._controller.screencap()
+        cal = self._calibration.scale_to(int(frame.shape[0]), int(frame.shape[1]))
+        center = _button_center(cal, button)
         if center is None:
             return CustomAction.RunResult(success=False)
         ok = self._controller.click(*center)
