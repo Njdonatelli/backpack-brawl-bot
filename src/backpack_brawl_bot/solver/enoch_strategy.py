@@ -224,25 +224,31 @@ def score_enoch_offer(
     # then guard against overdraft beyond ENOCH_MAX_STAMINA_RATIO (1.35x regen).
     weapon_cap = 2 if round_num <= 5 else 3
     if category == "weapon":
-        if weapons_count < 2:
+        if stamina_cost == 0.0 and weapons_count < 4:
+            score += 14.0
+            reasons.append("free_dps_weapon(+14)")
+        elif weapons_count < 2:
             score += 28.0
             reasons.append("need_weapons(+28)")
-        elif weapons_count < 3 and rarity in ("rare", "epic", "legendary", "mythic"):
-            score += 10.0
-            reasons.append(f"need_dps_{rarity}(+10)")
-        elif stamina_cost > 0:
-            projected_ratio = (stamina_demand_per_sec + stamina_cost / 2.5) / max(
-                0.1, stamina_regen
-            )
-            if weapons_count >= weapon_cap and not any(
-                k in low for k in ("soulharvester", "duskreaver", "grim scythe")
+        else:
+            if weapons_count < 3 and (
+                rarity in ("rare", "epic", "legendary", "mythic") or round_num >= 4
             ):
-                return -15.0, f"{label} ({cost}g): hard_stamina_cap({weapons_count}/{weapon_cap})"
-            elif projected_ratio > ENOCH_MAX_STAMINA_RATIO:
-                score -= ENOCH_STAMINA_OVERDRAFT_PENALTY
-                reasons.append(
-                    f"stamina_overdraft({projected_ratio:.2f}x,-{ENOCH_STAMINA_OVERDRAFT_PENALTY:.0f})"
+                score += 14.0
+                reasons.append("need_midgame_weapon(+14)")
+            if stamina_cost > 0:
+                projected_ratio = (stamina_demand_per_sec + stamina_cost / 2.5) / max(
+                    0.1, stamina_regen
                 )
+                if weapons_count >= weapon_cap and not any(
+                    k in low for k in ("soulharvester", "duskreaver", "grim scythe")
+                ):
+                    return -15.0, f"{label} ({cost}g): hard_stamina_cap({weapons_count}/{weapon_cap})"
+                elif projected_ratio > ENOCH_MAX_STAMINA_RATIO:
+                    score -= ENOCH_STAMINA_OVERDRAFT_PENALTY
+                    reasons.append(
+                        f"stamina_overdraft({projected_ratio:.2f}x,-{ENOCH_STAMINA_OVERDRAFT_PENALTY:.0f})"
+                    )
     elif not is_bag and stamina_cost == 0.0:
         if "harvest pumpkin" in low and round_num >= 3:
             score -= 2.0

@@ -809,7 +809,7 @@ class BackpackShopTurnAction(CustomAction):
             current_state, weapons_bought = self._reconcile_tracker_state(current_state, last_frame)
 
         bag_dy_off = round(240 * cal.resolution.height / 2400)
-        dy_off = round(120 * cal.resolution.height / 2400)
+        dy_off = round(240 * cal.resolution.height / 2400)
 
         # Round 1 live Enoch: immediately place the free starter 2x2 Leather Bag from Storage center.
         if (
@@ -934,6 +934,11 @@ class BackpackShopTurnAction(CustomAction):
                 occupied = self._recognizer.detect_occupied_cells(
                     last_frame, current_state.grid.unlocked_mask
                 )
+                if self._tracker is not None:
+                    for ti in self._tracker.placed_items:
+                        fp = ti.occupied_cells(self._catalog)
+                        if any(cell in occupied for cell in fp):
+                            occupied.update(fp)
             else:
                 occupied = set()
                 for p in current_state.grid.placed_items:
@@ -1152,11 +1157,25 @@ class BackpackShopTurnAction(CustomAction):
                         )
                     if o.item_id is None and tip is not None and not tip.is_bag:
                         chk_id = self._resolve_catalog_item_id(None, tip.name)
-                        if chk_id not in self._catalog.items and not any(
+                        if chk_id not in self._catalog.items and tip.category != "weapon" and not any(
                             k in tip.name.lower()
                             for k in (
                                 "scythe",
                                 "sickle",
+                                "sword",
+                                "dagger",
+                                "axe",
+                                "bow",
+                                "staff",
+                                "wand",
+                                "spear",
+                                "hammer",
+                                "mace",
+                                "flail",
+                                "blade",
+                                "broom",
+                                "reaper",
+                                "cleaver",
                                 "pumpkin",
                                 "lantern",
                                 "skull",
@@ -1180,6 +1199,21 @@ class BackpackShopTurnAction(CustomAction):
                     if self._hero == "enoch":
                         chk_lbl = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res = self._resolve_catalog_item_id(o.item_id, chk_lbl)
+                        if self._tracker is not None:
+                            _enoch_caps = {
+                                "wooden_buckler": 1,
+                                "round_shield": 1,
+                                "banana": 1,
+                                "apple": 1,
+                                "harvest_pumpkin": 2,
+                                "lucky_clover": 2,
+                            }
+                            if chk_res in _enoch_caps:
+                                _cnt = sum(
+                                    1 for ti in self._tracker.placed_items if ti.item_id == chk_res
+                                )
+                                if _cnt >= _enoch_caps[chk_res]:
+                                    continue
                         if chk_res == "simple_sickle" and (
                             weapons_bought >= 2
                             or (

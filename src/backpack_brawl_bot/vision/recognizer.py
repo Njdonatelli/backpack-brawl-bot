@@ -124,6 +124,26 @@ class BoardRecognizer:
         return state, best_score
 
     @staticmethod
+    def _corner_median_bmr(cell: np.ndarray, bottom_only: bool = False) -> float:
+        """Return median (B - R) of inner corners (gray/neutral bag fabric vs blue stone)."""
+        h, w = cell.shape[:2]
+        m1 = max(1, min(h, w) // 14)
+        m2 = max(m1 + 2, min(h, w) // 5)
+        parts = [
+            cell[h - m2 : h - m1, m1:m2].reshape(-1, 3),
+            cell[h - m2 : h - m1, w - m2 : w - m1].reshape(-1, 3),
+        ]
+        if not bottom_only:
+            parts.extend(
+                [
+                    cell[m1:m2, m1:m2].reshape(-1, 3),
+                    cell[m1:m2, w - m2 : w - m1].reshape(-1, 3),
+                ]
+            )
+        corners = np.concatenate(parts, axis=0)
+        return float(np.median(corners[:, 0].astype(np.float32) - corners[:, 2].astype(np.float32)))
+
+    @staticmethod
     def _corner_median_blue(cell: np.ndarray) -> float:
         """Return median blue channel of the 4 inner corners (bag fabric vs stone)."""
         h, w = cell.shape[:2]
@@ -151,6 +171,8 @@ class BoardRecognizer:
         if locked_tmpl is None and unlocked_tmpl is None:
             return [[True] * cols for _ in range(rows)]
 
+        use_corner_bmr = False
+        bmr_thresh = 7.0
         use_corner_blue = (
             locked_tmpl is not None
             and unlocked_tmpl is not None
@@ -160,6 +182,10 @@ class BoardRecognizer:
         blue_mid = 0.0
         locked_higher_blue = True
         if use_corner_blue:
+            lb_bmr = self._corner_median_bmr(locked_tmpl)
+            ub_bmr = self._corner_median_bmr(unlocked_tmpl)
+            if lb_bmr >= 10.0 and ub_bmr <= 2.0 and (lb_bmr - ub_bmr) >= 12.0:
+                use_corner_bmr = True
             lb = self._corner_median_blue(locked_tmpl)
             ub = self._corner_median_blue(unlocked_tmpl)
             if abs(lb - ub) >= 12.0:
@@ -174,7 +200,9 @@ class BoardRecognizer:
             row_mask: list[bool] = []
             for c in range(cols):
                 crop = _crop_roi(image, scaled.cell_rect(r, c))
-                if use_corner_blue and crop.size > 0:
+                if use_corner_bmr and crop.size > 0:
+                    is_unlocked = self._corner_median_bmr(crop, bottom_only=(r == 0)) < bmr_thresh
+                elif use_corner_blue and crop.size > 0:
                     cb = self._corner_median_blue(crop)
                     is_unlocked = (cb < blue_mid) if locked_higher_blue else (cb > blue_mid)
                 else:
