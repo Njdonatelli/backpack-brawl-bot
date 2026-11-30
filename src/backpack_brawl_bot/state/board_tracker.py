@@ -686,7 +686,16 @@ class PersistentBoardTracker:
                 ]
                 while frontier:
                     cr, cc = frontier.pop()
-                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    for dr, dc in (
+                        (-1, 0),
+                        (1, 0),
+                        (0, -1),
+                        (0, 1),
+                        (-1, -1),
+                        (-1, 1),
+                        (1, -1),
+                        (1, 1),
+                    ):
                         nr, nc = cr + dr, cc + dc
                         if (nr, nc) in cand_new and (nr, nc) not in connected_new:
                             connected_new.add((nr, nc))

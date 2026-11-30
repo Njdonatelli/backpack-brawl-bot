@@ -503,7 +503,8 @@ class BackpackShopTurnAction(CustomAction):
             return False, None
         cur_sx, cur_sy = sx, sy
         for dx, dy in cands:
-            self._controller.drag(cur_sx, cur_sy, dx, dy, duration_ms=450)
+            dst_y = min(cal.resolution.height - 40, dy + dy_off)
+            self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=450)
             if self._settle_delay_s > 0:
                 time.sleep(0.45)
             frame = self._controller.screencap()
@@ -807,7 +808,7 @@ class BackpackShopTurnAction(CustomAction):
         if self._tracker is not None:
             current_state, weapons_bought = self._reconcile_tracker_state(current_state, last_frame)
 
-        dy_off = round(120 * cal.resolution.height / 2400)
+        dy_off = round(240 * cal.resolution.height / 2400)
 
         # Round 1 live Enoch: immediately place the free starter 2x2 Leather Bag from Storage center.
         if (
