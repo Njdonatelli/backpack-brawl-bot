@@ -129,7 +129,7 @@ def inspect_shop_offer_tooltip(
     cx, cy = int(drag_xy[0]), int(drag_xy[1])
     if cy < int(fh * 0.14) or cy > int(fh * 0.48):
         return None
-    win = max(40, int(140 * fw / 1080))
+    win = max(36, int(76 * fw / 1080))
     x1 = max(0, cx - win // 2)
     y1 = max(0, cy - win // 2)
     x2 = min(fw, cx + win // 2)
@@ -146,10 +146,8 @@ def inspect_shop_offer_tooltip(
     ctrl.click(cx, cy)
     time.sleep(0.16)
     tip_frame = ctrl.screencap()
-    th, tw = tip_frame.shape[:2]
+    th, _tw = tip_frame.shape[:2]
     overlay = tip_frame[int(th * 0.15) : int(th * 0.85), :]
-    if tw > 600:
-        overlay = cv2.resize(overlay, (tw // 2, overlay.shape[0] // 2))
     boxes = detect_boxes(overlay)
     tooltip = parse_tooltip_texts([b.text for b in boxes])
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -55,11 +56,88 @@ def _save_preview(frame: np.ndarray, path: Path, max_bytes: int = 150_000) -> Pa
     return path
 
 
+def _read_shop_trophies(frame: np.ndarray, recognizer: BoardRecognizer) -> int | None:
+    """Read the trophy counter next to the heart on SHOP screens (returns 0..15)."""
+    if recognizer.ocr_fn is None or frame is None or frame.size == 0:
+        return None
+    fh, fw = frame.shape[:2]
+    crop = frame[int(fh * 0.054) : int(fh * 0.092), int(fw * 0.389) : int(fw * 0.477)]
+    if crop.size == 0:
+        return None
+    txt = str(recognizer.ocr_fn(crop) or "").strip()
+    m = re.search(r"\d+", txt)
+    if not m:
+        return None
+    val = int(m.group(0))
+    return val if 0 <= val <= 15 else None
+
+
+def _send_trophy_milestone_sms(
+    frame: np.ndarray,
+    milestone: int,
+    match_idx: int,
+    hero: str,
+    save_previews_dir: Path | None,
+    sms_to: str | None,
+    log_path: Path,
+    append_fn: Any,
+) -> None:
+    """Save a <150 KB milestone screencap and text it via Gmail MMS gateway if configured."""
+    out_dir = save_previews_dir or log_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jpg_path = out_dir / f"{hero.lower()}_m{match_idx}_trophies_{milestone}.jpg"
+    _save_preview(frame, jpg_path)
+    sms_ok = False
+    err_msg = ""
+    if sms_to:
+        subj = f"{hero.title()} {milestone} Trophies (Match {match_idx})"
+        body = f"{hero.title()} earned {milestone} trophies in Ranked Match {match_idx}."
+        try:
+            proc = subprocess.run(
+                [
+                    "gmail",
+                    "mutate",
+                    "send-with-attachment",
+                    "--to",
+                    sms_to,
+                    "--subject",
+                    subj,
+                    "--body",
+                    body,
+                    "--file",
+                    str(jpg_path),
+                ],
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            sms_ok = proc.returncode == 0
+            if not sms_ok:
+                err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
+        except Exception as exc:  # noqa: BLE001
+            err_msg = str(exc)[:200]
+    append_fn(
+        log_path,
+        {
+            "event": "trophy_milestone",
+            "match_idx": match_idx,
+            "milestone": milestone,
+            "path": str(jpg_path),
+            "sms_to": sms_to,
+            "sms_ok": sms_ok,
+            "error": err_msg,
+        },
+    )
+
+
 def _handle_unknown_screen(
     frame: np.ndarray,
     recognizer: BoardRecognizer,
     ctrl: DeviceController,
     idle_polls: int,
+    hero: str = "ronan",
 ) -> tuple[str, bool, list[str]]:
     """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Relic picks, and modals.
 
@@ -100,12 +178,29 @@ def _handle_unknown_screen(
     ):
         return "loading_wait", False, texts
 
-    # 2. Cloud Sync (Choose Progress)
-    if "get from cloud" in joined or ("choose progress" in joined and "cloud" in joined):
+    # 2. Cloud Sync (Choose Progress) — click the button, not the column header
+    if "get from cloud" in joined or "upload to cloud" in joined or (
+        "choose progress" in joined and "cloud" in joined
+    ):
+        for btn_kw in ("upload to cloud", "get from cloud"):
+            for b in boxes:
+                if btn_kw in b.text.lower():
+                    ctrl.click(b.cx, b.cy)
+                    return f"cloud_sync:{b.text}", False, texts
+
+    # 2b. Select Hero screen — always lock onto target hero before Play
+    if "select hero" in joined:
+        h, _w = frame.shape[:2]
+        top_ok = any(hero.lower() in b.text.lower() for b in boxes if b.cy < h * 0.28)
+        if not top_ok:
+            for b in boxes:
+                if hero.lower() in b.text.lower() and b.cy >= h * 0.35:
+                    ctrl.click(b.cx, b.cy)
+                    return f"select_hero:{hero}", False, texts
         for b in boxes:
-            if "cloud" in b.text.lower():
+            if b.text.strip().lower() in ("play", "continue") and b.cy >= h * 0.75:
                 ctrl.click(b.cx, b.cy)
-                return f"cloud_sync:{b.text}", False, texts
+                return f"ocr_tap:{b.text}", False, texts
 
     # 3. Launcher / Off-app recovery
     if idle_polls >= 4 and any(
@@ -326,7 +421,8 @@ class BotRunner:
         target_win_streak: int = 0,
         save_previews_dir: Path | None = None,
         controller: DeviceController | None = None,
-        poll_delay_s: float = 2.5,
+        poll_delay_s: float = 2.0,
+        milestone_sms_to: str | None = None,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
@@ -355,7 +451,7 @@ class BotRunner:
             calibration=self._calibration,
             controller=ctrl,
             max_shop_steps=14,
-            settle_delay_s=0.6 if poll_delay_s > 0 else 0.0,
+            settle_delay_s=0.3 if poll_delay_s > 0 else 0.0,
             hero=hero,
             tracker=tracker,
             hero_def=self._get_hero_def(hero),
@@ -372,6 +468,12 @@ class BotRunner:
         idle_polls = 0
         gestures = 0
         match_end_seen = False
+        round_start_ts = time.monotonic()
+        round_durations: list[float] = []
+        max_avg_round_s = 0.0
+        consecutive_shop_turns = 0
+        saw_battle_this_round = False
+        sent_milestones: set[int] = set()
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -388,6 +490,37 @@ class BotRunner:
                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                 cal = self._calibration.scale_to(fh, fw)
                 screen, conf = self._recognizer.classify_screen(frame)
+
+                if poll_delay_s > 0 and (match_turns > 0 or consecutive_shop_turns >= 3):
+                    elapsed_s = time.monotonic() - round_start_ts
+                    baseline_avg = max_avg_round_s if len(round_durations) >= 2 else 45.0
+                    limit_s = max(90.0, 2.0 * baseline_avg)
+                    if elapsed_s > limit_s or consecutive_shop_turns >= 3:
+                        wd_dir = save_previews_dir or log_path.parent
+                        wd_path = wd_dir / f"watchdog_m{match_idx}_r{match_turns}.jpg"
+                        _save_preview(frame, wd_path)
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "round_watchdog_triggered",
+                                "match_idx": match_idx,
+                                "match_turns": match_turns,
+                                "elapsed_s": round(elapsed_s, 1),
+                                "max_avg_s": round(baseline_avg, 1),
+                                "limit_s": round(limit_s, 1),
+                                "consecutive_shop_turns": consecutive_shop_turns,
+                                "screen": screen.value,
+                                "path": str(wd_path),
+                            },
+                        )
+                        print(
+                            f"[WATCHDOG] Round exceeded limit: elapsed={elapsed_s:.1f}s "
+                            f"(limit={limit_s:.1f}s, max_avg={baseline_avg:.1f}s), "
+                            f"consecutive_shop_turns={consecutive_shop_turns}, "
+                            f"screen={screen.value}, saved={wd_path}",
+                            flush=True,
+                        )
+                        break
 
                 if screen == ScreenState.HOME:
                     if match_turns > 0:
@@ -431,6 +564,10 @@ class BotRunner:
                             match_turns = 0
                             match_outcome = "UNKNOWN"
                             match_end_seen = False
+                            consecutive_shop_turns = 0
+                            saw_battle_this_round = False
+                            round_start_ts = time.monotonic()
+                            sent_milestones.clear()
                             tracker = self._new_tracker(hero, live_start=True)
                             shop_action.set_tracker(tracker)
                     detect_boxes_h = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
@@ -473,10 +610,28 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 elif screen == ScreenState.HERO_SELECT:
-                    hero_btn = _button_center(cal, f"hero_{hero.lower()}")
-                    if hero_btn is not None:
-                        ctrl.click(*hero_btn)
-                        gestures += 1
+                    detect_boxes_hs = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                    hs_boxes = detect_boxes_hs(frame) if detect_boxes_hs is not None else []
+                    top_hs_ok = any(
+                        hero.lower() in b.text.lower() for b in hs_boxes if b.cy < fh * 0.28
+                    )
+                    if not top_hs_ok:
+                        ocr_tile = next(
+                            (
+                                b
+                                for b in hs_boxes
+                                if hero.lower() in b.text.lower() and b.cy >= fh * 0.35
+                            ),
+                            None,
+                        )
+                        if ocr_tile is not None:
+                            ctrl.click(int(ocr_tile.cx), int(ocr_tile.cy))
+                            gestures += 1
+                        else:
+                            hero_btn = _button_center(cal, f"hero_{hero.lower()}")
+                            if hero_btn is not None:
+                                ctrl.click(*hero_btn)
+                                gestures += 1
                         if poll_delay_s > 0:
                             time.sleep(0.5)
                     play_btn = _button_center(cal, "hero_play")
@@ -484,6 +639,7 @@ class BotRunner:
                         ctrl.click(*play_btn)
                         gestures += 1
                     idle_polls = 0
+                    round_start_ts = time.monotonic()
                     self._append_jsonl(
                         log_path,
                         {"screen": "HERO_SELECT", "conf": round(conf, 3), "hero": hero},
@@ -492,12 +648,40 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 elif screen == ScreenState.SHOP:
+                    if saw_battle_this_round:
+                        dur = time.monotonic() - round_start_ts
+                        if 3.0 <= dur <= 300.0:
+                            round_durations.append(dur)
+                            cur_avg = sum(round_durations) / len(round_durations)
+                            max_avg_round_s = max(max_avg_round_s, cur_avg)
+                        round_start_ts = time.monotonic()
+                        consecutive_shop_turns = 0
+                        saw_battle_this_round = False
+                    elif match_turns == 0:
+                        round_start_ts = time.monotonic()
+                    consecutive_shop_turns += 1
                     state = _recognize_game_state(self._recognizer, frame)
                     turns += 1
                     match_turns += 1
                     tracker.round_num = match_turns
                     state.round_num = match_turns
                     idle_polls = 0
+                    shop_trophies = _read_shop_trophies(frame, self._recognizer)
+                    if shop_trophies is not None and shop_trophies <= match_turns + 1:
+                        tracker.trophies = shop_trophies
+                        for ms in (5, 10, 15):
+                            if shop_trophies >= ms and ms not in sent_milestones:
+                                sent_milestones.add(ms)
+                                _send_trophy_milestone_sms(
+                                    frame,
+                                    ms,
+                                    match_idx,
+                                    hero,
+                                    save_previews_dir,
+                                    milestone_sms_to,
+                                    log_path,
+                                    self._append_jsonl,
+                                )
                     if save_previews_dir is not None:
                         prefix = f"{hero.lower()}_m{match_idx}"
                         if match_turns == 1:
@@ -546,7 +730,7 @@ class BotRunner:
                                 continue
                     if idle_polls >= 5:
                         action_tag, _ended_by_ocr, _texts = _handle_unknown_screen(
-                            frame, self._recognizer, ctrl, idle_polls
+                            frame, self._recognizer, ctrl, idle_polls, hero=hero
                         )
                         self._append_jsonl(
                             log_path,
@@ -578,13 +762,15 @@ class BotRunner:
 
                 elif screen == ScreenState.BATTLE:
                     idle_polls = 0
+                    saw_battle_this_round = True
+                    consecutive_shop_turns = 0
                     if save_previews_dir is not None:
                         _save_preview(
                             frame, save_previews_dir / f"{hero.lower()}_m{match_idx}_late_battle.jpg"
                         )
                     self._append_jsonl(log_path, {"screen": "BATTLE", "conf": round(conf, 3)})
                     if poll_delay_s > 0:
-                        time.sleep(max(2.5, poll_delay_s))
+                        time.sleep(max(1.2, poll_delay_s * 0.6))
 
                 elif screen == ScreenState.POST_BATTLE:
                     btn = _button_center(cal, "next_round")
@@ -629,13 +815,13 @@ class BotRunner:
 
                 else:
                     act, is_end, ocr_texts = _handle_unknown_screen(
-                        frame, self._recognizer, ctrl, idle_polls + 1
+                        frame, self._recognizer, ctrl, idle_polls + 1, hero=hero
                     )
                     if act == "loading_wait":
                         idle_polls = min(idle_polls + 1, 2)
                     else:
                         idle_polls += 1
-                    if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync")):
+                    if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync", "select_hero")):
                         gestures += 1
                     if act.startswith("relic") and save_previews_dir is not None:
                         _save_preview(
@@ -655,6 +841,18 @@ class BotRunner:
                             match_outcome = "LOSS"
                         elif has_real_victory and match_turns >= 15 and match_outcome != "LOSS":
                             match_outcome = "WIN"
+                            if 15 not in sent_milestones:
+                                sent_milestones.add(15)
+                                _send_trophy_milestone_sms(
+                                    frame,
+                                    15,
+                                    match_idx,
+                                    hero,
+                                    save_previews_dir,
+                                    milestone_sms_to,
+                                    log_path,
+                                    self._append_jsonl,
+                                )
                         if not match_end_seen:
                             match_end_seen = True
                             if save_previews_dir is not None:

@@ -154,9 +154,20 @@ class RapidOcrEngine:
         if image.size == 0:
             return []
         h, w = image.shape[:2]
-        scale = self._upscale_small if min(h, w) < 120 else 1.0
+        if min(h, w) < 120:
+            scale = self._upscale_small
+        elif max(h, w) > 900:
+            scale = 0.5
+        else:
+            scale = 1.0
         inp = (
-            cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            cv2.resize(
+                image,
+                None,
+                fx=scale,
+                fy=scale,
+                interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC,
+            )
             if scale != 1.0
             else image
         )
