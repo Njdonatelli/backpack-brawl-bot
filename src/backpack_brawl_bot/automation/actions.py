@@ -275,12 +275,42 @@ def _find_empty_unlocked_cells(
 def _bag_candidate_targets(
     cal: CalibrationConfig, unlocked_mask: list[list[bool]]
 ) -> list[tuple[int, int]]:
-    """Return up to 4 candidate locked targets (2x2 centers, 1x2/2x1 midpoints, 1x1 centers)."""
+    """Return up to 4 candidate locked targets (2x2 outward blocks first, then 1x2/2x1, then 1x1)."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
-    cands_2x2: list[tuple[int, int]] = []
+    scored_2x2: list[tuple[int, tuple[int, int]]] = []
     cands_1x2: list[tuple[int, int]] = []
     cands_1x1: list[tuple[int, int]] = []
+
+    for r in range(rows - 1):
+        for c in range(cols - 1):
+            block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
+            if any(unlocked_mask[rr][cc] for rr, cc in block):
+                continue
+            adj = any(
+                0 <= rr + dr < rows and 0 <= cc + dc < cols and unlocked_mask[rr + dr][cc + dc]
+                for rr, cc in block
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            )
+            if not adj:
+                continue
+            pts = [_cell_center(cal, Coord(row=rr, col=cc)) for rr, cc in block]
+            xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
+            # Prefer outward safe slots: cols 7..8 (right), cols 0..1 (left), rows 4..5 (below), rows 0..1 (above).
+            if c >= 7:
+                prio = 4
+            elif c <= 1:
+                prio = 3
+            elif r >= 4:
+                prio = 2
+            else:
+                prio = 1
+            scored_2x2.append((prio, xy))
+
+    if scored_2x2:
+        scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
+        return [xy for _, xy in scored_2x2[:4]]
+
     for r in range(rows):
         for c in range(cols):
             if unlocked_mask[r][c]:
@@ -291,23 +321,7 @@ def _bag_candidate_targets(
             )
             if not adj:
                 continue
-            if (
-                r + 1 < rows
-                and c + 1 < cols
-                and not unlocked_mask[r + 1][c]
-                and not unlocked_mask[r][c + 1]
-                and not unlocked_mask[r + 1][c + 1]
-            ):
-                pts = [
-                    _cell_center(cal, Coord(row=r, col=c)),
-                    _cell_center(cal, Coord(row=r + 1, col=c)),
-                    _cell_center(cal, Coord(row=r, col=c + 1)),
-                    _cell_center(cal, Coord(row=r + 1, col=c + 1)),
-                ]
-                cands_2x2.append(
-                    (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
-                )
-            elif r + 1 < rows and not unlocked_mask[r + 1][c]:
+            if r + 1 < rows and not unlocked_mask[r + 1][c]:
                 p1 = _cell_center(cal, Coord(row=r, col=c))
                 p2 = _cell_center(cal, Coord(row=r + 1, col=c))
                 cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
@@ -317,7 +331,7 @@ def _bag_candidate_targets(
                 cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
             else:
                 cands_1x1.append(_cell_center(cal, Coord(row=r, col=c)))
-    return (cands_2x2 + cands_1x2 + cands_1x1)[:4]
+    return (cands_1x2 + cands_1x1)[:4]
 
 
 def _board_candidate_targets(
@@ -487,20 +501,18 @@ class BackpackShopTurnAction(CustomAction):
         cands = _bag_candidate_targets(cal, unlocked_mask)
         if not cands:
             return False, None
-        small_y_off = round(45 * cal.resolution.height / 2400)
         cur_sx, cur_sy = sx, sy
         for dx, dy in cands:
-            for y_adj in (0, small_y_off):
-                self._controller.drag(cur_sx, cur_sy, dx, dy + y_adj, duration_ms=450)
-                if self._settle_delay_s > 0:
-                    time.sleep(0.45)
-                frame = self._controller.screencap()
-                new_mask = self._recognizer.detect_unlocked_mask(frame)
-                newly = _diff_newly_unlocked(unlocked_mask, new_mask)
-                if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
-                    return True, frame
-                cur_sx = int(cal.resolution.width * 0.50)
-                cur_sy = int(cal.resolution.height * 2220 / 2400)
+            self._controller.drag(cur_sx, cur_sy, dx, dy, duration_ms=450)
+            if self._settle_delay_s > 0:
+                time.sleep(0.45)
+            frame = self._controller.screencap()
+            new_mask = self._recognizer.detect_unlocked_mask(frame)
+            newly = _diff_newly_unlocked(unlocked_mask, new_mask)
+            if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
+                return True, frame
+            cur_sx = int(cal.resolution.width * 0.50)
+            cur_sy = int(cal.resolution.height * 2220 / 2400)
         return False, None
 
     def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
@@ -1257,6 +1269,7 @@ class BackpackShopTurnAction(CustomAction):
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
                     if (
                         ENOCH_ENABLE_SELL_WEAK
+                        and round_num >= 5
                         and not is_bag_offer
                         and (not empty_cells or (fit_targets is not None and not fit_targets))
                         and self._hero == "enoch"
@@ -1272,7 +1285,7 @@ class BackpackShopTurnAction(CustomAction):
                         )
                         if offer_rarity in ("rare", "epic", "legendary", "mythic") or offer_has_craft or _sc >= 10.0:
                             victim = self._find_weakest_common_filler()
-                            if victim is not None:
+                            if victim is not None and victim.origin in occupied:
                                 sell_op = MoveOp(
                                     kind="sell",
                                     item_id=victim.item_id,

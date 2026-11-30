@@ -239,20 +239,9 @@ class BoardRecognizer:
                 patch = _crop_roi(image, (x + mx, y + my, max(1, w - 2 * mx), max(1, h - 2 * my)))
                 if patch.size > 0:
                     thresh = std_threshold
-                    is_patch = r in (2, 3) and c in (4, 5, 6)
                     if std_threshold == 31.0:
-                        thresh = 30.5 if is_patch else 22.0
-                    is_occ = float(patch.std()) >= thresh
-                    if not is_occ and std_threshold == 31.0:
-                        mean_bgr = patch.mean(axis=(0, 1))
-                        ref_bgr = (35.0, 59.0, 95.0) if is_patch else (28.0, 27.0, 60.0)
-                        l1_dist = float(
-                            abs(mean_bgr[0] - ref_bgr[0])
-                            + abs(mean_bgr[1] - ref_bgr[1])
-                            + abs(mean_bgr[2] - ref_bgr[2])
-                        )
-                        is_occ = l1_dist >= 48.0
-                    if is_occ:
+                        thresh = 30.5 if (r in (2, 3) and c in (4, 5, 6)) else 22.0
+                    if float(patch.std()) >= thresh:
                         occupied.add(Coord(row=r, col=c))
         return occupied
 
