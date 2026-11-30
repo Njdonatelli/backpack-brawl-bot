@@ -487,18 +487,20 @@ class BackpackShopTurnAction(CustomAction):
         cands = _bag_candidate_targets(cal, unlocked_mask)
         if not cands:
             return False, None
+        small_y_off = round(45 * cal.resolution.height / 2400)
         cur_sx, cur_sy = sx, sy
         for dx, dy in cands:
-            self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=450)
-            if self._settle_delay_s > 0:
-                time.sleep(0.45)
-            frame = self._controller.screencap()
-            new_mask = self._recognizer.detect_unlocked_mask(frame)
-            newly = _diff_newly_unlocked(unlocked_mask, new_mask)
-            if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
-                return True, frame
-            cur_sx = int(cal.resolution.width * 0.50)
-            cur_sy = int(cal.resolution.height * 2220 / 2400)
+            for y_adj in (0, small_y_off):
+                self._controller.drag(cur_sx, cur_sy, dx, dy + y_adj, duration_ms=450)
+                if self._settle_delay_s > 0:
+                    time.sleep(0.45)
+                frame = self._controller.screencap()
+                new_mask = self._recognizer.detect_unlocked_mask(frame)
+                newly = _diff_newly_unlocked(unlocked_mask, new_mask)
+                if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
+                    return True, frame
+                cur_sx = int(cal.resolution.width * 0.50)
+                cur_sy = int(cal.resolution.height * 2220 / 2400)
         return False, None
 
     def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
@@ -598,6 +600,7 @@ class BackpackShopTurnAction(CustomAction):
         unlocked_mask: list[list[bool]],
         empty_cells: list[Coord],
         item_def: ItemDef,
+        partner_cells: set[Coord] | None = None,
     ) -> list[tuple[int, int]]:
         """Return geometric pixel centers of valid footprints where `item_def` fits."""
         from backpack_brawl_bot.models.schemas import rotate_cells
@@ -605,7 +608,7 @@ class BackpackShopTurnAction(CustomAction):
         empty_set = set(empty_cells)
         rows = len(unlocked_mask)
         cols = len(unlocked_mask[0]) if rows else 0
-        scored: list[tuple[int, tuple[int, int]]] = []
+        scored: list[tuple[tuple[int, int], tuple[int, int]]] = []
         seen: set[tuple[int, int]] = set()
         for rot in (0,):
             rcells = rotate_cells(item_def.cells, rot)
@@ -627,10 +630,18 @@ class BackpackShopTurnAction(CustomAction):
                         )
                         if xy not in seen:
                             seen.add(xy)
+                            adj_hits = 0
+                            if partner_cells:
+                                for cell in abs_cells:
+                                    if any(
+                                        Coord(row=cell.row + dr, col=cell.col + dc) in partner_cells
+                                        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                                    ):
+                                        adj_hits += 1
                             bonus_hits = sum(
                                 1 for cell in abs_cells if cell.row in (2, 3) and cell.col in (4, 5, 6)
                             )
-                            scored.append((bonus_hits, xy))
+                            scored.append(((adj_hits, bonus_hits), xy))
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [xy for _, xy in scored[:6]]
 
@@ -741,16 +752,6 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 if after_occ > before_occ:
                     moved += 1
-                else:
-                    bag_cands = _bag_candidate_targets(cal, current_state.grid.unlocked_mask)
-                    if bag_cands:
-                        bx_bag, by_bag = bag_cands[0]
-                        self._controller.drag(sx, sy, bx_bag, by_bag + dy_off, duration_ms=450)
-                        executed_ops.append({"kind": "rescue_bag_from_storage", "slot_index": s_idx})
-                        if self._settle_delay_s > 0:
-                            time.sleep(0.35)
-                        after_frame = self._controller.screencap()
-                        moved += 1
             else:
                 moved += 1
             last_frame = after_frame
@@ -1234,8 +1235,23 @@ class BackpackShopTurnAction(CustomAction):
 
                     fit_targets: list[tuple[int, int]] | None = None
                     if not is_bag_offer and cat_item is not None:
+                        partner_ids: set[str] = set()
+                        for rec_def in self._catalog.recipes.values():
+                            if resolved_id == rec_def.ingredients[0]:
+                                partner_ids.add(rec_def.ingredients[1])
+                            elif resolved_id == rec_def.ingredients[1]:
+                                partner_ids.add(rec_def.ingredients[0])
+                        p_cells: set[Coord] = set()
+                        if partner_ids and self._tracker is not None:
+                            for ti in self._tracker.placed_items:
+                                if ti.item_id in partner_ids:
+                                    p_cells.update(ti.occupied_cells(self._catalog))
                         fit_targets = self._find_fitting_targets_for_item(
-                            cal, current_state.grid.unlocked_mask, empty_cells, cat_item
+                            cal,
+                            current_state.grid.unlocked_mask,
+                            empty_cells,
+                            cat_item,
+                            partner_cells=p_cells or None,
                         )
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.

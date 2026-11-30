@@ -239,9 +239,35 @@ def score_enoch_offer(
         if "harvest pumpkin" in low and round_num >= 3:
             score -= 2.0
             reasons.append("cap_pumpkins(-2)")
+        elif ("apple" in low and round_num >= 3) or "longing begonia" in low:
+            score -= 5.0
+            reasons.append("low_impact_filler(-5)")
         else:
             score += 3.5
             reasons.append("zero_stam(+3.5)")
+
+    if any(
+        k in low
+        for k in (
+            "harvest skull",
+            "lantern",
+            "black cat",
+            "ancient soul",
+            "cactus",
+            "iron bar",
+            "whetstone",
+            "wooden buckler",
+            "spiked shield",
+            "leather armor",
+            "chainmail",
+            "plate armor",
+            "trick-or-treat",
+            "health potion",
+            "stamina potion",
+        )
+    ):
+        score += 8.0
+        reasons.append("heroic_core(+8)")
 
     net = score - float(cost) * 0.85
     return net, f"{label} ({cost}g): " + (", ".join(reasons) if reasons else "base")
