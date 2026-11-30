@@ -53,7 +53,7 @@ _TIER_A = (
 )
 
 _AVOID_ALWAYS = ("wand", "staff", "spellbook", "mana orb")
-_AVOID_LATE = ("broom", "wooden stick")
+_AVOID_LATE = ("broom", "wooden stick", "torch")
 _JUNK_ITEMS = (
     "rock",
     "pebble",
@@ -64,6 +64,7 @@ _JUNK_ITEMS = (
     "coconut",
     "night dahlia",
     "longing begonia",
+    "wild rose",
     "sausage",
     "cheese",
     "carp",
@@ -139,7 +140,7 @@ def score_ronan_offer(
     reasons: list[str] = []
 
     if is_bag and unlocked_cells < 38:
-        bag_bonus = 22.0 if empty_cells < 8 else 6.0
+        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < 30) else 6.0
         score += bag_bonus
         reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
@@ -153,11 +154,11 @@ def score_ronan_offer(
         reasons.append("tier_a(+6)")
 
     is_off_class = any(k in low for k in _AVOID_ALWAYS) or (
-        round_num > 4 and any(k in low for k in _AVOID_LATE)
+        round_num >= 3 and any(k in low for k in _AVOID_LATE)
     )
     if is_off_class:
-        score -= 7.0
-        reasons.append("off_class(-7)")
+        score -= 12.0
+        reasons.append("off_class(-12)")
     is_junk = any(k in low for k in _JUNK_ITEMS)
     if is_junk:
         return -20.0, f"{label} ({cost}g): hard_reject_junk(-20)"
@@ -190,6 +191,14 @@ def score_ronan_offer(
     elif category == "weapon" and weapons_count < 2 and not is_off_class:
         score += 14.0
         reasons.append("need_weapons(+14)")
+    elif (
+        category == "weapon"
+        and not is_off_class
+        and weapons_count < 3
+        and rarity in ("rare", "epic", "legendary", "mythic")
+    ):
+        score += 12.0
+        reasons.append("upgrade_weapon(+12)")
     elif category == "weapon" and stamina_cost > 0:
         if weapons_count >= weapon_cap:
             score -= 12.0

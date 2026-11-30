@@ -375,7 +375,16 @@ class BotRunner:
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
-                frame = ctrl.screencap()
+                frame = None
+                for _sc_try in range(3):
+                    try:
+                        frame = ctrl.screencap()
+                        break
+                    except RuntimeError:
+                        time.sleep(1.5)
+                if frame is None:
+                    idle_polls += 1
+                    continue
                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                 cal = self._calibration.scale_to(fh, fw)
                 screen, conf = self._recognizer.classify_screen(frame)

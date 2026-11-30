@@ -1248,6 +1248,24 @@ class BackpackShopTurnAction(CustomAction):
                             stamina_regen=stam_regen,
                         )
                     else:
+                        if self._tracker is not None:
+                            _ronan_caps = {
+                                "wooden_sword": 1,
+                                "training_blade": 1,
+                                "wooden_buckler": 1,
+                                "torch": 1,
+                                "banana": 1,
+                                "apple": 1,
+                                "lucky_clover": 2,
+                            }
+                            chk_lbl_r = (tip.name if tip is not None else None) or o.item_id or ""
+                            chk_res_r = self._resolve_catalog_item_id(o.item_id, chk_lbl_r)
+                            if chk_res_r in _ronan_caps:
+                                _rcnt = sum(
+                                    1 for ti in self._tracker.placed_items if ti.item_id == chk_res_r
+                                )
+                                if _rcnt >= _ronan_caps[chk_res_r]:
+                                    continue
                         sc, reason = score_ronan_offer(
                             tooltip=tip,
                             item_id=o.item_id,
