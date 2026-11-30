@@ -217,8 +217,8 @@ def score_enoch_offer(
         score += 4.0
         reasons.append("sale(+4)")
     if has_craft:
-        score += 3.5
-        reasons.append("craft(+3.5)")
+        score += 12.0
+        reasons.append("craft(+12)")
 
     # Enoch has 6.0 stamina (1.15/s): strongly prioritize getting 2-3 weapons first,
     # then guard against overdraft beyond ENOCH_MAX_STAMINA_RATIO (1.35x regen).

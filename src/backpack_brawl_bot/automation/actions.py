@@ -1573,13 +1573,11 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        if (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0)) or (
-            initial_frame is not None and solution.craft_pairs
-        ):
+        if solution.craft_pairs or solution.active_star_hits > 0:
             src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
                 (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
             }
-            live_moves = moves[:2] if initial_frame is not None else moves
+            live_moves = moves[:4] if initial_frame is not None else moves
             for op in live_moves:
                 src_rot: Rotation = (
                     src_rot_by_cell.get((op.item_id, op.src_cell), 0)
