@@ -489,7 +489,7 @@ class BotRunner:
                 elif screen == ScreenState.POPUP:
                     if idle_polls >= 5:
                         action_tag, _ended_by_ocr, _texts = _handle_unknown_screen(
-                            frame, ctrl, self._recognizer, cal, idle_polls=idle_polls
+                            frame, ctrl, self._recognizer, idle_polls
                         )
                         self._append_jsonl(
                             log_path,
