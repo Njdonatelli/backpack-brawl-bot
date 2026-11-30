@@ -487,6 +487,26 @@ class BotRunner:
                     )
 
                 elif screen == ScreenState.POPUP:
+                    if idle_polls >= 2:
+                        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        if detect_boxes is not None:
+                            boxes = detect_boxes(frame)
+                            joined_p = " ".join(b.text.lower() for b in boxes)
+                            if "play offline" in joined_p:
+                                ctrl.click(int(fw * 0.72), int(fh * 0.58))
+                                gestures += 1
+                                idle_polls = 0
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "screen": "POPUP",
+                                        "conf": round(conf, 3),
+                                        "action": "play_offline_ok",
+                                    },
+                                )
+                                if poll_delay_s > 0:
+                                    time.sleep(1.5)
+                                continue
                     if idle_polls >= 5:
                         action_tag, _ended_by_ocr, _texts = _handle_unknown_screen(
                             frame, self._recognizer, ctrl, idle_polls
