@@ -243,7 +243,7 @@ class BotRunner:
         ctrl = controller or DryRunController()
         ctrl.connect()
         log_path = self._new_log_path()
-        tracker = self._new_tracker(hero)
+        tracker = self._new_tracker(hero, live_start=True)
         shop_action = BackpackShopTurnAction(
             recognizer=self._recognizer,
             catalog=self._catalog,
@@ -275,7 +275,7 @@ class BotRunner:
                 if matches >= max_matches:
                     break
                 match_idx += 1
-                tracker = self._new_tracker(hero)
+                tracker = self._new_tracker(hero, live_start=True)
                 shop_action.set_tracker(tracker)
                 continue
 
@@ -333,7 +333,7 @@ class BotRunner:
             },
         )
 
-        tracker = self._new_tracker(hero)
+        tracker = self._new_tracker(hero, live_start=True)
         shop_action = BackpackShopTurnAction(
             recognizer=self._recognizer,
             catalog=self._catalog,
@@ -529,7 +529,7 @@ class BotRunner:
                     if matches < max_matches:
                         match_idx += 1
                         match_turns = 0
-                        tracker = self._new_tracker(hero)
+                        tracker = self._new_tracker(hero, live_start=True)
                         shop_action.set_tracker(tracker)
                     if poll_delay_s > 0:
                         time.sleep(poll_delay_s)

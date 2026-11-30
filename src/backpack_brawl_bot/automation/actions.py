@@ -489,16 +489,16 @@ class BackpackShopTurnAction(CustomAction):
             return False, None
         cur_sx, cur_sy = sx, sy
         for dx, dy in cands:
-            for y_adj in (0, dy_off):
-                self._controller.drag(cur_sx, cur_sy, dx, dy + y_adj, duration_ms=450)
-                if self._settle_delay_s > 0:
-                    time.sleep(0.45)
-                frame = self._controller.screencap()
-                new_mask = self._recognizer.detect_unlocked_mask(frame)
-                newly = _diff_newly_unlocked(unlocked_mask, new_mask)
-                if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
-                    return True, frame
-                cur_sx, cur_sy = _storage_center(cal, 0)
+            self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=450)
+            if self._settle_delay_s > 0:
+                time.sleep(0.45)
+            frame = self._controller.screencap()
+            new_mask = self._recognizer.detect_unlocked_mask(frame)
+            newly = _diff_newly_unlocked(unlocked_mask, new_mask)
+            if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
+                return True, frame
+            cur_sx = int(cal.resolution.width * 0.50)
+            cur_sy = int(cal.resolution.height * 2220 / 2400)
         return False, None
 
     def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
@@ -600,14 +600,14 @@ class BackpackShopTurnAction(CustomAction):
         item_def: ItemDef,
     ) -> list[tuple[int, int]]:
         """Return geometric pixel centers of valid footprints where `item_def` fits."""
-        from backpack_brawl_bot.models.schemas import rotate_cells, unique_rotations
+        from backpack_brawl_bot.models.schemas import rotate_cells
 
         empty_set = set(empty_cells)
         rows = len(unlocked_mask)
         cols = len(unlocked_mask[0]) if rows else 0
         scored: list[tuple[int, tuple[int, int]]] = []
         seen: set[tuple[int, int]] = set()
-        for rot in unique_rotations(item_def.cells, item_def.stars):
+        for rot in (0,):
             rcells = rotate_cells(item_def.cells, rot)
             if not rcells:
                 continue
@@ -1135,7 +1135,44 @@ class BackpackShopTurnAction(CustomAction):
                             is_bag=cat_it.is_bag,
                             has_craft=has_craft,
                         )
+                    if o.item_id is None and tip is not None and not tip.is_bag:
+                        chk_id = self._resolve_catalog_item_id(None, tip.name)
+                        if chk_id not in self._catalog.items and not any(
+                            k in tip.name.lower()
+                            for k in (
+                                "scythe",
+                                "sickle",
+                                "pumpkin",
+                                "lantern",
+                                "skull",
+                                "soul",
+                                "bat",
+                                "cat",
+                                "shield",
+                                "buckler",
+                                "armor",
+                                "potion",
+                                "clover",
+                                "banana",
+                                "apple",
+                                "bag",
+                                "pack",
+                                "belt",
+                                "pouch",
+                            )
+                        ):
+                            continue
                     if self._hero == "enoch":
+                        chk_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                        chk_res = self._resolve_catalog_item_id(o.item_id, chk_lbl)
+                        if chk_res == "simple_sickle" and (
+                            weapons_bought >= 2
+                            or (
+                                self._tracker is not None
+                                and any(ti.item_id == "simple_sickle" for ti in self._tracker.placed_items)
+                            )
+                        ):
+                            continue
                         stam_demand = (
                             self._tracker.stamina_demand_per_sec(self._catalog)
                             if self._tracker is not None

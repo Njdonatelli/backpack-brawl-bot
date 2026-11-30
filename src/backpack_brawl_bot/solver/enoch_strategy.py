@@ -112,6 +112,16 @@ _ENOCH_JUNK = (
     "rare, level",
     "common, level",
     "epic, level",
+    "stinkbug",
+    "wooden club",
+    "club",
+    "tusk",
+    "wild rose",
+    "watermelon",
+    "torch",
+    "ksg",
+    "gains +",
+    ")》",
 )
 
 _RARITY_BONUS = {
@@ -216,9 +226,10 @@ def score_enoch_offer(
             projected_ratio = (stamina_demand_per_sec + stamina_cost / 2.5) / max(
                 0.1, stamina_regen
             )
-            if weapons_count >= weapon_cap:
-                score -= 12.0
-                reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-12)")
+            if weapons_count >= weapon_cap and not any(
+                k in low for k in ("soulharvester", "duskreaver", "grim scythe")
+            ):
+                return -15.0, f"{label} ({cost}g): hard_stamina_cap({weapons_count}/{weapon_cap})"
             elif projected_ratio > ENOCH_MAX_STAMINA_RATIO:
                 score -= ENOCH_STAMINA_OVERDRAFT_PENALTY
                 reasons.append(
