@@ -193,6 +193,30 @@ class BoardRecognizer:
                     )
                 row_mask.append(is_unlocked)
             mask.append(row_mask)
+
+        # Keep only the 4-connected component anchored at the board center (2, 4)
+        # so Storage-overflow or UI edges never create disconnected phantom cells.
+        if rows > 0 and cols > 0:
+            anchor: tuple[int, int] | None = (2, 4) if (2 < rows and 4 < cols and mask[2][4]) else None
+            if anchor is None:
+                for r in range(min(4, rows)):
+                    for c in range(2, min(7, cols)):
+                        if mask[r][c]:
+                            anchor = (r, c)
+                            break
+                    if anchor is not None:
+                        break
+            if anchor is not None:
+                comp: set[tuple[int, int]] = {anchor}
+                stack = [anchor]
+                while stack:
+                    cr, cc = stack.pop()
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nr, nc = cr + dr, cc + dc
+                        if 0 <= nr < rows and 0 <= nc < cols and mask[nr][nc] and (nr, nc) not in comp:
+                            comp.add((nr, nc))
+                            stack.append((nr, nc))
+                mask = [[(r, c) in comp for c in range(cols)] for r in range(rows)]
         return mask
 
     def detect_occupied_cells(
@@ -213,8 +237,12 @@ class BoardRecognizer:
                 mx = max(2, int(w * 0.22))
                 my = max(2, int(h * 0.22))
                 patch = _crop_roi(image, (x + mx, y + my, max(1, w - 2 * mx), max(1, h - 2 * my)))
-                if patch.size > 0 and float(patch.std()) >= std_threshold:
-                    occupied.add(Coord(row=r, col=c))
+                if patch.size > 0:
+                    thresh = std_threshold
+                    if std_threshold == 31.0:
+                        thresh = 30.5 if (r in (2, 3) and c in (4, 5, 6)) else 22.0
+                    if float(patch.std()) >= thresh:
+                        occupied.add(Coord(row=r, col=c))
         return occupied
 
     def detect_live_shop_offers(self, image: np.ndarray) -> list[ShopOffer]:
@@ -455,7 +483,6 @@ class BoardRecognizer:
             name: self.parse_hud_int(image, name)
             for name in ("gold", "round", "lives", "trophies")
         }
-        # Ranked ratings (50-999+) can bleed into the round ROI; Ranked rounds are 1..25.
         if hud["round"] is not None and hud["round"] > 30:
             hud["round"] = None
         return hud

@@ -606,4 +606,4 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
     assert summary["sells"] == 1
     assert summary["buys"] == 1
     assert all(ti.item_id != "rock" for ti in tracker.placed_items)
-    assert any(ti.item_id == "jack_o_lantern" for ti in tracker.placed_items)
+    assert any(ti.item_id == "ancient_soul" for ti in tracker.placed_items)

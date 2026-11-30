@@ -495,7 +495,8 @@ class BackpackShopTurnAction(CustomAction):
                     time.sleep(0.45)
                 frame = self._controller.screencap()
                 new_mask = self._recognizer.detect_unlocked_mask(frame)
-                if sum(sum(r) for r in new_mask) > before_cnt:
+                newly = _diff_newly_unlocked(unlocked_mask, new_mask)
+                if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
                     return True, frame
                 cur_sx, cur_sy = _storage_center(cal, 0)
         return False, None
@@ -793,8 +794,40 @@ class BackpackShopTurnAction(CustomAction):
         if self._tracker is not None:
             current_state, weapons_bought = self._reconcile_tracker_state(current_state, last_frame)
 
-        # Handle in-shop Boon / Relic / Unique choice.
         dy_off = round(120 * cal.resolution.height / 2400)
+
+        # Round 1 live Enoch: immediately place the free starter 2x2 Leather Bag from Storage center.
+        if (
+            initial_frame is not None
+            and self._hero == "enoch"
+            and (current_state.round_num or 1) == 1
+            and last_frame is not None
+            and sum(sum(r) for r in current_state.grid.unlocked_mask) <= 12
+        ):
+            fw_b, fh_b = int(last_frame.shape[1]), int(last_frame.shape[0])
+            before_b = [list(r) for r in current_state.grid.unlocked_mask]
+            ok_bag, after_bag = self._try_place_bag(
+                int(fw_b * 0.50),
+                int(fh_b * 2220 / 2400),
+                cal,
+                current_state.grid.unlocked_mask,
+                dy_off,
+            )
+            if ok_bag and after_bag is not None:
+                last_frame = after_bag
+                new_b = self._recognizer.detect_unlocked_mask(last_frame)
+                newly_b = _diff_newly_unlocked(before_b, new_b)
+                if self._tracker is not None and 1 <= len(newly_b) <= 6:
+                    self._tracker.record_bag_expansion(newly_b, cost=0)
+                    current_state = self._tracker.to_game_state(
+                        screen=current_state.screen,
+                        shop_offers=current_state.shop_offers,
+                    )
+                else:
+                    current_state.grid.unlocked_mask = new_b
+                executed_ops.append({"kind": "place_starter_bag", "cells": len(newly_b)})
+
+        # Handle in-shop Boon / Relic / Unique choice.
         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
         if last_frame is not None and detect_boxes is not None:
             fh_top = int(last_frame.shape[0] * 0.5)
@@ -1137,7 +1170,16 @@ class BackpackShopTurnAction(CustomAction):
                     min_buy_score = 4.0 if self._hero == "enoch" else 0.0
                     if sc > min_buy_score or (sc > 0 and ("bag" in reason or "need_weapons" in reason)):
                         scored_offers.append((sc, o, tip, reason))
-                scored_offers.sort(key=lambda x: x[0], reverse=True)
+                def _offer_sort_key(entry: tuple[float, Any, ItemTooltip | None, str]) -> tuple[int, int, float]:
+                    sc_val, offer_obj, tip_obj, _ = entry
+                    lbl = (tip_obj.name if tip_obj is not None else None) or offer_obj.item_id or ""
+                    rid = self._resolve_catalog_item_id(offer_obj.item_id, lbl)
+                    c_it = self._catalog.items.get(rid)
+                    is_bg = 1 if ((tip_obj is not None and tip_obj.is_bag) or (c_it is not None and c_it.is_bag)) else 0
+                    n_cells = len(c_it.cells) if c_it is not None else 1
+                    return (is_bg, n_cells if sc_val >= 8.0 else 0, sc_val)
+
+                scored_offers.sort(key=_offer_sort_key, reverse=True)
                 for _sc, go, tip, reason in scored_offers:
                     sx, sy = go.drag_xy  # type: ignore[misc]
                     tried_slots.add(go.slot_index)

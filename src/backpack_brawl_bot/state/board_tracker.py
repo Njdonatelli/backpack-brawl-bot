@@ -234,6 +234,7 @@ class PersistentBoardTracker:
         heroes: dict[str, HeroDef] | None = None,
         rows: int = DEFAULT_ROWS,
         cols: int = DEFAULT_COLS,
+        live_start: bool = False,
     ) -> PersistentBoardTracker:
         """Initialize a new match tracker with hero-specific starting bag, bonuses, and items."""
         hero_key = hero.strip().lower()
@@ -259,19 +260,38 @@ class PersistentBoardTracker:
                 (("wooden_buckler",), Coord(row=1, col=4)),
             ]
         elif hero_key == "enoch":
-            # Enoch Pumpkin Patch bag on rows 2..3, cols 4..5 (2x2).
-            for r in (2, 3):
-                for c in (4, 5):
-                    if r < rows and c < cols:
-                        mask[r][c] = True
-                        bag_bonuses[(r, c)] = (
-                            ("pumpkin", "treat", "candy", "curse", "soul", "food", "nature", "weapon"),
-                            2.0,
-                        )
-            starter_specs = [
-                (("simple_sickle", "wooden_sword"), Coord(row=1, col=3)),
-                (("harvest_pumpkin", "healing_herb"), Coord(row=2, col=4)),
-            ]
+            if live_start:
+                # Live 6x9 Enoch starts with exactly 10 cells: rows 2..3, cols 2..6.
+                mask = [[False for _ in range(cols)] for _ in range(rows)]
+                for r in (2, 3):
+                    for c in (2, 3, 4, 5, 6):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                for r in (2, 3):
+                    for c in (4, 5, 6):
+                        if r < rows and c < cols:
+                            bag_bonuses[(r, c)] = (
+                                ("pumpkin", "treat", "candy", "curse", "soul", "food", "nature", "weapon"),
+                                2.0,
+                            )
+                starter_specs = [
+                    (("simple_sickle", "wooden_sword"), Coord(row=2, col=3)),
+                    (("harvest_pumpkin", "healing_herb"), Coord(row=3, col=4)),
+                ]
+            else:
+                # Enoch Pumpkin Patch bag on rows 2..3, cols 4..5 (2x2).
+                for r in (2, 3):
+                    for c in (4, 5):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                            bag_bonuses[(r, c)] = (
+                                ("pumpkin", "treat", "candy", "curse", "soul", "food", "nature", "weapon"),
+                                2.0,
+                            )
+                starter_specs = [
+                    (("simple_sickle", "wooden_sword"), Coord(row=1, col=3)),
+                    (("harvest_pumpkin", "healing_herb"), Coord(row=2, col=4)),
+                ]
         else:
             # Default center 4x4 with a modest 2x2 starter bag bonus.
             for r in (2, 3):
@@ -645,12 +665,40 @@ class PersistentBoardTracker:
         """
         newly_unlocked = 0
         obs_rows = min(self.rows, len(observed_grid.unlocked_mask))
+        has_existing = any(any(row) for row in self.unlocked_mask)
+        cand_new: set[tuple[int, int]] = set()
         for r in range(obs_rows):
             obs_cols = min(self.cols, len(observed_grid.unlocked_mask[r]))
             for c in range(obs_cols):
                 if observed_grid.unlocked_mask[r][c] and not self.unlocked_mask[r][c]:
+                    cand_new.add((r, c))
+
+        if cand_new:
+            if has_existing:
+                # Anti-poisoning guard: only union cells 4-connected to existing unlocked cells,
+                # and reject dark/transition/tooltip frames that falsely flip >6 cells at once.
+                connected_new: set[tuple[int, int]] = set()
+                frontier = [
+                    (r, c)
+                    for r in range(self.rows)
+                    for c in range(self.cols)
+                    if self.unlocked_mask[r][c]
+                ]
+                while frontier:
+                    cr, cc = frontier.pop()
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nr, nc = cr + dr, cc + dc
+                        if (nr, nc) in cand_new and (nr, nc) not in connected_new:
+                            connected_new.add((nr, nc))
+                            frontier.append((nr, nc))
+                if 0 < len(connected_new) <= 6:
+                    for r, c in connected_new:
+                        self.unlocked_mask[r][c] = True
+                    newly_unlocked = len(connected_new)
+            else:
+                for r, c in cand_new:
                     self.unlocked_mask[r][c] = True
-                    newly_unlocked += 1
+                newly_unlocked = len(cand_new)
 
         for coord_key, bonus in observed_grid.bag_bonuses.items():
             self.bag_bonuses.setdefault(coord_key, bonus)

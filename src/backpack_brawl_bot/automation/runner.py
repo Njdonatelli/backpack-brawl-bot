@@ -212,13 +212,14 @@ class BotRunner:
         except (FileNotFoundError, OSError, ValueError):
             return None
 
-    def _new_tracker(self, hero: str) -> PersistentBoardTracker:
+    def _new_tracker(self, hero: str, live_start: bool = False) -> PersistentBoardTracker:
         return PersistentBoardTracker.for_hero(
             hero,
             self._catalog,
             heroes=self._heroes,
             rows=self._calibration.board_grid.rows,
             cols=self._calibration.board_grid.cols,
+            live_start=live_start,
         )
 
     def _new_log_path(self) -> Path:
@@ -406,7 +407,7 @@ class BotRunner:
                             match_turns = 0
                             match_outcome = "UNKNOWN"
                             match_end_seen = False
-                            tracker = self._new_tracker(hero)
+                            tracker = self._new_tracker(hero, live_start=True)
                             shop_action.set_tracker(tracker)
                     btn = _button_center(cal, "play_ranked")
                     if btn is not None:
