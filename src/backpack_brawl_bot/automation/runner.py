@@ -442,6 +442,8 @@ class BotRunner:
                     state = _recognize_game_state(self._recognizer, frame)
                     turns += 1
                     match_turns += 1
+                    tracker.round_num = match_turns
+                    state.round_num = match_turns
                     idle_polls = 0
                     if save_previews_dir is not None:
                         prefix = f"{hero.lower()}_m{match_idx}"

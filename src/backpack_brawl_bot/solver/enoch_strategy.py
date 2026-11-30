@@ -90,7 +90,29 @@ _ENOCH_TIER_A = (
     "soul",
 )
 
-_ENOCH_JUNK = ("rock", "pebble", "coal", "fisherman", "hook", "wooden stick")
+_ENOCH_JUNK = (
+    "rock",
+    "pebble",
+    "coal",
+    "fisherman",
+    "hook",
+    "wooden stick",
+    "brown rat",
+    "rat",
+    "carp",
+    "fish",
+    "sausage",
+    "cheese",
+    "garlic",
+    "coconut",
+    "bow tie",
+    "bowtie",
+    "when time",
+    "start of",
+    "rare, level",
+    "common, level",
+    "epic, level",
+)
 
 _RARITY_BONUS = {
     "mythic": 15.0,
@@ -162,11 +184,10 @@ def score_enoch_offer(
         reasons.append("enoch_a(+7.5)")
 
     is_junk = any(k in low for k in _ENOCH_JUNK) or (
-        round_num > 4 and "broom" in low and "flying" not in low
+        round_num > 2 and "broom" in low and "flying" not in low
     )
     if is_junk:
-        score -= 8.0
-        reasons.append("junk(-8)")
+        return -20.0, f"{label} ({cost}g): hard_reject_junk(-20)"
     elif not is_bag and not in_tier_s and not in_tier_a and rarity in ("common", "uncommon"):
         # Heroic discipline: do not waste gold/cells on off-class common filler (rats, bugs, carp).
         score -= 5.0

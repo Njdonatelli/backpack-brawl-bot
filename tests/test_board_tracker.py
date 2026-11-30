@@ -564,7 +564,7 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
         actions_mod,
         "inspect_shop_offer_tooltip",
         lambda *_a, **_kw: ItemTooltip(
-            name="Jack-o-Lantern",
+            name="Ancient Soul",
             category="accessory",
             rarity="epic",
             is_bag=False,

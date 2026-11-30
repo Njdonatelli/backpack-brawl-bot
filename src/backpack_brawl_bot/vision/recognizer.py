@@ -451,7 +451,11 @@ class BoardRecognizer:
 
     def parse_hud(self, image: np.ndarray) -> dict[str, int | None]:
         """Parse `gold`, `round`, `lives`, and `trophies` from HUD ROIs."""
-        return {
+        hud = {
             name: self.parse_hud_int(image, name)
             for name in ("gold", "round", "lives", "trophies")
         }
+        # Ranked ratings (50-999+) can bleed into the round ROI; Ranked rounds are 1..25.
+        if hud["round"] is not None and hud["round"] > 30:
+            hud["round"] = None
+        return hud

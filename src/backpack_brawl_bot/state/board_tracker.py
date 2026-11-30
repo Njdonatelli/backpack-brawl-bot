@@ -655,8 +655,8 @@ class PersistentBoardTracker:
         for coord_key, bonus in observed_grid.bag_bonuses.items():
             self.bag_bonuses.setdefault(coord_key, bonus)
 
-        if round_num is not None:
-            self.round_num = max(1, int(round_num))
+        if round_num is not None and 1 <= int(round_num) <= 30:
+            self.round_num = int(round_num)
         if gold is not None:
             self.gold = max(0, int(gold))
         if lives is not None:

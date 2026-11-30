@@ -581,11 +581,57 @@ class BackpackShopTurnAction(CustomAction):
                 continue
             base_power = float(item_def.base_power) if item_def is not None else 1.0
             sell_val = int(item_def.sell_value) if item_def is not None else 1
-            candidates.append(((1 if is_wpn else 0, base_power, sell_val), ti))
+            is_junk = any(
+                k in ti.item_id.lower()
+                for k in ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage")
+            )
+            candidates.append(((0 if is_junk else 1, 1 if is_wpn else 0, base_power, sell_val), ti))
         if not candidates:
             return None
         candidates.sort(key=lambda pair: pair[0])
         return candidates[0][1]
+
+    def _find_fitting_targets_for_item(
+        self,
+        cal: CalibrationConfig,
+        unlocked_mask: list[list[bool]],
+        empty_cells: list[Coord],
+        item_def: ItemDef,
+    ) -> list[tuple[int, int]]:
+        """Return geometric pixel centers of valid footprints where `item_def` fits."""
+        from backpack_brawl_bot.models.schemas import rotate_cells, unique_rotations
+
+        empty_set = set(empty_cells)
+        rows = len(unlocked_mask)
+        cols = len(unlocked_mask[0]) if rows else 0
+        scored: list[tuple[int, tuple[int, int]]] = []
+        seen: set[tuple[int, int]] = set()
+        for rot in unique_rotations(item_def.cells, item_def.stars):
+            rcells = rotate_cells(item_def.cells, rot)
+            if not rcells:
+                continue
+            max_r = max(c.row for c in rcells)
+            max_c = max(c.col for c in rcells)
+            for r in range(rows - max_r):
+                for c in range(cols - max_c):
+                    abs_cells = [Coord(row=r + dc.row, col=c + dc.col) for dc in rcells]
+                    if all(
+                        unlocked_mask[cell.row][cell.col] and cell in empty_set
+                        for cell in abs_cells
+                    ):
+                        pts = [_cell_center(cal, cell) for cell in abs_cells]
+                        xy = (
+                            round(sum(p[0] for p in pts) / len(pts)),
+                            round(sum(p[1] for p in pts) / len(pts)),
+                        )
+                        if xy not in seen:
+                            seen.add(xy)
+                            bonus_hits = sum(
+                                1 for cell in abs_cells if cell.row in (2, 3) and cell.col in (4, 5, 6)
+                            )
+                            scored.append((bonus_hits, xy))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [xy for _, xy in scored[:6]]
 
     def _try_place_item(
         self,
@@ -597,9 +643,14 @@ class BackpackShopTurnAction(CustomAction):
         dy_off: int,
         before_frame: Any = None,
         is_2x2: bool = False,
+        preferred_targets: list[tuple[int, int]] | None = None,
     ) -> tuple[bool, Any, Coord | None]:
         """Drag an item onto candidate board cells, verify occupied count increases, and return landing origin."""
-        cands = _board_candidate_targets(cal, unlocked_mask, empty_cells, is_2x2=is_2x2)
+        cands = (
+            preferred_targets
+            if preferred_targets is not None
+            else _board_candidate_targets(cal, unlocked_mask, empty_cells, is_2x2=is_2x2)
+        )
         if not cands:
             return False, None, None
         before_occ_set: set[Coord] = (
@@ -689,6 +740,16 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 if after_occ > before_occ:
                     moved += 1
+                else:
+                    bag_cands = _bag_candidate_targets(cal, current_state.grid.unlocked_mask)
+                    if bag_cands:
+                        bx_bag, by_bag = bag_cands[0]
+                        self._controller.drag(sx, sy, bx_bag, by_bag + dy_off, duration_ms=450)
+                        executed_ops.append({"kind": "rescue_bag_from_storage", "slot_index": s_idx})
+                        if self._settle_delay_s > 0:
+                            time.sleep(0.35)
+                        after_frame = self._controller.screencap()
+                        moved += 1
             else:
                 moved += 1
             last_frame = after_frame
@@ -741,7 +802,7 @@ class BackpackShopTurnAction(CustomAction):
             top_boxes = detect_boxes(last_frame[:fh_top, :])
             top_joined = " ".join(b.text.lower() for b in top_boxes)
             if "relic" in top_joined or "unique" in top_joined:
-                for x_frac in (0.25, 0.42):
+                for x_frac in (0.76, 0.41, 0.24, 0.59):
                     occ_r = (
                         self._recognizer.detect_occupied_cells(
                             last_frame, current_state.grid.unlocked_mask
@@ -839,17 +900,30 @@ class BackpackShopTurnAction(CustomAction):
             gold = current_state.gold if current_state.gold is not None else 0
 
             # Priority 1: Buy affordable known bag onto locked stone cell adjacent to unlocked area.
-            bag_offer = next(
-                (
-                    o
-                    for o in current_state.shop_offers
-                    if o.slot_index not in tried_slots
-                    and o.item_id in self._catalog.items
-                    and self._catalog.get_item(o.item_id).is_bag
-                    and (o.cost if o.cost is not None else self._catalog.get_item(o.item_id).cost)
-                    <= gold
-                ),
-                None,
+            use_unified_hero_scorer = (
+                allow_unknown_buys
+                and initial_frame is not None
+                and self._hero in ("enoch", "ronan")
+            )
+            bag_offer = (
+                None
+                if use_unified_hero_scorer
+                else next(
+                    (
+                        o
+                        for o in current_state.shop_offers
+                        if o.slot_index not in tried_slots
+                        and o.item_id in self._catalog.items
+                        and self._catalog.get_item(o.item_id).is_bag
+                        and (
+                            o.cost
+                            if o.cost is not None
+                            else self._catalog.get_item(o.item_id).cost
+                        )
+                        <= gold
+                    ),
+                    None,
+                )
             )
             bag_target_xy = _find_bag_target_xy(cal, current_state.grid.unlocked_mask)
             did_shop_op = False
@@ -872,7 +946,7 @@ class BackpackShopTurnAction(CustomAction):
                     current_state.gold = max(0, current_state.gold - cost)
                 did_shop_op = True
 
-            if not did_shop_op:
+            if not did_shop_op and not use_unified_hero_scorer:
                 enoch_penalty = (
                     ENOCH_STAMINA_OVERDRAFT_PENALTY if self._hero == "enoch" else None
                 )
@@ -1005,6 +1079,29 @@ class BackpackShopTurnAction(CustomAction):
                             o.drag_xy,
                             self._tooltip_cache,
                         )
+                    elif o.item_id is not None and o.item_id in self._catalog.items:
+                        cat_it = self._catalog.get_item(o.item_id)
+                        tags_low = {t.lower() for t in cat_it.tags}
+                        cat_str = (
+                            "bag"
+                            if cat_it.is_bag
+                            else (
+                                "weapon"
+                                if "weapon" in tags_low
+                                else ("armor" if "armor" in tags_low else "accessory")
+                            )
+                        )
+                        has_craft = any(
+                            o.item_id in r.ingredients for r in self._catalog.recipes.values()
+                        )
+                        tip = ItemTooltip(
+                            name=cat_it.name,
+                            rarity=cat_it.rarity.lower(),
+                            category=cat_str,
+                            stamina_cost=float(getattr(cat_it, "stamina_cost", 0.0)),
+                            is_bag=cat_it.is_bag,
+                            has_craft=has_craft,
+                        )
                     if self._hero == "enoch":
                         stam_demand = (
                             self._tracker.stamina_demand_per_sec(self._catalog)
@@ -1037,7 +1134,8 @@ class BackpackShopTurnAction(CustomAction):
                             weapons_count=weapons_bought,
                             empty_cells=len(empty_cells),
                         )
-                    if sc > 0:
+                    min_buy_score = 4.0 if self._hero == "enoch" else 0.0
+                    if sc > min_buy_score or (sc > 0 and ("bag" in reason or "need_weapons" in reason)):
                         scored_offers.append((sc, o, tip, reason))
                 scored_offers.sort(key=lambda x: x[0], reverse=True)
                 for _sc, go, tip, reason in scored_offers:
@@ -1055,11 +1153,17 @@ class BackpackShopTurnAction(CustomAction):
                         and len({c.col for c in cat_item.cells}) >= 2
                     )
 
-                    # Live sell-weak-item when board is full and a high-value Epic/Legendary/Mythic/Craft piece is offered.
+                    fit_targets: list[tuple[int, int]] | None = None
+                    if not is_bag_offer and cat_item is not None:
+                        fit_targets = self._find_fitting_targets_for_item(
+                            cal, current_state.grid.unlocked_mask, empty_cells, cat_item
+                        )
+
+                    # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
                     if (
                         ENOCH_ENABLE_SELL_WEAK
                         and not is_bag_offer
-                        and not empty_cells
+                        and (not empty_cells or (fit_targets is not None and not fit_targets))
                         and self._hero == "enoch"
                         and self._tracker is not None
                         and sells < 2
@@ -1071,7 +1175,7 @@ class BackpackShopTurnAction(CustomAction):
                         offer_has_craft = (tip.has_craft if tip is not None else False) or any(
                             resolved_id in r.ingredients for r in self._catalog.recipes.values()
                         )
-                        if offer_rarity in ("epic", "legendary", "mythic") or offer_has_craft:
+                        if offer_rarity in ("rare", "epic", "legendary", "mythic") or offer_has_craft or _sc >= 10.0:
                             victim = self._find_weakest_common_filler()
                             if victim is not None:
                                 sell_op = MoveOp(
@@ -1130,12 +1234,18 @@ class BackpackShopTurnAction(CustomAction):
                                 empty_cells = _find_empty_unlocked_cells(
                                     current_state.grid.unlocked_mask, occupied
                                 )
+                                if cat_item is not None:
+                                    fit_targets = self._find_fitting_targets_for_item(
+                                        cal, current_state.grid.unlocked_mask, empty_cells, cat_item
+                                    )
 
                     landed_origin: Coord | None = None
                     if is_bag_offer:
                         ok, after_frame = self._try_place_bag(
                             sx, sy, cal, current_state.grid.unlocked_mask, dy_off
                         )
+                    elif fit_targets is not None and not fit_targets:
+                        ok, after_frame = False, None
                     elif empty_cells:
                         ok, after_frame, landed_origin = self._try_place_item(
                             sx,
@@ -1146,6 +1256,7 @@ class BackpackShopTurnAction(CustomAction):
                             dy_off,
                             before_frame=last_frame,
                             is_2x2=is_2x2_offer,
+                            preferred_targets=fit_targets,
                         )
                     else:
                         ok, after_frame = False, None
@@ -1215,7 +1326,11 @@ class BackpackShopTurnAction(CustomAction):
                         break
 
             if not did_shop_op:
-                max_rr = ENOCH_MAX_REROLLS_PER_ROUND if self._hero == "enoch" else 3
+                max_rr = (
+                    3
+                    if (self._hero == "enoch" and gold >= 4)
+                    else (ENOCH_MAX_REROLLS_PER_ROUND if self._hero == "enoch" else 3)
+                )
                 min_gold = 3 if self._hero == "enoch" else 4
                 if (gold >= min_gold or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < max_rr:
                     btn = _button_center(cal, "reroll")
@@ -1275,6 +1390,20 @@ class BackpackShopTurnAction(CustomAction):
                     storage_items=current_state.grid.storage_items,
                 )
 
+        known_placed = [p for p in solve_grid.placed_items if p.item_id in self._catalog.items]
+        known_storage = [s for s in solve_grid.storage_items if s in self._catalog.items]
+        if len(known_placed) != len(solve_grid.placed_items) or len(known_storage) != len(
+            solve_grid.storage_items
+        ):
+            solve_grid = GridState(
+                rows=solve_grid.rows,
+                cols=solve_grid.cols,
+                unlocked_mask=solve_grid.unlocked_mask,
+                bag_bonuses=solve_grid.bag_bonuses,
+                placed_items=known_placed,
+                storage_items=known_storage,
+            )
+
         solution = _call_solver(
             self._solver,
             solve_grid,
@@ -1292,7 +1421,7 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        if solution.craft_pairs or solution.active_star_hits > 0:
+        if initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0):
             src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
                 (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
             }
