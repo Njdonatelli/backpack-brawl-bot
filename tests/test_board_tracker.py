@@ -386,3 +386,224 @@ def test_shop_turn_action_persists_tracker_and_emits_cpstat(tmp_path: Path) -> N
     assert state_json.exists()
     loaded = PersistentBoardTracker.load_json(state_json)
     assert loaded.hero == "enoch"
+
+
+def test_enoch_tooltip_slugify_landing_origin_and_reroll_reconciliation(monkeypatch: object) -> None:
+    """Verify catalog slugify resolution, exact landing origin from occ diff, and reroll tracker sync."""
+    import numpy as np
+
+    from backpack_brawl_bot.automation import actions as actions_mod
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.automation.controller import DryRunController
+    from backpack_brawl_bot.models import GameState, load_full_catalog, load_heroes
+    from backpack_brawl_bot.vision import BoardRecognizer, TemplateLibrary, load_calibration
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    cal = load_calibration()
+    catalog = load_full_catalog()
+    heroes = load_heroes()
+
+    class _DynamicRecognizer(BoardRecognizer):
+        def __init__(self) -> None:
+            super().__init__(cal=cal, templates=TemplateLibrary(), catalog=catalog)
+            self.occ_calls = 0
+            self.placed_after_drag = False
+
+        def detect_occupied_cells(
+            self, image: object, unlocked_mask: list[list[bool]]
+        ) -> set[Coord]:
+            del image, unlocked_mask
+            # Starter sickle at (1,3)-(2,3), pumpkin at (2,4); after drag new item lands at (3,5) and (4,5)
+            base = {Coord(row=1, col=3), Coord(row=2, col=3), Coord(row=2, col=4)}
+            if self.placed_after_drag:
+                return base | {Coord(row=3, col=5), Coord(row=4, col=5)}
+            return base
+
+        def detect_unlocked_mask(self, image: object) -> list[list[bool]]:
+            del image
+            return tracker.unlocked_mask
+
+        def classify_screen(self, image: object) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.SHOP, 0.99
+
+        def parse_shop(self, image: object) -> list[ShopOffer]:
+            del image
+            return [ShopOffer(slot_index=0, item_id=None, cost=99, drag_xy=(200, 700))]
+
+    class _FlagCtrl(DryRunController):
+        def drag(
+            self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 400
+        ) -> bool:
+            rec.placed_after_drag = True
+            return super().drag(x1, y1, x2, y2, duration_ms=duration_ms)
+
+    tracker = PersistentBoardTracker.for_hero("enoch", catalog, heroes=heroes)
+    recorded_buys: list[tuple[str, Coord | None]] = []
+    orig_record_buy = tracker.record_buy
+
+    def _spy_record_buy(item_id: str, origin: Coord | None = None, **kwargs: object) -> object:
+        recorded_buys.append((item_id, origin))
+        return orig_record_buy(item_id, origin=origin, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tracker, "record_buy", _spy_record_buy)  # type: ignore[attr-defined]
+    rec = _DynamicRecognizer()
+    flag_ctrl = _FlagCtrl()
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        actions_mod,
+        "inspect_shop_offer_tooltip",
+        lambda *_a, **_kw: ItemTooltip(
+            name="Cat-o-Lantern",
+            category="accessory",
+            rarity="epic",
+            is_bag=False,
+            stamina_cost=0.0,
+            has_craft=False,
+        ),
+    )
+
+    action = BackpackShopTurnAction(
+        recognizer=rec,
+        catalog=catalog,
+        calibration=cal,
+        controller=flag_ctrl,
+        max_shop_steps=2,
+        settle_delay_s=0.0,
+        hero="enoch",
+        tracker=tracker,
+        hero_def=heroes["enoch"],
+    )
+
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    state = GameState(
+        screen=ScreenState.SHOP,
+        round_num=3,
+        gold=12,
+        lives=5,
+        trophies=2,
+        grid=GridState(
+            rows=7,
+            cols=9,
+            unlocked_mask=tracker.unlocked_mask,
+            placed_items=[],
+            storage_items=[],
+        ),
+        shop_offers=[
+            ShopOffer(slot_index=0, item_id=None, cost=7, drag_xy=(200, 700)),
+        ],
+    )
+    summary = action.execute_turn(state, frame_shape=(1600, 720), initial_frame=frame)
+    assert summary["buys"] >= 1
+    assert summary["rerolls"] >= 1
+    # Bug 1a: "Cat-o-Lantern" resolved via slugify_name to exact catalog ID "cat_o_lantern"
+    cat_item = next((ti for ti in tracker.placed_items if ti.item_id == "cat_o_lantern"), None)
+    assert cat_item is not None
+    # Bug 1b: exact landing origin computed from after_occ - before_occ = (3, 5) at buy time
+    assert ("cat_o_lantern", Coord(row=3, col=5)) in recorded_buys
+    # Bug 1c: reroll did NOT wipe tracked items before CP-SAT ran
+    assert len(tracker.placed_items) >= 3
+    assert summary["objective_value"] > 0.0
+
+
+def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object) -> None:
+    """When Enoch's board is full and an Epic/Craft piece is offered, sell weakest Common filler."""
+    import numpy as np
+
+    from backpack_brawl_bot.automation import actions as actions_mod
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.automation.controller import DryRunController
+    from backpack_brawl_bot.models import GameState, load_full_catalog, load_heroes
+    from backpack_brawl_bot.vision import BoardRecognizer, TemplateLibrary, load_calibration
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    cal = load_calibration()
+    catalog = load_full_catalog()
+    heroes = load_heroes()
+    tracker = PersistentBoardTracker.for_hero("enoch", catalog, heroes=heroes)
+    # Fill the remaining unlocked cells with a weak Common filler ("rock") tracked on board
+    tracker.record_buy("rock", origin=Coord(row=1, col=4), cost=0, catalog=catalog)
+
+    all_unlocked = {
+        Coord(row=r, col=c)
+        for r in range(7)
+        for c in range(9)
+        if tracker.unlocked_mask[r][c]
+    }
+    sold_rock = {"done": False}
+    bought_upgrade = {"done": False}
+
+    class _FullBoardRecognizer(BoardRecognizer):
+        def __init__(self) -> None:
+            super().__init__(cal=cal, templates=TemplateLibrary(), catalog=catalog)
+
+        def detect_occupied_cells(
+            self, image: object, unlocked_mask: list[list[bool]]
+        ) -> set[Coord]:
+            del image, unlocked_mask
+            if sold_rock["done"] and not bought_upgrade["done"]:
+                return all_unlocked - {Coord(row=1, col=4)}
+            return set(all_unlocked)
+
+        def detect_unlocked_mask(self, image: object) -> list[list[bool]]:
+            del image
+            return tracker.unlocked_mask
+
+    class _SellBuyCtrl(DryRunController):
+        def drag(
+            self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 400
+        ) -> bool:
+            if not sold_rock["done"]:
+                sold_rock["done"] = True
+            else:
+                bought_upgrade["done"] = True
+            return super().drag(x1, y1, x2, y2, duration_ms=duration_ms)
+
+    rec = _FullBoardRecognizer()
+    ctrl = _SellBuyCtrl()
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        actions_mod,
+        "inspect_shop_offer_tooltip",
+        lambda *_a, **_kw: ItemTooltip(
+            name="Jack-o-Lantern",
+            category="accessory",
+            rarity="epic",
+            is_bag=False,
+            stamina_cost=0.0,
+            has_craft=True,
+        ),
+    )
+
+    action = BackpackShopTurnAction(
+        recognizer=rec,
+        catalog=catalog,
+        calibration=cal,
+        controller=ctrl,
+        max_shop_steps=1,
+        settle_delay_s=0.0,
+        hero="enoch",
+        tracker=tracker,
+        hero_def=heroes["enoch"],
+    )
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    state = GameState(
+        screen=ScreenState.SHOP,
+        round_num=5,
+        gold=10,
+        lives=5,
+        trophies=4,
+        grid=GridState(
+            rows=7,
+            cols=9,
+            unlocked_mask=tracker.unlocked_mask,
+            placed_items=[],
+            storage_items=[],
+        ),
+        shop_offers=[
+            ShopOffer(slot_index=0, item_id=None, cost=7, drag_xy=(200, 700)),
+        ],
+    )
+    summary = action.execute_turn(state, frame_shape=(1600, 720), initial_frame=frame)
+    assert summary["sells"] == 1
+    assert summary["buys"] == 1
+    assert all(ti.item_id != "rock" for ti in tracker.placed_items)
+    assert any(ti.item_id == "jack_o_lantern" for ti in tracker.placed_items)

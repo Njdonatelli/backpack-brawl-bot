@@ -35,10 +35,10 @@ class StrategyConfig(BaseModel):
 
     name: str = "cpsat_default"
     use_cpsat: bool = True
-    cpsat_time_limit_s: float = 0.05
+    cpsat_time_limit_s: float = 0.025
     cpsat_workers: int = 1
-    cpsat_max_items: int = 5
-    cpsat_every_n_rounds: int = 6
+    cpsat_max_items: int = 12
+    cpsat_every_n_rounds: int = 4
     cpsat_max_solves_per_match: int = 3
     stamina_overdraft_penalty: float = 8.0
     use_stamina_guard: bool = True
@@ -80,12 +80,16 @@ class MatchResult(BaseModel):
     seed: int
     strategy_name: str
     won_match: bool
+    perfect_run: bool = False
     trophies: int
     lives_remaining: int
     rounds_played: int
     round_wins: int
     round_losses: int
     round_win_rate: float
+    r1_r5_wins: int = 0
+    r1_r5_rounds: int = 0
+    r1_r5_win_rate: float = 0.0
     crafts_completed: int
     max_unlocked_cells: int
     avg_active_star_hits: float
@@ -105,6 +109,9 @@ class BatchReport(BaseModel):
     n_matches: int
     base_seed: int
     match_win_rate: float
+    perfect_run_rate: float = 0.0
+    r1_r5_win_rate: float = 0.0
+    trophy_distribution: dict[int, int] = Field(default_factory=dict)
     avg_trophies: float
     median_trophies: float
     avg_round_win_rate: float
@@ -129,8 +136,11 @@ class CompareReport(BaseModel):
     strategy_b: BatchReport
     trophy_delta: float
     match_win_rate_delta: float
+    perfect_run_rate_delta: float = 0.0
+    r1_r5_win_rate_delta: float = 0.0
     round_win_rate_delta: float
     star_hits_delta: float
+    crafts_delta: float = 0.0
     elapsed_s: float
 
 
@@ -470,8 +480,10 @@ class VirtualMatchEngine:
         strategy: StrategyConfig,
         solver_supports_stamina: bool,
         solver_supports_prior: bool,
+        *,
+        fast_greedy: bool = False,
     ) -> PlacementSolution:
-        """Solve board layout using CP-SAT or greedy fallback."""
+        """Solve board layout using CP-SAT, fast synergy-greedy, or first-fit baseline."""
         if not strategy.use_cpsat:
             sol = _greedy_place_all(tracker, self.catalog)
             if sol.placements:
@@ -481,20 +493,21 @@ class VirtualMatchEngine:
         grid = tracker.to_grid_state()
         frozen_placed: list[PlacedItem] = []
 
-        # Keep CP-SAT fast on large late-game boards by freezing low-synergy filler items
-        # and optimizing the highest-value craft/star/weapon subset.
-        if len(grid.placed_items) > strategy.cpsat_max_items:
+        # Keep CP-SAT fast on very large boards by prioritizing craft/star/weapon/armor items.
+        if not fast_greedy and len(grid.placed_items) > strategy.cpsat_max_items:
             owned_ids = {p.item_id for p in grid.placed_items}
 
-            def _priority(p: PlacedItem) -> tuple[int, int, float]:
+            def _priority(p: PlacedItem) -> tuple[int, int, int, float]:
                 it = self.catalog.items.get(p.item_id)
                 if it is None:
-                    return (0, 0, 0.0)
+                    return (0, 0, 0, 0.0)
                 has_craft = int(
                     any(partner in owned_ids for partner, _ in self._recipe_partners.get(it.id, ()))
                 )
                 has_stars = int(bool(it.stars))
-                return (has_craft, has_stars, it.base_power)
+                tags_lower = {t.lower() for t in it.tags}
+                is_core = int(bool(tags_lower & {"weapon", "armor", "shield", "melee", "ranged"}))
+                return (has_craft, has_stars, is_core, it.base_power)
 
             ranked = sorted(grid.placed_items, key=_priority, reverse=True)
             active_placed = ranked[: strategy.cpsat_max_items]
@@ -529,7 +542,11 @@ class VirtualMatchEngine:
         if solver_supports_prior and solve_grid.placed_items:
             kwargs["prior_placements"] = solve_grid.placed_items
 
-        sol = solver.solve(solve_grid, self.catalog, **kwargs)
+        sol = (
+            solver.solve_greedy(solve_grid, self.catalog, **kwargs)
+            if fast_greedy
+            else solver.solve(solve_grid, self.catalog, **kwargs)
+        )
         if sol.status in ("OPTIMAL", "FEASIBLE") and sol.placements:
             combined_placements = list(frozen_placed) + list(sol.placements)
             merged_sol = sol.model_copy(update={"placements": combined_placements})
@@ -621,6 +638,7 @@ class VirtualMatchEngine:
         rng = random.Random(seed)
 
         tracker = PersistentBoardTracker.for_hero(hero_key, self.catalog, heroes=self.heroes)
+        start_lives = tracker.lives
         solver = PlacementSolver(
             time_limit_s=strat.cpsat_time_limit_s,
             num_search_workers=strat.cpsat_workers,
@@ -631,6 +649,8 @@ class VirtualMatchEngine:
 
         round_wins = 0
         round_losses = 0
+        r1_r5_wins = 0
+        r1_r5_rounds = 0
         total_crafts = 0
         total_star_hits = 0
         total_starved_ticks = 0
@@ -640,6 +660,8 @@ class VirtualMatchEngine:
         traces: list[RoundTrace] = []
         last_board_sig: tuple[Any, ...] | None = None
         last_craft_sig: tuple[tuple[str, str], ...] = ()
+        last_unlocked_cells = tracker.unlocked_cell_count()
+        last_star_sig: tuple[str, ...] = ()
         last_solution: PlacementSolution | None = None
 
         for round_num in range(1, strat.max_rounds + 1):
@@ -731,29 +753,44 @@ class VirtualMatchEngine:
                     continue
                 break
 
-            # 2. Layout optimization (skip redundant re-solves to stay fast)
+            # 2. Layout optimization (trigger on craft pairs, bag expansions, or star-synergy changes)
+            cur_unlocked = tracker.unlocked_cell_count()
             board_sig = (
-                tracker.unlocked_cell_count(),
+                cur_unlocked,
                 tuple(sorted(ti.item_id for ti in tracker.placed_items)),
                 tuple(sorted(tracker.storage_items)),
             )
             craft_sig = self._owned_craft_pairs(tracker)
+            star_sig = tuple(
+                sorted(
+                    iid
+                    for iid in (
+                        [ti.item_id for ti in tracker.placed_items] + list(tracker.storage_items)
+                    )
+                    if iid in self.catalog.items and self.catalog.items[iid].stars
+                )
+            )
             solve_ms = 0.0
             needs_solve = (
                 board_sig != last_board_sig
                 and len(tracker.placed_items) + len(tracker.storage_items) >= 2
             )
-            if needs_solve and strat.use_cpsat:
-                new_craft_pair = bool(craft_sig) and craft_sig != last_craft_sig
-                should_run_cpsat = cpsat_solves_used < strat.cpsat_max_solves_per_match and (
-                    round_num == 2
-                    or (round_num > 2 and (round_num - 2) % max(1, strat.cpsat_every_n_rounds) == 0)
-                    or new_craft_pair
-                )
-                if not should_run_cpsat:
-                    needs_solve = False
-
             if needs_solve:
+                run_full_cpsat = False
+                if strat.use_cpsat:
+                    new_craft_pair = bool(craft_sig) and craft_sig != last_craft_sig
+                    bags_changed = cur_unlocked != last_unlocked_cells
+                    star_items_changed = star_sig != last_star_sig
+                    run_full_cpsat = cpsat_solves_used < strat.cpsat_max_solves_per_match and (
+                        round_num == 2
+                        or (
+                            round_num > 2
+                            and (round_num - 2) % max(1, strat.cpsat_every_n_rounds) == 0
+                        )
+                        or new_craft_pair
+                        or (bags_changed and round_num >= 3)
+                        or (star_items_changed and round_num <= 5)
+                    )
                 last_solution = self._solve_board(
                     solver,
                     tracker,
@@ -761,13 +798,16 @@ class VirtualMatchEngine:
                     strat,
                     solver_supports_stamina,
                     solver_supports_prior,
+                    fast_greedy=(strat.use_cpsat and not run_full_cpsat),
                 )
-                if strat.use_cpsat:
+                if run_full_cpsat:
                     cpsat_solves_used += 1
                 solve_ms = last_solution.solve_ms
                 total_solve_ms += solve_ms
                 last_board_sig = board_sig
                 last_craft_sig = craft_sig
+                last_unlocked_cells = cur_unlocked
+                last_star_sig = star_sig
             elif tracker.storage_items:
                 self._pack_storage_into_free_cells(tracker)
 
@@ -776,8 +816,19 @@ class VirtualMatchEngine:
             if crafted:
                 total_crafts += len(crafted)
                 last_craft_sig = self._owned_craft_pairs(tracker)
+                last_unlocked_cells = tracker.unlocked_cell_count()
+                last_star_sig = tuple(
+                    sorted(
+                        iid
+                        for iid in (
+                            [ti.item_id for ti in tracker.placed_items]
+                            + list(tracker.storage_items)
+                        )
+                        if iid in self.catalog.items and self.catalog.items[iid].stars
+                    )
+                )
                 last_board_sig = (
-                    tracker.unlocked_cell_count(),
+                    last_unlocked_cells,
                     tuple(sorted(ti.item_id for ti in tracker.placed_items)),
                     tuple(sorted(tracker.storage_items)),
                 )
@@ -809,6 +860,10 @@ class VirtualMatchEngine:
                 round_wins += 1
             else:
                 round_losses += 1
+            if round_num <= 5:
+                r1_r5_rounds += 1
+                if combat.won:
+                    r1_r5_wins += 1
             total_star_hits += combat.player_star_hits
             total_starved_ticks += combat.player_stamina_starved_ticks
             max_unlocked = max(max_unlocked, tracker.unlocked_cell_count())
@@ -854,19 +909,25 @@ class VirtualMatchEngine:
             hero=hero_def,
             solution=last_solution,
         )
+        won_match = tracker.trophies >= strat.target_trophies
+        perfect_run = won_match and tracker.lives >= start_lives
 
         return MatchResult(
             hero=hero_key,
             rank=rank.strip().lower(),
             seed=seed,
             strategy_name=strat.name,
-            won_match=tracker.trophies >= strat.target_trophies,
+            won_match=won_match,
+            perfect_run=perfect_run,
             trophies=tracker.trophies,
             lives_remaining=tracker.lives,
             rounds_played=rounds_played,
             round_wins=round_wins,
             round_losses=round_losses,
             round_win_rate=round(round_wins / max(1, rounds_played), 4),
+            r1_r5_wins=r1_r5_wins,
+            r1_r5_rounds=r1_r5_rounds,
+            r1_r5_win_rate=round(r1_r5_wins / max(1, r1_r5_rounds), 4),
             crafts_completed=total_crafts,
             max_unlocked_cells=max_unlocked,
             avg_active_star_hits=round(total_star_hits / max(1, rounds_played), 2),
@@ -903,6 +964,13 @@ class VirtualMatchEngine:
             )
 
         trophies_list = [r.trophies for r in results]
+        dist_raw: dict[int, int] = {}
+        for t in trophies_list:
+            dist_raw[t] = dist_raw.get(t, 0) + 1
+        trophy_distribution = dict(sorted(dist_raw.items()))
+        total_r1_r5_wins = sum(r.r1_r5_wins for r in results)
+        total_r1_r5_rounds = sum(r.r1_r5_rounds for r in results)
+
         return BatchReport(
             hero=results[0].hero,
             rank=results[0].rank,
@@ -910,6 +978,9 @@ class VirtualMatchEngine:
             n_matches=count,
             base_seed=base_seed,
             match_win_rate=round(sum(1 for r in results if r.won_match) / count, 4),
+            perfect_run_rate=round(sum(1 for r in results if r.perfect_run) / count, 4),
+            r1_r5_win_rate=round(total_r1_r5_wins / max(1, total_r1_r5_rounds), 4),
+            trophy_distribution=trophy_distribution,
             avg_trophies=round(sum(trophies_list) / count, 2),
             median_trophies=round(float(statistics.median(trophies_list)), 2),
             avg_round_win_rate=round(sum(r.round_win_rate for r in results) / count, 4),
@@ -959,7 +1030,10 @@ class VirtualMatchEngine:
             strategy_b=rep_b,
             trophy_delta=round(rep_a.avg_trophies - rep_b.avg_trophies, 2),
             match_win_rate_delta=round(rep_a.match_win_rate - rep_b.match_win_rate, 4),
+            perfect_run_rate_delta=round(rep_a.perfect_run_rate - rep_b.perfect_run_rate, 4),
+            r1_r5_win_rate_delta=round(rep_a.r1_r5_win_rate - rep_b.r1_r5_win_rate, 4),
             round_win_rate_delta=round(rep_a.avg_round_win_rate - rep_b.avg_round_win_rate, 4),
             star_hits_delta=round(rep_a.avg_star_hits - rep_b.avg_star_hits, 2),
+            crafts_delta=round(rep_a.avg_crafts - rep_b.avg_crafts, 2),
             elapsed_s=round(time.perf_counter() - t0, 3),
         )

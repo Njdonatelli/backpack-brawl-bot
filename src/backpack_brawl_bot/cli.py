@@ -19,8 +19,14 @@ import typer
 from backpack_brawl_bot.api import create_server
 from backpack_brawl_bot.automation.controller import DryRunController
 from backpack_brawl_bot.automation.runner import BotRunner
-from backpack_brawl_bot.models import Coord, GridState, PlacedItem, load_catalog
-from backpack_brawl_bot.sim import StrategyConfig, VirtualMatchEngine
+from backpack_brawl_bot.models import Coord, GridState, PlacedItem, load_catalog, load_full_catalog
+from backpack_brawl_bot.sim import (
+    StrategyConfig,
+    VirtualMatchEngine,
+    optimize_strategy,
+    replay_tracker_snapshot,
+    sweep_all_heroes,
+)
 from backpack_brawl_bot.solver import PlacementSolver, build_move_plan
 from backpack_brawl_bot.vision import (
     BoardRecognizer,
@@ -199,7 +205,7 @@ def run(
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Run the Backpack Brawl Bot loop (defaults to --dry-run)."""
-    catalog = load_catalog()
+    catalog = load_full_catalog()
     calibration = load_calibration(config)
     templates = load_templates(DEFAULT_TEMPLATES)
     ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
@@ -271,6 +277,8 @@ def sim(
         )
         typer.echo(
             f"  CP-SAT:  win_rate={report.strategy_a.match_win_rate * 100:.1f}% | "
+            f"15-0={report.strategy_a.perfect_run_rate * 100:.1f}% | "
+            f"r1-r5={report.strategy_a.r1_r5_win_rate * 100:.1f}% | "
             f"avg_trophies={report.strategy_a.avg_trophies:.2f} | "
             f"round_wr={report.strategy_a.avg_round_win_rate * 100:.1f}% | "
             f"stars={report.strategy_a.avg_star_hits:.2f} | "
@@ -279,6 +287,8 @@ def sim(
         )
         typer.echo(
             f"  Greedy:  win_rate={report.strategy_b.match_win_rate * 100:.1f}% | "
+            f"15-0={report.strategy_b.perfect_run_rate * 100:.1f}% | "
+            f"r1-r5={report.strategy_b.r1_r5_win_rate * 100:.1f}% | "
             f"avg_trophies={report.strategy_b.avg_trophies:.2f} | "
             f"round_wr={report.strategy_b.avg_round_win_rate * 100:.1f}% | "
             f"stars={report.strategy_b.avg_star_hits:.2f} | "
@@ -288,8 +298,11 @@ def sim(
         typer.echo(
             f"  Delta (CP-SAT - Greedy): trophies={report.trophy_delta:+.2f} | "
             f"match_wr={report.match_win_rate_delta * 100:+.1f}pp | "
+            f"15-0={report.perfect_run_rate_delta * 100:+.1f}pp | "
+            f"r1-r5={report.r1_r5_win_rate_delta * 100:+.1f}pp | "
             f"round_wr={report.round_win_rate_delta * 100:+.1f}pp | "
-            f"stars={report.star_hits_delta:+.2f}"
+            f"stars={report.star_hits_delta:+.2f} | "
+            f"crafts={report.crafts_delta:+.2f}"
         )
         if json_out is not None:
             json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -328,6 +341,130 @@ def sim(
         json_out.parent.mkdir(parents=True, exist_ok=True)
         json_out.write_text(json.dumps(batch.model_dump(), indent=2), encoding="utf-8")
         typer.echo(f"Wrote batch report to {json_out}")
+
+
+@app.command()
+def optimize(
+    hero: Annotated[str, typer.Option("--hero", help="Hero name or id (e.g. enoch, ronan).")] = "enoch",
+    rank: Annotated[str, typer.Option("--rank", help="Opponent rank tier (bronze..legendary).")] = "heroic",
+    matches: Annotated[int, typer.Option("--matches", help="Matches per evaluation.")] = 60,
+    seed: Annotated[int, typer.Option("--seed", help="Base random seed.")] = 42,
+    max_evals: Annotated[int, typer.Option("--max-evals", help="Maximum hill-climb evaluations.")] = 12,
+    json_out: Annotated[Path | None, typer.Option("--json-out", help="Optional path to save JSON result.")] = None,
+) -> None:
+    """Run deterministic paired-seed hill-climb over StrategyConfig."""
+    result = optimize_strategy(
+        hero=hero,
+        rank=rank,
+        n_matches=matches,
+        base_seed=seed,
+        max_evals=max_evals,
+    )
+    ba = result.before_after
+    typer.echo(
+        f"Optimize ({result.hero} @ {result.rank}, n={result.n_matches}, "
+        f"evals={result.evaluations}, seed={result.base_seed}) in {result.elapsed_s:.2f}s:"
+    )
+    typer.echo(
+        f"  Baseline: win_rate={ba.strategy_b.match_win_rate * 100:.1f}% | "
+        f"15-0={ba.strategy_b.perfect_run_rate * 100:.1f}% | "
+        f"r1-r5={ba.strategy_b.r1_r5_win_rate * 100:.1f}% | "
+        f"avg_trophies={ba.strategy_b.avg_trophies:.2f}"
+    )
+    typer.echo(
+        f"  Best:     win_rate={ba.strategy_a.match_win_rate * 100:.1f}% | "
+        f"15-0={ba.strategy_a.perfect_run_rate * 100:.1f}% | "
+        f"r1-r5={ba.strategy_a.r1_r5_win_rate * 100:.1f}% | "
+        f"avg_trophies={ba.strategy_a.avg_trophies:.2f}"
+    )
+    typer.echo(
+        f"  Delta:    match_wr={ba.match_win_rate_delta * 100:+.1f}pp | "
+        f"15-0={ba.perfect_run_rate_delta * 100:+.1f}pp | "
+        f"r1-r5={ba.r1_r5_win_rate_delta * 100:+.1f}pp | "
+        f"trophies={ba.trophy_delta:+.2f}"
+    )
+    cfg = result.best_config
+    typer.echo(
+        f"  Best params: target_bag_cells={cfg.target_bag_cells}, "
+        f"bag_priority_until_round={cfg.bag_priority_until_round}, "
+        f"max_stamina_ratio={cfg.max_stamina_ratio}, "
+        f"stamina_overdraft_penalty={cfg.stamina_overdraft_penalty}, "
+        f"max_rerolls_per_round={cfg.max_rerolls_per_round}, "
+        f"enable_sell_weak={cfg.enable_sell_weak}, "
+        f"cpsat_every_n_rounds={cfg.cpsat_every_n_rounds}"
+    )
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(result.model_dump(), indent=2), encoding="utf-8")
+        typer.echo(f"Wrote optimization report to {json_out}")
+
+
+@app.command("sweep-heroes")
+def sweep_heroes(
+    rank: Annotated[str, typer.Option("--rank", help="Opponent rank tier (bronze..legendary).")] = "heroic",
+    matches: Annotated[int, typer.Option("--matches", help="Matches per hero.")] = 30,
+    seed: Annotated[int, typer.Option("--seed", help="Base random seed.")] = 42,
+    json_out: Annotated[Path | None, typer.Option("--json-out", help="Optional path to save JSON report.")] = None,
+) -> None:
+    """Simulate all 10 unlocked heroes using real levels from unlocked_heroes.json."""
+    engine = VirtualMatchEngine()
+    reports = sweep_all_heroes(rank=rank, n_matches=matches, base_seed=seed, engine=engine)
+    typer.echo(f"Hero Sweep (@ {rank}, n={matches}/hero, seed={seed}):")
+    for rep in reports:
+        hdef = engine.heroes.get(rep.hero)
+        lvl = getattr(hdef, "level", "?") if hdef is not None else "?"
+        typer.echo(
+            f"  {rep.hero:<11} (lvl {lvl:>2}): wr={rep.match_win_rate * 100:5.1f}% | "
+            f"15-0={rep.perfect_run_rate * 100:4.1f}% | "
+            f"r1-r5={rep.r1_r5_win_rate * 100:5.1f}% | "
+            f"trophies={rep.avg_trophies:5.2f} | "
+            f"stars={rep.avg_star_hits:4.2f} | "
+            f"crafts={rep.avg_crafts:4.2f}"
+        )
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(
+            json.dumps([r.model_dump() for r in reports], indent=2),
+            encoding="utf-8",
+        )
+        typer.echo(f"Wrote hero sweep report to {json_out}")
+
+
+@app.command()
+def replay(
+    snapshot: Annotated[Path, typer.Argument(help="Path to a saved PersistentBoardTracker JSON (*_state.json).")],
+    rank: Annotated[str, typer.Option("--rank", help="Opponent rank tier (bronze..legendary).")] = "heroic",
+    matches: Annotated[int, typer.Option("--matches", help="Number of ghost combats to replay.")] = 20,
+    seed: Annotated[int, typer.Option("--seed", help="Base random seed.")] = 42,
+    json_out: Annotated[Path | None, typer.Option("--json-out", help="Optional path to save JSON report.")] = None,
+) -> None:
+    """Replay a saved board tracker snapshot against rank ghosts and diagnose failures."""
+    if not snapshot.exists():
+        raise typer.BadParameter(f"Snapshot file not found: {snapshot}")
+    rep = replay_tracker_snapshot(snapshot, rank=rank, n_matches=matches, seed=seed)
+    typer.echo(
+        f"Replay ({rep.hero} @ {rep.rank} R{rep.round_num}, {rep.placed_count} items, "
+        f"{rep.unlocked_cells} cells, n={rep.n_matches}) in {rep.elapsed_s:.2f}s:"
+    )
+    typer.echo(
+        f"  Original:  wr={rep.original_win_rate * 100:.1f}% | "
+        f"stars={rep.original_avg_star_hits:.2f} | "
+        f"starved={rep.original_avg_starved_ticks:.2f} | "
+        f"dps={rep.original_cpstat.estimated_dps:.2f}"
+    )
+    typer.echo(
+        f"  CP-SAT:    wr={rep.optimized_win_rate * 100:.1f}% ({rep.win_rate_delta * 100:+.1f}pp) | "
+        f"stars={rep.optimized_avg_star_hits:.2f} ({rep.star_hits_delta:+.2f}) | "
+        f"starved={rep.optimized_avg_starved_ticks:.2f} | "
+        f"dps={rep.optimized_cpstat.estimated_dps:.2f} ({rep.dps_delta:+.2f})"
+    )
+    typer.echo(f"  Diagnosis: {rep.diagnosis}")
+    for reason in rep.diagnosis_reasons:
+        typer.echo(f"    - {reason}")
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(rep.model_dump(), indent=2), encoding="utf-8")
+        typer.echo(f"Wrote replay report to {json_out}")
 
 
 @app.command()

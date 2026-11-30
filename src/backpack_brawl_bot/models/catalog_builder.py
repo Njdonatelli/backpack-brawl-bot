@@ -48,14 +48,18 @@ _RARITY_POWER_BONUS: dict[str, float] = {
 _KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
     # Enoch
     ("simple_sickle", "harvest_skull", "grim_scythe", 15.0),
-    ("grim_scythe", "ancient_soul", "soulharvester", 18.0),
+    ("grim_scythe", "harvest_skull", "duskreaver", 16.0),
+    ("duskreaver", "ancient_soul", "soulharvester", 18.0),
     ("harvest_pumpkin", "lantern", "jack_o_lantern", 14.0),
     ("jack_o_lantern", "black_cat", "cat_o_lantern", 16.0),
+    ("jack_o_lantern", "broom", "scarecrow", 16.0),
     ("harvest_pumpkin", "graveyard_soil", "pumpkin_patch", 14.0),
     ("eyeball", "water_potion", "eyeball_vessel", 12.0),
     ("broom", "ancient_soul", "flying_broomstick", 15.0),
     ("broom", "harvest_skull", "cemetery_sweeper", 14.0),
     ("candy_corn", "boo_bar", "trick_or_treat_bucket", 13.0),
+    ("candy_corn", "harvest_skull", "cursed_candy", 14.0),
+    ("harvest_skull", "spiderweb", "rebirth_mask", 15.0),
     ("cave_bat", "eyeball", "all_seeing_bat", 14.0),
     ("cave_bat", "ancient_soul", "haunted_bat", 14.0),
     ("bat_visor", "vampire_worm", "bloodsucker_s_visage", 15.0),
@@ -78,6 +82,7 @@ _KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
     ("apple", "nightshade", "poison_apple", 11.0),
     ("water_potion", "ginseng_root", "health_potion", 11.0),
     ("health_potion", "water_potion", "strong_health_potion", 14.0),
+    ("banana", "water_potion", "stamina_potion", 11.0),
     ("water_potion", "nightshade", "poison_potion", 11.0),
     ("broom", "shovel", "double_ender", 12.0),
     ("wooden_stick", "rock", "wooden_club", 10.0),
@@ -86,6 +91,271 @@ _KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
     ("wooden_buckler", "bronze_bar", "sturdy_targe", 13.0),
     ("leather_cap", "iron_bar", "bolstered_helmet", 13.0),
 )
+
+
+def _rect_cells(rows: int, cols: int) -> tuple[Coord, ...]:
+    """Return a normalized rectangular cell footprint of size rows x cols."""
+    return tuple(Coord(row=r, col=c) for r in range(rows) for c in range(cols))
+
+
+def _stars(
+    offsets: tuple[tuple[int, int], ...],
+    tag_filter: tuple[str, ...],
+    bonus: float,
+) -> tuple[StarOffset, ...]:
+    """Build a tuple of StarOffset entries sharing a tag filter and bonus."""
+    return tuple(
+        StarOffset(row=r, col=c, tag_filter=tag_filter, bonus=bonus)
+        for r, c in offsets
+    )
+
+
+# Curated geometry, star webs, and canonical tags for Enoch's core kit and key Shared staples.
+# Applied after merging starter + unlocked OCR data so exact shapes and synergy stars are locked in.
+_CURATED_ITEM_OVERRIDES: dict[str, dict[str, Any]] = {
+    # --- Enoch Scythe / Soul Weapons ---
+    "simple_sickle": {
+        "cells": _rect_cells(2, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("pumpkin", "magic", "food", "pet"), 2.0),
+        "tags": ("weapon", "melee", "enoch", "curse"),
+    },
+    "harvest_skull": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("weapon", "enoch", "pumpkin"), 2.5),
+        "tags": ("pumpkin", "magic", "curse", "enoch"),
+    },
+    "grim_scythe": {
+        "cells": _rect_cells(3, 1),
+        "stars": _stars(((0, 1), (1, 1), (2, 1)), ("enoch", "pumpkin", "magic", "food", "pet"), 2.5),
+        "tags": ("weapon", "melee", "curse", "enoch"),
+    },
+    "duskreaver": {
+        "cells": _rect_cells(3, 1),
+        "stars": _stars(((0, 1), (1, 1), (2, 1), (0, -1)), ("enoch", "pumpkin", "magic", "pet"), 3.0),
+        "tags": ("weapon", "melee", "curse", "enoch"),
+    },
+    "soulharvester": {
+        "cells": (Coord(row=0, col=0), Coord(row=0, col=1), Coord(row=1, col=0), Coord(row=2, col=0)),
+        "stars": _stars(
+            ((1, 1), (2, 1), (0, -1), (1, -1)),
+            ("enoch", "pumpkin", "magic", "pet", "food"),
+            3.5,
+        ),
+        "tags": ("weapon", "melee", "magic", "curse", "enoch"),
+    },
+    # --- Enoch Pumpkins, Lanterns, Cats & Scarecrow ---
+    "harvest_pumpkin": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("pumpkin", "food", "enoch", "weapon"), 2.0),
+        "tags": ("pumpkin", "food", "enoch"),
+    },
+    "lantern": {
+        "cells": _rect_cells(2, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 1), (1, -1)), ("pumpkin", "enoch", "weapon", "pet"), 2.5),
+        "tags": ("fire", "magic", "enoch"),
+    },
+    "jack_o_lantern": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(
+            ((-1, 0), (-1, 1), (2, 0), (2, 1), (0, -1), (0, 2)),
+            ("pumpkin", "enoch", "weapon", "pet", "food"),
+            3.0,
+        ),
+        "tags": ("pumpkin", "fire", "curse", "enoch"),
+    },
+    "black_cat": {
+        "cells": _rect_cells(2, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 1)), ("pumpkin", "pet", "enoch", "food"), 2.5),
+        "tags": ("cat", "pet", "weapon", "curse", "enoch"),
+    },
+    "cat_o_lantern": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(
+            ((-1, 0), (-1, 1), (2, 0), (2, 1), (0, -1), (1, 2)),
+            ("pumpkin", "cat", "pet", "enoch", "weapon"),
+            3.5,
+        ),
+        "tags": ("pumpkin", "cat", "pet", "fire", "curse", "enoch"),
+    },
+    "pumpkin_patch": {
+        "cells": _rect_cells(2, 2),
+        "stars": (),
+        "tags": ("bag", "pumpkin", "food", "enoch"),
+        "is_bag": True,
+        "bag_bonus_tags": ("pumpkin", "food", "enoch"),
+        "bag_bonus_value": 2.0,
+    },
+    "bag_of_lost_souls": {
+        "cells": _rect_cells(2, 2),
+        "stars": (),
+        "tags": ("bag", "magic", "enoch"),
+        "is_bag": True,
+        "bag_bonus_tags": ("enoch", "weapon", "magic", "pet"),
+        "bag_bonus_value": 2.0,
+    },
+    "scarecrow": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(
+            ((-1, 0), (-1, 1), (0, -1), (1, -1), (0, 2), (1, 2)),
+            ("pumpkin", "enoch", "pet", "weapon", "food"),
+            3.5,
+        ),
+        "tags": ("pumpkin", "curse", "enoch"),
+    },
+    # --- Enoch Souls, Bats, Masks & Brooms ---
+    "ancient_soul": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("weapon", "enoch", "magic", "pumpkin"), 3.0),
+        "tags": ("weapon", "magic", "curse", "enoch"),
+    },
+    "cave_bat": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("pet", "enoch", "weapon"), 2.0),
+        "tags": ("weapon", "pet", "vampire"),
+    },
+    "haunted_bat": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("pet", "enoch", "pumpkin", "weapon"), 3.0),
+        "tags": ("pumpkin", "weapon", "pet", "curse", "enoch"),
+    },
+    "all_seeing_bat": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("pet", "enoch", "weapon", "magic"), 3.0),
+        "tags": ("weapon", "pet", "curse", "enoch"),
+    },
+    "bat_visor": {
+        "cells": _rect_cells(1, 2),
+        "stars": _stars(((1, 0), (1, 1)), ("pet", "enoch", "weapon"), 2.5),
+        "tags": ("armor", "pet", "enoch"),
+    },
+    "bloodsucker_s_visage": {
+        "cells": _rect_cells(1, 2),
+        "stars": _stars(((1, 0), (1, 1), (-1, 0), (-1, 1)), ("pet", "enoch", "weapon", "vampire"), 3.0),
+        "tags": ("armor", "pet", "vampire", "enoch"),
+    },
+    "rebirth_mask": {
+        "cells": _rect_cells(1, 2),
+        "stars": _stars(((1, 0), (1, 1)), ("enoch", "magic", "pumpkin", "weapon"), 2.5),
+        "tags": ("armor", "magic", "curse", "enoch"),
+    },
+    "flying_broomstick": {
+        "cells": _rect_cells(3, 1),
+        "stars": _stars(((0, 1), (1, 1), (2, 1)), ("pet", "enoch", "magic", "pumpkin"), 3.0),
+        "tags": ("weapon", "melee", "pet", "curse", "enoch"),
+    },
+    "cemetery_sweeper": {
+        "cells": _rect_cells(3, 1),
+        "stars": _stars(((0, 1), (1, 1), (0, -1)), ("enoch", "pumpkin", "magic", "food"), 2.5),
+        "tags": ("weapon", "melee", "curse", "enoch"),
+    },
+    # --- Enoch Utility, Web, Soil, Treats & Candy ---
+    "spiderweb": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(((-1, 0), (-1, 1), (2, 0), (2, 1)), ("pet", "enoch", "weapon"), 2.5),
+        "tags": ("pet", "curse", "enoch"),
+    },
+    "graveyard_soil": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("pumpkin", "enoch", "food", "nature"), 2.5),
+        "tags": ("nature", "curse", "enoch"),
+    },
+    "eyeball": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("enoch", "pet", "weapon", "magic"), 2.0),
+        "tags": ("magic", "curse", "enoch"),
+    },
+    "candy_corn": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("food", "treat", "enoch"), 2.0),
+        "tags": ("food", "treat", "curse", "enoch"),
+    },
+    "boo_bar": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("food", "treat", "enoch"), 2.0),
+        "tags": ("food", "treat", "enoch"),
+    },
+    "trick_or_treat_bucket": {
+        "cells": _rect_cells(2, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 1), (1, -1)), ("food", "treat", "enoch"), 2.5),
+        "tags": ("food", "treat", "enoch"),
+    },
+    "cursed_candy": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("food", "treat", "enoch", "weapon"), 3.0),
+        "tags": ("food", "treat", "curse", "enoch"),
+    },
+    "jelly_jar": {
+        "cells": _rect_cells(2, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("food", "jelly_bean", "enoch"), 2.5),
+        "tags": ("food", "jelly_bean", "enoch"),
+    },
+    # --- Shared Staples ---
+    "wooden_buckler": {
+        "cells": _rect_cells(2, 2),
+        "stars": (),
+        "tags": ("armor", "shield"),
+    },
+    "spiked_shield": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(((0, 2), (1, 2)), ("armor", "thorns", "weapon"), 2.5),
+        "tags": ("armor", "shield", "thorns"),
+    },
+    "leather_armor": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(((-1, 0), (-1, 1)), ("armor", "shield", "weapon"), 2.0),
+        "tags": ("armor",),
+    },
+    "chainmail": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(((-1, 0), (-1, 1), (2, 0), (2, 1)), ("armor", "shield", "weapon"), 2.5),
+        "tags": ("armor",),
+    },
+    "plate_armor": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(((-1, 0), (-1, 1), (2, 0), (2, 1)), ("armor", "shield", "weapon"), 3.0),
+        "tags": ("armor",),
+    },
+    "gem_studded_forgeplate": {
+        "cells": _rect_cells(2, 2),
+        "stars": _stars(((-1, 0), (-1, 1), (2, 0), (2, 1)), ("armor", "shield", "weapon"), 3.0),
+        "tags": ("armor",),
+    },
+    "whetstone": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("weapon",), 2.5),
+        "tags": ("accessory", "craft"),
+    },
+    "cactus": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1)), ("armor", "shield", "thorns", "nature"), 2.0),
+        "tags": ("nature", "thorns", "ronan"),
+    },
+    "banana": {
+        "cells": _rect_cells(1, 2),
+        "stars": _stars(((1, 0), (1, 1)), ("food", "weapon"), 2.0),
+        "tags": ("food",),
+    },
+    "clover": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("weapon", "food", "nature", "pet"), 2.0),
+        "tags": ("nature", "accessory"),
+    },
+    "lucky_clover": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (0, -1), (1, 0), (-1, 0)), ("weapon", "food", "nature", "pet"), 2.0),
+        "tags": ("nature", "accessory"),
+    },
+    "health_potion": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (1, 0)), ("potion", "food", "armor"), 2.0),
+        "tags": ("potion",),
+    },
+    "stamina_potion": {
+        "cells": _rect_cells(1, 1),
+        "stars": _stars(((0, 1), (1, 0)), ("weapon", "potion"), 2.5),
+        "tags": ("potion", "food"),
+    },
+}
 
 
 def slugify_name(name: str) -> str:
@@ -783,6 +1053,16 @@ def load_full_catalog(
 
         items[item_id] = _build_item_from_unlocked(entry, item_id)
         seen_unlocked_ids.add(item_id)
+
+    for override_id, override_fields in _CURATED_ITEM_OVERRIDES.items():
+        if override_id not in items:
+            continue
+        existing_item = items[override_id]
+        update_payload: dict[str, Any] = dict(override_fields)
+        if "tags" in update_payload:
+            curated_tags = tuple(update_payload["tags"])
+            update_payload["tags"] = tuple(dict.fromkeys((*curated_tags, *existing_item.tags)))
+        items[override_id] = existing_item.model_copy(update=update_payload)
 
     recipes: dict[str, RecipeDef] = {
         entry["id"]: RecipeDef.model_validate(entry)

@@ -158,3 +158,60 @@ def test_score_enoch_offer_and_boon() -> None:
     )
     assert sc_w > sc_p > 10.0
     assert score_enoch_boon("Inflict Curse and gain Lifesteal") > score_enoch_boon("Random")
+
+
+def test_enoch_optimizer_winning_parameters() -> None:
+    from backpack_brawl_bot.solver.enoch_strategy import (
+        ENOCH_BAG_PRIORITY_UNTIL_ROUND,
+        ENOCH_ENABLE_SELL_WEAK,
+        ENOCH_MAX_REROLLS_PER_ROUND,
+        ENOCH_MAX_STAMINA_RATIO,
+        ENOCH_STAMINA_OVERDRAFT_PENALTY,
+        ENOCH_TARGET_BAG_CELLS,
+        score_enoch_offer,
+    )
+
+    assert ENOCH_TARGET_BAG_CELLS == 40
+    assert ENOCH_BAG_PRIORITY_UNTIL_ROUND == 14
+    assert ENOCH_MAX_STAMINA_RATIO == 1.35
+    assert ENOCH_STAMINA_OVERDRAFT_PENALTY == 8.0
+    assert ENOCH_MAX_REROLLS_PER_ROUND == 1
+    assert ENOCH_ENABLE_SELL_WEAK is True
+
+    bag_tip = ItemTooltip(
+        name="Bag of Lost Souls",
+        category="bag",
+        rarity="epic",
+        is_bag=True,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    # Still gets full +24 bag expansion bonus at 32 cells (<40) in round 12 (<=14)
+    bag_sc, bag_reason = score_enoch_offer(
+        bag_tip, "bag_of_lost_souls", cost=7, on_sale=False, round_num=12,
+        unlocked_cells=32, weapons_count=2, empty_cells=4,
+    )
+    assert "bag_expansion(+24)" in bag_reason
+    assert bag_sc > 30.0
+
+    # Stamina overdraft beyond 1.35x regen incurs -8.0 penalty when >=2 weapons
+    scythe = ItemTooltip(
+        name="Simple Sickle",
+        category="weapon",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=1.5,
+        has_craft=False,
+    )
+    sc_ok, _ = score_enoch_offer(
+        scythe, "simple_sickle", cost=4, on_sale=False, round_num=6,
+        unlocked_cells=24, weapons_count=2, empty_cells=4,
+        stamina_demand_per_sec=0.5, stamina_regen=1.15,
+    )
+    sc_over, reason_over = score_enoch_offer(
+        scythe, "simple_sickle", cost=4, on_sale=False, round_num=6,
+        unlocked_cells=24, weapons_count=2, empty_cells=4,
+        stamina_demand_per_sec=1.4, stamina_regen=1.15,
+    )
+    assert "stamina_overdraft" in reason_over
+    assert sc_over == sc_ok - 8.0

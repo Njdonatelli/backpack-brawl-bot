@@ -42,11 +42,17 @@ class RunReport:
     consecutive_wins: int = 0
 
 
-def _save_preview(frame: np.ndarray, path: Path) -> None:
+def _save_preview(frame: np.ndarray, path: Path, max_bytes: int = 150_000) -> Path:
     """Save a mobile-safe (<150 KB) 540x1200 JPEG preview."""
     path.parent.mkdir(parents=True, exist_ok=True)
     small = cv2.resize(frame, (540, 1200), interpolation=cv2.INTER_AREA)
-    cv2.imwrite(str(path), small, [int(cv2.IMWRITE_JPEG_QUALITY), 78])
+    for quality in (78, 65, 52, 40, 30):
+        ok, buf = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        if ok and (len(buf) < max_bytes or quality == 30):
+            path.write_bytes(buf.tobytes())
+            return path
+    cv2.imwrite(str(path), small, [int(cv2.IMWRITE_JPEG_QUALITY), 30])
+    return path
 
 
 def _handle_unknown_screen(
@@ -193,6 +199,19 @@ class BotRunner:
             except (FileNotFoundError, OSError, ValueError):
                 self._heroes = {}
 
+    def _get_hero_def(self, hero: str) -> HeroDef | None:
+        """Return HeroDef for `hero`, falling back to `load_heroes()` safely."""
+        key = hero.strip().lower()
+        found = self._heroes.get(key) or self._heroes.get(hero) or self._heroes.get(hero.title())
+        if found is not None:
+            return found
+        try:
+            loaded = load_heroes()
+            self._heroes.update(loaded)
+            return loaded.get(key)
+        except (FileNotFoundError, OSError, ValueError):
+            return None
+
     def _new_tracker(self, hero: str) -> PersistentBoardTracker:
         return PersistentBoardTracker.for_hero(
             hero,
@@ -231,7 +250,7 @@ class BotRunner:
             controller=ctrl,
             hero=hero,
             tracker=tracker,
-            hero_def=self._heroes.get(hero.lower()),
+            hero_def=self._get_hero_def(hero),
         )
 
         turns = 0
@@ -323,7 +342,7 @@ class BotRunner:
             settle_delay_s=0.6 if poll_delay_s > 0 else 0.0,
             hero=hero,
             tracker=tracker,
-            hero_def=self._heroes.get(hero.lower()),
+            hero_def=self._get_hero_def(hero),
         )
 
         turns = 0
@@ -357,6 +376,9 @@ class BotRunner:
                         )
                         if has_play_btn and "continue" not in home_txt:
                             matches += 1
+                            tracker.save_json(
+                                log_path.parent / f"{log_path.stem}_m{match_idx}_state.json"
+                            )
                             if match_outcome == "WIN":
                                 wins += 1
                                 consecutive_wins += 1
@@ -486,7 +508,9 @@ class BotRunner:
                     match_end_seen = True
                     tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                     if save_previews_dir is not None:
-                        _save_preview(frame, save_previews_dir / "ranked_end.jpg")
+                        _save_preview(
+                            frame, save_previews_dir / f"{hero.lower()}_m{match_idx}_summary.jpg"
+                        )
                     btn = _button_center(cal, "continue") or _button_center(cal, "claim")
                     if btn is not None:
                         ctrl.click(*btn)
@@ -517,7 +541,14 @@ class BotRunner:
                         idle_polls += 1
                     if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync")):
                         gestures += 1
+                    if act.startswith("relic") and save_previews_dir is not None:
+                        _save_preview(
+                            frame, save_previews_dir / f"{hero.lower()}_m{match_idx}_relic.jpg"
+                        )
                     if is_end:
+                        tracker.save_json(
+                            log_path.parent / f"{log_path.stem}_m{match_idx}_state.json"
+                        )
                         joined_ocr = " ".join(t.lower() for t in ocr_texts)
                         has_real_victory = (
                             "victory!" in joined_ocr

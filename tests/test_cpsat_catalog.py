@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from backpack_brawl_bot.models import (
     Coord,
     CPStatReport,
@@ -15,6 +17,11 @@ from backpack_brawl_bot.models import (
     load_catalog,
     load_full_catalog,
     load_heroes,
+)
+from backpack_brawl_bot.sim.ghosts import (
+    META_ARCHETYPES,
+    generate_ghost_board,
+    select_meta_archetype,
 )
 from backpack_brawl_bot.solver import (
     PlacementSolver,
@@ -243,3 +250,167 @@ def test_shop_policy_recommends_sell_when_board_full() -> None:
     policy = ShopPolicy()
     actions2 = policy.choose_actions(state, catalog, hero=enoch, stamina_overdraft_penalty=18.0)
     assert any(a.op.kind == "sell" for a in actions2)
+
+
+def test_curated_enoch_and_shared_item_overrides_and_recipes() -> None:
+    catalog = load_full_catalog()
+
+    # Core Enoch weapon progression shapes, stars, and curse tags
+    sickle = catalog.get_item("simple_sickle")
+    assert len(sickle.cells) == 2
+    assert len(sickle.stars) == 2
+    assert "curse" in sickle.tags
+
+    scythe = catalog.get_item("grim_scythe")
+    assert len(scythe.cells) == 3
+    assert len(scythe.stars) == 3
+    assert "melee" in scythe.tags and "curse" in scythe.tags
+
+    soulharvester = catalog.get_item("soulharvester")
+    assert len(soulharvester.cells) == 4  # L-shape 2x3 scythe
+    assert len(soulharvester.stars) == 4
+    assert "curse" in soulharvester.tags
+
+    # Pumpkins, lanterns, cats, scarecrow, bats, masks, bags
+    jack = catalog.get_item("jack_o_lantern")
+    assert len(jack.cells) == 4
+    assert len(jack.stars) == 6
+    assert "pumpkin" in jack.tags and "fire" in jack.tags
+
+    cat_lantern = catalog.get_item("cat_o_lantern")
+    assert len(cat_lantern.cells) == 4
+    assert len(cat_lantern.stars) == 6
+    assert "cat" in cat_lantern.tags and "pumpkin" in cat_lantern.tags
+
+    scarecrow = catalog.get_item("scarecrow")
+    assert len(scarecrow.cells) == 4
+    assert len(scarecrow.stars) == 6
+
+    patch = catalog.get_item("pumpkin_patch")
+    assert patch.is_bag is True
+    assert len(patch.cells) == 4
+    assert "pumpkin" in patch.bag_bonus_tags
+
+    soul_bag = catalog.get_item("bag_of_lost_souls")
+    assert soul_bag.is_bag is True
+    assert len(soul_bag.cells) == 4
+    assert "enoch" in soul_bag.bag_bonus_tags
+
+    visor = catalog.get_item("bloodsucker_s_visage")
+    assert len(visor.cells) == 2
+    assert len(visor.stars) == 4
+    assert "vampire" in visor.tags
+
+    # Shared staples locked in
+    assert len(catalog.get_item("spiked_shield").cells) == 4
+    assert len(catalog.get_item("spiked_shield").stars) == 2
+    assert len(catalog.get_item("chainmail").cells) == 4
+    assert len(catalog.get_item("chainmail").stars) == 4
+    assert len(catalog.get_item("whetstone").stars) == 4
+    assert len(catalog.get_item("banana").cells) == 2
+    assert len(catalog.get_item("stamina_potion").stars) == 2
+
+    # Full Enoch recipe tree registered
+    expected_enoch_recipes = {
+        "grim_scythe": ("simple_sickle", "harvest_skull"),
+        "duskreaver": ("grim_scythe", "harvest_skull"),
+        "soulharvester": ("duskreaver", "ancient_soul"),
+        "jack_o_lantern": ("harvest_pumpkin", "lantern"),
+        "cat_o_lantern": ("jack_o_lantern", "black_cat"),
+        "scarecrow": ("jack_o_lantern", "broom"),
+        "pumpkin_patch": ("harvest_pumpkin", "graveyard_soil"),
+        "cursed_candy": ("candy_corn", "harvest_skull"),
+        "rebirth_mask": ("harvest_skull", "spiderweb"),
+        "flying_broomstick": ("broom", "ancient_soul"),
+        "cemetery_sweeper": ("broom", "harvest_skull"),
+        "trick_or_treat_bucket": ("candy_corn", "boo_bar"),
+        "all_seeing_bat": ("cave_bat", "eyeball"),
+        "haunted_bat": ("cave_bat", "ancient_soul"),
+        "bloodsucker_s_visage": ("bat_visor", "vampire_worm"),
+    }
+    for rec_id, ing_pair in expected_enoch_recipes.items():
+        assert rec_id in catalog.recipes, f"Missing curated recipe {rec_id}"
+        assert set(catalog.get_recipe(rec_id).ingredients) == set(ing_pair)
+
+
+def test_meta_ghost_archetypes_deterministic_and_synergistic() -> None:
+    catalog = load_full_catalog()
+    heroes = load_heroes()
+
+    # Bronze/Silver/Gold do not force a meta archetype by default
+    for low_rank in ("bronze", "silver", "gold"):
+        low_ghost = generate_ghost_board(
+            round_num=5,
+            rank=low_rank,
+            catalog=catalog,
+            seed=11,
+            heroes=heroes,
+        )
+        assert low_ghost.archetype is None
+
+    # Diamond/Heroic/Legendary deterministically cycle through all 5 meta archetypes
+    expected_ids = {arch.id for arch in META_ARCHETYPES}
+    assert len(expected_ids) == 5
+    for high_rank in ("diamond", "heroic", "legendary"):
+        seen_by_round = {
+            generate_ghost_board(
+                round_num=r,
+                rank=high_rank,
+                catalog=catalog,
+                seed=42,
+                heroes=heroes,
+            ).archetype
+            for r in range(1, 6)
+        }
+        assert seen_by_round == expected_ids
+
+    # Each meta archetype generates matching hero + archetype-aligned items + determinism
+    for arch in META_ARCHETYPES:
+        g1 = generate_ghost_board(
+            round_num=12,
+            rank="heroic",
+            catalog=catalog,
+            seed=99,
+            heroes=heroes,
+            archetype=arch.id,
+        )
+        g2 = generate_ghost_board(
+            round_num=12,
+            rank="heroic",
+            catalog=catalog,
+            seed=99,
+            heroes=heroes,
+            archetype=arch.id,
+        )
+        assert g1 == g2
+        assert g1.archetype == arch.id
+        assert g1.hero_name.lower() == arch.hero.lower()
+        assert g1.item_count >= 3
+
+        pref_tags = set(arch.preferred_tags)
+        core_ids = set(arch.core_item_ids)
+        aligned_count = sum(
+            1
+            for placed in g1.grid.placed_items
+            if placed.item_id in core_ids
+            or bool(set(catalog.get_item(placed.item_id).tags) & pref_tags)
+        )
+        assert aligned_count >= max(2, g1.item_count // 2), (
+            f"Archetype {arch.id} placed only {aligned_count}/{g1.item_count} aligned items"
+        )
+
+    # Heroic Enoch archetype should trigger real star synergies via star-aware placement
+    enoch_ghost = generate_ghost_board(
+        round_num=14,
+        rank="heroic",
+        catalog=catalog,
+        seed=7,
+        heroes=heroes,
+        archetype="enoch_curse_scythe_pumpkin",
+    )
+    enoch_stats = compute_board_stats(enoch_ghost.grid, catalog, hero=heroes["enoch"])
+    assert enoch_stats.active_star_hits >= 1
+
+    # Invalid archetype raises ValueError
+    with pytest.raises(ValueError, match="Unknown archetype"):
+        select_meta_archetype(seed=1, round_num=5, rank="heroic", archetype="nonexistent_arch")

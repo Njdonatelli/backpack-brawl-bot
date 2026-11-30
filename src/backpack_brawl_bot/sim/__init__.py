@@ -24,6 +24,14 @@ from backpack_brawl_bot.sim.ghosts import (
     generate_ghost_board,
     get_rank_profile,
 )
+from backpack_brawl_bot.sim.optimizer import (
+    OptimizationResult,
+    OptimizationStep,
+    ReplayReport,
+    optimize_strategy,
+    replay_tracker_snapshot,
+    sweep_all_heroes,
+)
 
 __all__ = [
     "DEFAULT_DT",
@@ -36,12 +44,18 @@ __all__ = [
     "CompareReport",
     "GhostBoard",
     "MatchResult",
+    "OptimizationResult",
+    "OptimizationStep",
     "RankProfile",
     "RankTier",
+    "ReplayReport",
     "RoundTrace",
     "StrategyConfig",
     "VirtualMatchEngine",
     "generate_ghost_board",
     "get_rank_profile",
+    "optimize_strategy",
+    "replay_tracker_snapshot",
     "simulate_combat",
+    "sweep_all_heroes",
 ]

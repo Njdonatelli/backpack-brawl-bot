@@ -15,10 +15,12 @@ from backpack_brawl_bot.models.schemas import (
     ItemDef,
     PlacedItem,
     rotate_cells,
+    rotate_stars,
     unique_rotations,
 )
 
 RankTier = Literal["bronze", "silver", "gold", "diamond", "heroic", "legendary"]
+META_RANKS: frozenset[str] = frozenset({"diamond", "heroic", "legendary"})
 
 RARITY_ORDER: dict[str, int] = {
     "common": 0,
@@ -29,6 +31,165 @@ RARITY_ORDER: dict[str, int] = {
     "mythic": 5,
     "unique": 5,
 }
+
+
+@dataclass(frozen=True)
+class GhostArchetype:
+    """Calibrated high-rank opponent meta archetype."""
+
+    id: str
+    name: str
+    hero: str
+    core_item_ids: tuple[str, ...]
+    preferred_tags: tuple[str, ...]
+    core_weight_mult: float = 6.0
+    tag_weight_mult: float = 2.8
+    hero_weight_mult: float = 2.4
+    synergy_bonus_mult: float = 1.6
+
+
+META_ARCHETYPES: tuple[GhostArchetype, ...] = (
+    GhostArchetype(
+        id="ronan_thorns_shield",
+        name="Thorns/Shield Ronan",
+        hero="Ronan",
+        core_item_ids=(
+            "wooden_buckler",
+            "spiked_shield",
+            "heater_shield",
+            "thornwall",
+            "spinegrowth_breastplate",
+            "leather_armor",
+            "chainmail",
+            "cactus",
+            "prickly_potion",
+            "knight_s_razor",
+            "champion_s_ripper",
+            "bolstered_helmet",
+        ),
+        preferred_tags=("thorns", "shield", "armor", "ronan"),
+    ),
+    GhostArchetype(
+        id="enoch_curse_scythe_pumpkin",
+        name="Curse/Scythe/Pumpkin Enoch",
+        hero="Enoch",
+        core_item_ids=(
+            "simple_sickle",
+            "grim_scythe",
+            "duskreaver",
+            "soulharvester",
+            "harvest_skull",
+            "harvest_pumpkin",
+            "lantern",
+            "jack_o_lantern",
+            "cat_o_lantern",
+            "black_cat",
+            "scarecrow",
+            "ancient_soul",
+            "haunted_bat",
+            "all_seeing_bat",
+            "graveyard_soil",
+            "flying_broomstick",
+        ),
+        preferred_tags=("enoch", "pumpkin", "curse", "pet", "magic"),
+    ),
+    GhostArchetype(
+        id="buzz_poison_bee",
+        name="Poison/Bee Buzz",
+        hero="Buzz",
+        core_item_ids=(
+            "queen_bee",
+            "goliathfly",
+            "scorpionfly",
+            "spiked_whip",
+            "bramblebat",
+            "stingtrap",
+            "thorned_crown",
+            "sapphire_morpho",
+            "poison_dagger",
+            "poison_apple",
+            "poison_potion",
+            "nightshade",
+            "bumble_rat",
+        ),
+        preferred_tags=("buzz", "bee", "fly", "bramble", "honey", "nature", "pet", "poison"),
+    ),
+    GhostArchetype(
+        id="chana_burn_mana",
+        name="Burn/Mana Chana",
+        hero="Chana",
+        core_item_ids=(
+            "cinderstaff",
+            "fire_sprite",
+            "blazing_rod",
+            "hungry_wand",
+            "iceburn_scepter",
+            "frostbite_wand",
+            "frozen_sprite",
+            "chillbane",
+            "mana_crystal",
+            "apprentice_wand",
+            "torch",
+        ),
+        preferred_tags=("chana", "fire", "magic", "potion"),
+    ),
+    GhostArchetype(
+        id="skara_bleed_crit",
+        name="Bleed/Crit Skara",
+        hero="Skara",
+        core_item_ids=(
+            "wyrmblood_vial",
+            "headliner_s_halberd",
+            "triple_flourish_flail",
+            "crowdpleaser_s_crusher",
+            "titlekeeper_s_trident",
+            "drakerider_s_javelin",
+            "living_legend_s_longsword",
+            "chained_twin_choppers",
+            "whetstone",
+            "hooked_dagger",
+            "stamina_potion",
+            "health_potion",
+            "lucky_clover",
+            "chainmail",
+            "leather_armor",
+            "banana",
+        ),
+        preferred_tags=("skara", "melee", "weapon", "armor", "potion", "accessory"),
+    ),
+)
+
+META_ARCHETYPES_BY_ID: dict[str, GhostArchetype] = {a.id: a for a in META_ARCHETYPES}
+META_ARCHETYPES_BY_HERO: dict[str, GhostArchetype] = {a.hero.lower(): a for a in META_ARCHETYPES}
+
+
+def select_meta_archetype(
+    seed: int,
+    round_num: int,
+    rank: str,
+    *,
+    hero_name: str | None = None,
+    archetype: str | None = None,
+) -> GhostArchetype | None:
+    """Deterministically pick a meta archetype for Diamond/Heroic/Legendary ranks."""
+    if archetype is not None:
+        key = archetype.strip().lower()
+        if key in META_ARCHETYPES_BY_ID:
+            return META_ARCHETYPES_BY_ID[key]
+        for arch in META_ARCHETYPES:
+            if arch.name.lower() == key:
+                return arch
+        valid = ", ".join(META_ARCHETYPES_BY_ID.keys())
+        raise ValueError(f"Unknown archetype {archetype!r}. Expected one of: {valid}")
+
+    if rank.strip().lower() not in META_RANKS:
+        return None
+
+    if hero_name is not None:
+        return META_ARCHETYPES_BY_HERO.get(hero_name.strip().lower())
+
+    idx = (seed * 31 + round_num * 7) % len(META_ARCHETYPES)
+    return META_ARCHETYPES[idx]
 
 
 @dataclass(frozen=True)
@@ -142,6 +303,7 @@ class GhostBoard(BaseModel):
     stamina_regen: float
     unlocked_cells: int
     item_count: int
+    archetype: str | None = None
 
 
 def get_rank_profile(rank: str) -> RankProfile:
@@ -205,17 +367,22 @@ def _find_best_placement(
     cols: int,
     synergy_bias: float,
     rng: random.Random,
+    *,
+    placed_cells_tags: dict[tuple[int, int], frozenset[str]] | None = None,
+    existing_star_targets: dict[tuple[int, int], list[tuple[tuple[str, ...], float]]] | None = None,
+    synergy_mult: float = 1.0,
 ) -> PlacedItem | None:
-    """Find a legal placement for `item_def`, preferring bag/center cells by synergy_bias."""
+    """Find a legal placement for `item_def`, scoring bag bonuses, adjacency, and star webs."""
     rots = unique_rotations(item_def.cells, item_def.stars)
     best_cand: tuple[float, PlacedItem] | None = None
     candidates: list[tuple[float, PlacedItem]] = []
-    tags_lower = {t.lower() for t in item_def.tags}
+    tags_lower = frozenset(t.lower() for t in item_def.tags)
 
     for rot in rots:
         rcells = rotate_cells(item_def.cells, rot)
         if not rcells:
             continue
+        rstars = rotate_stars(item_def.cells, item_def.stars, rot) if item_def.stars else ()
         max_r = max(c.row for c in rcells)
         max_c = max(c.col for c in rcells)
         for r in range(rows - max_r):
@@ -230,10 +397,25 @@ def _find_best_placement(
                         b_tags, b_val = bonus
                         if not b_tags or any(bt.lower() in tags_lower for bt in b_tags):
                             score += b_val
-                    # Slight adjacency bonus to already-occupied cells for tighter packing/stars
+                    # Backward star hits: already-placed items pointing stars onto this cell
+                    if existing_star_targets:
+                        incoming = existing_star_targets.get((rr, cc))
+                        if incoming:
+                            for s_tags, s_bonus in incoming:
+                                if not s_tags or any(st in tags_lower for st in s_tags):
+                                    score += s_bonus * synergy_mult
+                    # Slight adjacency bonus to already-occupied cells for tighter packing
                     for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                         if (rr + dr, cc + dc) in occupied:
                             score += 0.35
+                # Forward star hits: this item's stars hitting already-placed items
+                if rstars and placed_cells_tags:
+                    for star in rstars:
+                        target_tags = placed_cells_tags.get((r + star.row, c + star.col))
+                        if target_tags is not None and (
+                            not star.tag_filter or any(st.lower() in target_tags for st in star.tag_filter)
+                        ):
+                            score += star.bonus * synergy_mult
                 placed = PlacedItem(
                     instance_id="",
                     item_id=item_def.id,
@@ -259,6 +441,7 @@ def generate_ghost_board(
     seed: int = 0,
     heroes: dict[str, Any] | None = None,
     hero_name: str | None = None,
+    archetype: str | None = None,
     rows: int = 7,
     cols: int = 9,
 ) -> GhostBoard:
@@ -267,23 +450,35 @@ def generate_ghost_board(
     clamped_round = max(1, min(25, round_num))
     rng = random.Random(seed)
 
-    # Pick opponent hero
+    # Resolve calibrated meta archetype (auto-selected at Diamond/Heroic/Legendary)
+    chosen_archetype = select_meta_archetype(
+        seed,
+        clamped_round,
+        profile.name,
+        hero_name=hero_name,
+        archetype=archetype,
+    )
+
+    # Pick opponent hero (archetype hero takes precedence when hero_name not explicitly forced)
+    target_hero = hero_name if hero_name is not None else (
+        chosen_archetype.hero if chosen_archetype is not None else None
+    )
     chosen_hero_obj: Any | None = None
     if heroes:
-        if hero_name is not None:
+        if target_hero is not None:
             for k, v in heroes.items():
-                if k.lower() == hero_name.lower():
+                if k.lower() == target_hero.lower():
                     chosen_hero_obj = v
                     resolved_hero_name = k
                     break
             else:
-                resolved_hero_name = hero_name
+                resolved_hero_name = target_hero
         else:
             hero_keys = sorted(heroes.keys())
             resolved_hero_name = rng.choice(hero_keys)
             chosen_hero_obj = heroes[resolved_hero_name]
     else:
-        resolved_hero_name = hero_name or "Ronan"
+        resolved_hero_name = target_hero or "Ronan"
 
     # Grid size scaling
     target_cells = round(profile.base_cells_r1 + (clamped_round - 1) * profile.cells_per_round)
@@ -291,7 +486,7 @@ def generate_ghost_board(
     unlocked_coords = [(r, c) for r in range(rows) for c in range(cols) if mask[r][c]]
     unlocked_count = len(unlocked_coords)
 
-    # Bag bonus cells in center of unlocked region
+    # Bag bonus cells in center of unlocked region (tagged to archetype when active)
     bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] = {}
     center_r = (rows - 1) / 2.0
     center_c = (cols - 1) / 2.0
@@ -300,8 +495,9 @@ def generate_ghost_board(
         key=lambda rc: (abs(rc[0] - center_r) + abs(rc[1] - center_c), rc[0], rc[1]),
     )
     bonus_count = min(len(unlocked_by_center), profile.bag_bonus_cells + clamped_round // 4)
+    bag_tags = chosen_archetype.preferred_tags if chosen_archetype is not None else ()
     for rc in unlocked_by_center[:bonus_count]:
-        bag_bonuses[rc] = ((), profile.bag_bonus_value)
+        bag_bonuses[rc] = (bag_tags, profile.bag_bonus_value)
 
     # Candidate item pool (non-bag items matching Shared or opponent hero)
     hero_lower = resolved_hero_name.lower()
@@ -317,10 +513,22 @@ def generate_ghost_board(
     pool.sort(key=lambda it: it.id)
 
     effective_round = max(1, clamped_round + profile.rarity_round_offset)
-    base_weights = [
-        _rarity_weight(it.rarity, effective_round) * (1.0 + max(0.0, it.base_power) * 0.05)
-        for it in pool
-    ]
+    core_ids = frozenset(chosen_archetype.core_item_ids) if chosen_archetype is not None else frozenset()
+    pref_tags = frozenset(t.lower() for t in chosen_archetype.preferred_tags) if chosen_archetype is not None else frozenset()
+
+    base_weights: list[float] = []
+    for it in pool:
+        w = _rarity_weight(it.rarity, effective_round) * (1.0 + max(0.0, it.base_power) * 0.05)
+        if chosen_archetype is not None:
+            it_tags = {t.lower() for t in it.tags}
+            it_hero = str(getattr(it, "hero", "Shared")).strip().lower()
+            if it.id in core_ids:
+                w *= chosen_archetype.core_weight_mult
+            elif pref_tags and (it_tags & pref_tags):
+                w *= chosen_archetype.tag_weight_mult
+            if it_hero == hero_lower:
+                w *= chosen_archetype.hero_weight_mult
+        base_weights.append(w)
 
     # Hero base stats
     base_hp = float(getattr(chosen_hero_obj, "health", 100.0)) if chosen_hero_obj is not None else 100.0
@@ -339,6 +547,8 @@ def generate_ghost_board(
     effective_fill = min(profile.fill_ratio, early_cap)
     target_filled = max(2, int(unlocked_count * effective_fill))
     occupied: set[tuple[int, int]] = set()
+    placed_cells_tags: dict[tuple[int, int], frozenset[str]] = {}
+    existing_star_targets: dict[tuple[int, int], list[tuple[tuple[str, ...], float]]] = {}
     placed_items: list[PlacedItem] = []
     stamina_budget = stamina_regen * 1.25
     stamina_used = 0.0
@@ -347,6 +557,7 @@ def generate_ghost_board(
     is_weapon_flags = ["weapon" in {t.lower() for t in it.tags} for it in pool]
     stam_rates = [_item_stamina_per_sec(it) for it in pool]
     weapon_indices = [idx for idx, flag in enumerate(is_weapon_flags) if flag]
+    synergy_mult = chosen_archetype.synergy_bonus_mult if chosen_archetype is not None else 1.0
 
     max_attempts = max(10, target_filled * 2)
     for attempt in range(max_attempts):
@@ -371,6 +582,9 @@ def generate_ghost_board(
             cols,
             profile.synergy_bias,
             rng,
+            placed_cells_tags=placed_cells_tags,
+            existing_star_targets=existing_star_targets,
+            synergy_mult=synergy_mult,
         )
         if cand is None:
             continue
@@ -382,8 +596,16 @@ def generate_ghost_board(
             rotation=cand.rotation,
         )
         placed_items.append(inst)
+        chosen_tags = frozenset(t.lower() for t in chosen.tags)
         for cell in inst.occupied_cells(chosen):
-            occupied.add((cell.row, cell.col))
+            rc = (cell.row, cell.col)
+            occupied.add(rc)
+            placed_cells_tags[rc] = chosen_tags
+        for star_coord, star in inst.star_cells(chosen):
+            s_rc = (star_coord.row, star_coord.col)
+            existing_star_targets.setdefault(s_rc, []).append(
+                (tuple(t.lower() for t in star.tag_filter), star.bonus)
+            )
         stamina_used += stam_rates[chosen_idx]
         if is_weapon_flags[chosen_idx]:
             weapon_count += 1
@@ -407,4 +629,5 @@ def generate_ghost_board(
         stamina_regen=stamina_regen,
         unlocked_cells=unlocked_count,
         item_count=len(placed_items),
+        archetype=chosen_archetype.id if chosen_archetype is not None else None,
     )

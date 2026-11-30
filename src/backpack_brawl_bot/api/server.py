@@ -17,6 +17,7 @@ from backpack_brawl_bot.models import (
     PlacedItem,
 )
 from backpack_brawl_bot.sim.engine import StrategyConfig, VirtualMatchEngine
+from backpack_brawl_bot.sim.optimizer import replay_tracker_snapshot
 from backpack_brawl_bot.solver import PlacementSolver, compute_board_stats
 
 
@@ -59,6 +60,17 @@ class CompareRequest(BaseModel):
     strategy_b: StrategyConfig = Field(
         default_factory=lambda: StrategyConfig(name="greedy", use_cpsat=False)
     )
+
+
+class ReplayRequest(BaseModel):
+    """Request body for `POST /replay`."""
+
+    snapshot_path: str | None = None
+    snapshot: dict[str, Any] | None = None
+    rank: str = "heroic"
+    n_matches: int = Field(default=20, ge=1, le=200)
+    seed: int = 42
+    time_limit_s: float = Field(default=0.5, gt=0.0, le=10.0)
 
 
 class BackpackHTTPServer(ThreadingHTTPServer):
@@ -148,6 +160,7 @@ class BackpackAPIHandler(BaseHTTPRequestHandler):
                         "POST /solve",
                         "POST /simulate",
                         "POST /compare",
+                        "POST /replay",
                     ],
                 }
             )
@@ -322,6 +335,33 @@ class BackpackAPIHandler(BaseHTTPRequestHandler):
                     rank=req.rank,
                     base_seed=req.base_seed,
                 )
+                self._send_json(report.model_dump())
+                return
+
+            if path == "/replay":
+                req = ReplayRequest.model_validate(body)
+                if req.snapshot is not None:
+                    target: str | dict[str, Any] = req.snapshot
+                elif req.snapshot_path:
+                    target = req.snapshot_path
+                else:
+                    self._send_json(
+                        {"error": "Provide either 'snapshot_path' or 'snapshot'."},
+                        status=HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                try:
+                    report = replay_tracker_snapshot(
+                        target,
+                        rank=req.rank,
+                        n_matches=req.n_matches,
+                        seed=req.seed,
+                        engine=engine,
+                        time_limit_s=req.time_limit_s,
+                    )
+                except FileNotFoundError as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.NOT_FOUND)
+                    return
                 self._send_json(report.model_dump())
                 return
 

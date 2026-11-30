@@ -4,6 +4,17 @@ from __future__ import annotations
 
 from backpack_brawl_bot.vision.tooltip import ItemTooltip
 
+# Winning Heroic Enoch parameters from optimizer (#34: 20.0% WR @ 60 matches, +5.0pp vs baseline).
+ENOCH_TARGET_BAG_CELLS: int = 40
+ENOCH_BAG_PRIORITY_UNTIL_ROUND: int = 14
+ENOCH_MAX_STAMINA_RATIO: float = 1.35
+ENOCH_STAMINA_OVERDRAFT_PENALTY: float = 8.0
+ENOCH_MAX_REROLLS_PER_ROUND: int = 1
+ENOCH_ENABLE_SELL_WEAK: bool = True
+ENOCH_CPSAT_MAX_ITEMS: int = 12
+ENOCH_CPSAT_EVERY_N_ROUNDS: int = 4
+ENOCH_CPSAT_MAX_SOLVES_PER_MATCH: int = 3
+
 _ENOCH_TIER_S = (
     "bag of lost souls",
     "soulharvester",
@@ -121,6 +132,8 @@ def score_enoch_offer(
     unlocked_cells: int,
     weapons_count: int,
     empty_cells: int,
+    stamina_demand_per_sec: float = 0.0,
+    stamina_regen: float = 1.15,
 ) -> tuple[float, str]:
     """Score a shop offer for Enoch (bags, zero-stamina class items, stamina guardrail)."""
     label = (tooltip.name if tooltip is not None else None) or item_id or "unknown"
@@ -134,9 +147,10 @@ def score_enoch_offer(
     score = 2.5
     reasons: list[str] = []
 
-    if is_bag and unlocked_cells < 28:
-        score += 24.0
-        reasons.append("bag_expansion(+24)")
+    if is_bag and unlocked_cells < ENOCH_TARGET_BAG_CELLS:
+        bag_bonus = 24.0 if round_num <= ENOCH_BAG_PRIORITY_UNTIL_ROUND else 12.0
+        score += bag_bonus
+        reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
     in_tier_s = any(k in low for k in _ENOCH_TIER_S)
     in_tier_a = any(k in low for k in _ENOCH_TIER_A)
@@ -170,15 +184,25 @@ def score_enoch_offer(
         score += 3.5
         reasons.append("craft(+3.5)")
 
-    # Enoch has 6.0 stamina (1.15/s): strongly prioritize getting 2-3 weapons first!
+    # Enoch has 6.0 stamina (1.15/s): strongly prioritize getting 2-3 weapons first,
+    # then guard against overdraft beyond ENOCH_MAX_STAMINA_RATIO (1.35x regen).
     weapon_cap = 2 if round_num <= 5 else 3
     if category == "weapon":
         if weapons_count < 2:
             score += 14.0
             reasons.append("need_weapons(+14)")
-        elif stamina_cost > 0 and weapons_count >= weapon_cap:
-            score -= 12.0
-            reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-12)")
+        elif stamina_cost > 0:
+            projected_ratio = (stamina_demand_per_sec + stamina_cost / 2.5) / max(
+                0.1, stamina_regen
+            )
+            if weapons_count >= weapon_cap:
+                score -= 12.0
+                reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-12)")
+            elif projected_ratio > ENOCH_MAX_STAMINA_RATIO:
+                score -= ENOCH_STAMINA_OVERDRAFT_PENALTY
+                reasons.append(
+                    f"stamina_overdraft({projected_ratio:.2f}x,-{ENOCH_STAMINA_OVERDRAFT_PENALTY:.0f})"
+                )
     elif not is_bag and stamina_cost == 0.0:
         if "harvest pumpkin" in low and round_num >= 3:
             score -= 2.0

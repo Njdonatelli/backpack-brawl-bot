@@ -245,3 +245,29 @@ def test_footprint_center_and_popup_priority() -> None:
     screen, score = rec.classify_screen(img)
     assert screen == ScreenState.POPUP
     assert score >= 0.99
+
+
+def test_save_preview_enforces_150kb_and_runner_loads_hero_def(tmp_path: Path) -> None:
+    import numpy as np
+
+    from backpack_brawl_bot.automation.runner import _save_preview
+
+    rng = np.random.default_rng(42)
+    noisy = rng.integers(0, 256, size=(2400, 1080, 3), dtype=np.uint8)
+    out = _save_preview(noisy, tmp_path / "noisy_preview.jpg")
+    assert out.exists()
+    assert out.stat().st_size < 150_000
+
+    cal = load_calibration()
+    catalog = load_catalog()
+    recognizer = BoardRecognizer(cal=cal, templates=TemplateLibrary())
+    runner = BotRunner(
+        catalog=catalog,
+        calibration=cal,
+        recognizer=recognizer,
+        runs_dir=tmp_path,
+        heroes={},
+    )
+    enoch_def = runner._get_hero_def("enoch")
+    assert enoch_def is not None
+    assert enoch_def.id == "enoch"

@@ -25,6 +25,7 @@ from backpack_brawl_bot.models import (
     Rotation,
     ScreenState,
     load_heroes,
+    slugify_name,
 )
 from backpack_brawl_bot.solver import (
     PlacementSolver,
@@ -33,9 +34,15 @@ from backpack_brawl_bot.solver import (
     build_move_plan,
     compute_board_stats,
 )
-from backpack_brawl_bot.solver.enoch_strategy import score_enoch_boon, score_enoch_offer
+from backpack_brawl_bot.solver.enoch_strategy import (
+    ENOCH_ENABLE_SELL_WEAK,
+    ENOCH_MAX_REROLLS_PER_ROUND,
+    ENOCH_STAMINA_OVERDRAFT_PENALTY,
+    score_enoch_boon,
+    score_enoch_offer,
+)
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon, score_ronan_offer
-from backpack_brawl_bot.state import PersistentBoardTracker
+from backpack_brawl_bot.state import PersistentBoardTracker, TrackedItem
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
 from backpack_brawl_bot.vision.tooltip import ItemTooltip, inspect_shop_offer_tooltip
 
@@ -120,12 +127,16 @@ def _call_shop_policy(
     state: GameState,
     catalog: Catalog,
     hero_def: HeroDef | None,
+    stamina_overdraft_penalty: float | None = None,
 ) -> list[ShopAction]:
-    """Invoke `policy.choose_actions`, passing `hero` when supported."""
+    """Invoke `policy.choose_actions`, passing `hero` and `stamina_overdraft_penalty` when supported."""
     params = inspect.signature(policy.choose_actions).parameters
+    kwargs: dict[str, Any] = {}
     if "hero" in params:
-        return policy.choose_actions(state, catalog, hero=hero_def)
-    return policy.choose_actions(state, catalog)
+        kwargs["hero"] = hero_def
+    if "stamina_overdraft_penalty" in params and stamina_overdraft_penalty is not None:
+        kwargs["stamina_overdraft_penalty"] = stamina_overdraft_penalty
+    return policy.choose_actions(state, catalog, **kwargs)
 
 
 def _call_solver(
@@ -134,6 +145,7 @@ def _call_solver(
     catalog: Catalog,
     hero_def: HeroDef | None,
     prior_placements: list[PlacedItem] | None,
+    stamina_overdraft_penalty: float | None = None,
 ) -> PlacementSolution:
     """Invoke `solver.solve`, passing stamina/prior kwargs when supported."""
     params = inspect.signature(solver.solve).parameters
@@ -142,6 +154,8 @@ def _call_solver(
         kwargs["stamina_regen"] = hero_def.stamina_regen
     if "prior_placements" in params and prior_placements is not None:
         kwargs["prior_placements"] = prior_placements
+    if "stamina_overdraft_penalty" in params and stamina_overdraft_penalty is not None:
+        kwargs["stamina_overdraft_penalty"] = stamina_overdraft_penalty
     return solver.solve(grid, catalog, **kwargs)
 
 
@@ -486,6 +500,93 @@ class BackpackShopTurnAction(CustomAction):
                 cur_sx, cur_sy = _storage_center(cal, 0)
         return False, None
 
+    def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
+        """Resolve a tooltip label or raw item_id against the full catalog via slugify_name."""
+        if item_id is not None and item_id in self._catalog.items:
+            return item_id
+        if item_id is not None:
+            slug_id = slugify_name(item_id)
+            if slug_id in self._catalog.items:
+                return slug_id
+        slug_label = slugify_name(label)
+        if slug_label in self._catalog.items:
+            return slug_label
+        if slug_label:
+            for cid, idef in self._catalog.items.items():
+                if slugify_name(idef.name) == slug_label:
+                    return cid
+        return item_id or slug_label or "item"
+
+    def _reconcile_tracker_state(
+        self,
+        observed: GameState,
+        frame: Any,
+    ) -> tuple[GameState, int]:
+        """Reconcile an observed GameState into self._tracker and return (merged_state, stamina_weapons)."""
+        assert self._tracker is not None
+        rows = self._tracker.rows
+        cols = self._tracker.cols
+        union_mask = [list(r) for r in self._tracker.unlocked_mask]
+        obs_rows = min(rows, len(observed.grid.unlocked_mask))
+        for r in range(obs_rows):
+            obs_cols = min(cols, len(observed.grid.unlocked_mask[r]))
+            for c in range(obs_cols):
+                if observed.grid.unlocked_mask[r][c]:
+                    union_mask[r][c] = True
+        occ = (
+            self._recognizer.detect_occupied_cells(frame, union_mask)
+            if frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
+            else None
+        )
+        self._tracker.reconcile_observation(
+            observed.grid,
+            occupied_cells=occ,
+            round_num=observed.round_num,
+            gold=observed.gold,
+            lives=observed.lives,
+            trophies=observed.trophies,
+            catalog=self._catalog,
+        )
+        merged = self._tracker.to_game_state(
+            screen=observed.screen,
+            shop_offers=observed.shop_offers,
+        )
+        return merged, self._tracker.stamina_weapon_count(self._catalog)
+
+    def _find_weakest_common_filler(self) -> TrackedItem | None:
+        """Find the weakest Common filler item on the tracked board safe to sell for an upgrade."""
+        if self._tracker is None or not self._tracker.placed_items:
+            return None
+        weapon_cnt = self._tracker.weapon_count(self._catalog)
+        board_ids = {ti.item_id for ti in self._tracker.placed_items}
+        protected_ingredients: set[str] = set()
+        for recipe in self._catalog.recipes.values():
+            ing_a, ing_b = recipe.ingredients
+            if ing_a in board_ids and ing_b in board_ids:
+                protected_ingredients.add(ing_a)
+                protected_ingredients.add(ing_b)
+
+        candidates: list[tuple[tuple[int, float, int], TrackedItem]] = []
+        for ti in self._tracker.placed_items:
+            item_def = self._catalog.items.get(ti.item_id)
+            rarity = item_def.rarity.lower() if item_def is not None else "common"
+            if rarity != "common":
+                continue
+            if item_def is not None and item_def.is_bag:
+                continue
+            if ti.item_id in protected_ingredients:
+                continue
+            is_wpn = ti.is_weapon(self._catalog)
+            if is_wpn and weapon_cnt <= 1:
+                continue
+            base_power = float(item_def.base_power) if item_def is not None else 1.0
+            sell_val = int(item_def.sell_value) if item_def is not None else 1
+            candidates.append(((1 if is_wpn else 0, base_power, sell_val), ti))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda pair: pair[0])
+        return candidates[0][1]
+
     def _try_place_item(
         self,
         sx: int,
@@ -496,16 +597,17 @@ class BackpackShopTurnAction(CustomAction):
         dy_off: int,
         before_frame: Any = None,
         is_2x2: bool = False,
-    ) -> tuple[bool, Any]:
-        """Drag an item onto candidate board cells and verify occupied count increases."""
+    ) -> tuple[bool, Any, Coord | None]:
+        """Drag an item onto candidate board cells, verify occupied count increases, and return landing origin."""
         cands = _board_candidate_targets(cal, unlocked_mask, empty_cells, is_2x2=is_2x2)
         if not cands:
-            return False, None
-        before_occ = (
-            len(self._recognizer.detect_occupied_cells(before_frame, unlocked_mask))
+            return False, None, None
+        before_occ_set: set[Coord] = (
+            self._recognizer.detect_occupied_cells(before_frame, unlocked_mask)
             if before_frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
-            else 0
+            else set()
         )
+        before_occ = len(before_occ_set)
         cur_sx, cur_sy = sx, sy
         for idx, (dx, dy) in enumerate(cands):
             self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=450)
@@ -513,17 +615,26 @@ class BackpackShopTurnAction(CustomAction):
                 time.sleep(0.42)
             frame = self._controller.screencap()
             if hasattr(self._recognizer, "detect_occupied_cells"):
-                occ_now = len(self._recognizer.detect_occupied_cells(frame, unlocked_mask))
-                if occ_now > before_occ:
-                    return True, frame
+                occ_now_set = self._recognizer.detect_occupied_cells(frame, unlocked_mask)
+                if len(occ_now_set) > before_occ:
+                    new_cells = occ_now_set - before_occ_set
+                    origin = (
+                        Coord(
+                            row=min(c.row for c in new_cells),
+                            col=min(c.col for c in new_cells),
+                        )
+                        if new_cells
+                        else (empty_cells[0] if empty_cells else None)
+                    )
+                    return True, frame, origin
             else:
-                return True, frame
+                return True, frame, (empty_cells[0] if empty_cells else None)
             if idx == 0:
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
                 cur_sx, cur_sy = sx, sy + 25
             else:
                 cur_sx, cur_sy = _storage_center(cal, 0)
-        return False, None
+        return False, None, None
 
     def _rescue_storage_sweep(
         self,
@@ -619,27 +730,7 @@ class BackpackShopTurnAction(CustomAction):
 
         # Reconcile persistent multi-turn board state before shopping.
         if self._tracker is not None:
-            init_occ = (
-                self._recognizer.detect_occupied_cells(
-                    last_frame, current_state.grid.unlocked_mask
-                )
-                if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
-                else None
-            )
-            self._tracker.reconcile_observation(
-                current_state.grid,
-                occupied_cells=init_occ,
-                round_num=current_state.round_num,
-                gold=current_state.gold,
-                lives=current_state.lives,
-                trophies=current_state.trophies,
-                catalog=self._catalog,
-            )
-            current_state = self._tracker.to_game_state(
-                screen=current_state.screen,
-                shop_offers=current_state.shop_offers,
-            )
-            weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
+            current_state, weapons_bought = self._reconcile_tracker_state(current_state, last_frame)
 
         # Handle in-shop Boon / Relic / Unique choice.
         dy_off = round(120 * cal.resolution.height / 2400)
@@ -678,7 +769,12 @@ class BackpackShopTurnAction(CustomAction):
                             self._tracker.record_relic(f"relic_r{current_state.round_num or 1}")
                         refreshed = _recognize_game_state(self._recognizer, last_frame)
                         if refreshed.screen == ScreenState.SHOP:
-                            current_state = refreshed
+                            if self._tracker is not None:
+                                current_state, weapons_bought = self._reconcile_tracker_state(
+                                    refreshed, last_frame
+                                )
+                            else:
+                                current_state = refreshed
                         break
             elif any(
                 "boon" in b.text.lower() or b.text.strip().lower() == "choose" for b in top_boxes
@@ -712,7 +808,12 @@ class BackpackShopTurnAction(CustomAction):
                     last_frame = self._controller.screencap()
                     refreshed = _recognize_game_state(self._recognizer, last_frame)
                     if refreshed.screen == ScreenState.SHOP:
-                        current_state = refreshed
+                        if self._tracker is not None:
+                            current_state, weapons_bought = self._reconcile_tracker_state(
+                                refreshed, last_frame
+                            )
+                        else:
+                            current_state = refreshed
 
         # Rescue items sitting in Storage onto empty unlocked board cells before shopping.
         last_frame, current_state = self._rescue_storage_sweep(
@@ -772,8 +873,15 @@ class BackpackShopTurnAction(CustomAction):
                 did_shop_op = True
 
             if not did_shop_op:
+                enoch_penalty = (
+                    ENOCH_STAMINA_OVERDRAFT_PENALTY if self._hero == "enoch" else None
+                )
                 shop_actions = _call_shop_policy(
-                    self._shop_policy, current_state, self._catalog, self._hero_def
+                    self._shop_policy,
+                    current_state,
+                    self._catalog,
+                    self._hero_def,
+                    stamina_overdraft_penalty=enoch_penalty,
                 )
                 buy_actions = [
                     a
@@ -839,11 +947,16 @@ class BackpackShopTurnAction(CustomAction):
                             catalog=self._catalog,
                             to_storage=to_storage,
                         )
+                        current_state = self._tracker.to_game_state(
+                            screen=current_state.screen,
+                            shop_offers=current_state.shop_offers,
+                        )
                         weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
-                    if op.item_id is not None and not empty_cells:
-                        current_state.grid.storage_items.append(op.item_id)
-                    if current_state.gold is not None and op.item_id in self._catalog.items:
-                        current_state.gold = max(0, current_state.gold - buy_cost)
+                    else:
+                        if op.item_id is not None and not empty_cells:
+                            current_state.grid.storage_items.append(op.item_id)
+                        if current_state.gold is not None and op.item_id in self._catalog.items:
+                            current_state.gold = max(0, current_state.gold - buy_cost)
                     did_shop_op = True
                 elif sell_actions and sells < 2:
                     sell_op = sell_actions[0].op
@@ -892,36 +1005,139 @@ class BackpackShopTurnAction(CustomAction):
                             o.drag_xy,
                             self._tooltip_cache,
                         )
-                    score_fn = (
-                        score_enoch_offer if self._hero == "enoch" else score_ronan_offer
-                    )
-                    sc, reason = score_fn(
-                        tooltip=tip,
-                        item_id=o.item_id,
-                        cost=o.cost,
-                        on_sale=o.on_sale,
-                        round_num=round_num,
-                        unlocked_cells=unlocked_cnt,
-                        weapons_count=weapons_bought,
-                        empty_cells=len(empty_cells),
-                    )
+                    if self._hero == "enoch":
+                        stam_demand = (
+                            self._tracker.stamina_demand_per_sec(self._catalog)
+                            if self._tracker is not None
+                            else 0.0
+                        )
+                        stam_regen = (
+                            self._hero_def.stamina_regen if self._hero_def is not None else 1.15
+                        )
+                        sc, reason = score_enoch_offer(
+                            tooltip=tip,
+                            item_id=o.item_id,
+                            cost=o.cost,
+                            on_sale=o.on_sale,
+                            round_num=round_num,
+                            unlocked_cells=unlocked_cnt,
+                            weapons_count=weapons_bought,
+                            empty_cells=len(empty_cells),
+                            stamina_demand_per_sec=stam_demand,
+                            stamina_regen=stam_regen,
+                        )
+                    else:
+                        sc, reason = score_ronan_offer(
+                            tooltip=tip,
+                            item_id=o.item_id,
+                            cost=o.cost,
+                            on_sale=o.on_sale,
+                            round_num=round_num,
+                            unlocked_cells=unlocked_cnt,
+                            weapons_count=weapons_bought,
+                            empty_cells=len(empty_cells),
+                        )
                     if sc > 0:
                         scored_offers.append((sc, o, tip, reason))
                 scored_offers.sort(key=lambda x: x[0], reverse=True)
                 for _sc, go, tip, reason in scored_offers:
                     sx, sy = go.drag_xy  # type: ignore[misc]
                     tried_slots.add(go.slot_index)
+                    label = (tip.name if tip is not None else None) or go.item_id or "item"
+                    resolved_id = self._resolve_catalog_item_id(go.item_id, label)
+                    cat_item = self._catalog.items.get(resolved_id)
                     is_bag_offer = (tip is not None and tip.is_bag) or (
-                        go.item_id is not None
-                        and go.item_id in self._catalog.items
-                        and self._catalog.get_item(go.item_id).is_bag
+                        cat_item is not None and cat_item.is_bag
                     )
+                    is_2x2_offer = (
+                        cat_item is not None
+                        and len({c.row for c in cat_item.cells}) >= 2
+                        and len({c.col for c in cat_item.cells}) >= 2
+                    )
+
+                    # Live sell-weak-item when board is full and a high-value Epic/Legendary/Mythic/Craft piece is offered.
+                    if (
+                        ENOCH_ENABLE_SELL_WEAK
+                        and not is_bag_offer
+                        and not empty_cells
+                        and self._hero == "enoch"
+                        and self._tracker is not None
+                        and sells < 2
+                    ):
+                        offer_rarity = (
+                            (tip.rarity if tip is not None else None)
+                            or (cat_item.rarity if cat_item is not None else "common")
+                        ).lower()
+                        offer_has_craft = (tip.has_craft if tip is not None else False) or any(
+                            resolved_id in r.ingredients for r in self._catalog.recipes.values()
+                        )
+                        if offer_rarity in ("epic", "legendary", "mythic") or offer_has_craft:
+                            victim = self._find_weakest_common_filler()
+                            if victim is not None:
+                                sell_op = MoveOp(
+                                    kind="sell",
+                                    item_id=victim.item_id,
+                                    src_cell=victim.origin,
+                                )
+                                self._execute_move_op(
+                                    sell_op, cal, src_rotation=victim.rotation
+                                )
+                                executed_ops.append(
+                                    {
+                                        "kind": "sell",
+                                        "item_id": victim.item_id,
+                                        "reason": f"make_room_for:{resolved_id}",
+                                    }
+                                )
+                                sells += 1
+                                self._tracker.record_sell(
+                                    instance_id=victim.instance_id, catalog=self._catalog
+                                )
+                                current_state = self._tracker.to_game_state(
+                                    screen=current_state.screen,
+                                    shop_offers=current_state.shop_offers,
+                                )
+                                weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
+                                gold = current_state.gold if current_state.gold is not None else gold
+                                if self._settle_delay_s > 0:
+                                    time.sleep(0.35)
+                                if last_frame is not None:
+                                    last_frame = self._controller.screencap()
+                                    if hasattr(self._recognizer, "detect_occupied_cells"):
+                                        occupied = self._recognizer.detect_occupied_cells(
+                                            last_frame, current_state.grid.unlocked_mask
+                                        )
+                                    else:
+                                        occupied = set()
+                                        for p in current_state.grid.placed_items:
+                                            if p.item_id in self._catalog.items:
+                                                occupied.update(
+                                                    p.occupied_cells(
+                                                        self._catalog.get_item(p.item_id)
+                                                    )
+                                                )
+                                            else:
+                                                occupied.add(p.origin)
+                                else:
+                                    occupied = set()
+                                    for p in current_state.grid.placed_items:
+                                        if p.item_id in self._catalog.items:
+                                            occupied.update(
+                                                p.occupied_cells(self._catalog.get_item(p.item_id))
+                                            )
+                                        else:
+                                            occupied.add(p.origin)
+                                empty_cells = _find_empty_unlocked_cells(
+                                    current_state.grid.unlocked_mask, occupied
+                                )
+
+                    landed_origin: Coord | None = None
                     if is_bag_offer:
                         ok, after_frame = self._try_place_bag(
                             sx, sy, cal, current_state.grid.unlocked_mask, dy_off
                         )
                     elif empty_cells:
-                        ok, after_frame = self._try_place_item(
+                        ok, after_frame, landed_origin = self._try_place_item(
                             sx,
                             sy,
                             cal,
@@ -929,15 +1145,16 @@ class BackpackShopTurnAction(CustomAction):
                             empty_cells,
                             dy_off,
                             before_frame=last_frame,
+                            is_2x2=is_2x2_offer,
                         )
                     else:
                         ok, after_frame = False, None
                     if ok:
-                        label = (tip.name if tip is not None else None) or go.item_id or "item"
                         executed_ops.append(
                             {
                                 "kind": f"buy_{self._hero}",
                                 "slot_index": go.slot_index,
+                                "item_id": resolved_id,
                                 "name": label,
                                 "reason": reason,
                             }
@@ -949,38 +1166,56 @@ class BackpackShopTurnAction(CustomAction):
                         if current_state.gold is not None and go.cost is not None:
                             current_state.gold = max(0, current_state.gold - go.cost)
                         before_mask = [list(row) for row in current_state.grid.unlocked_mask]
+                        new_mask: list[list[bool]] | None = None
                         if after_frame is not None:
                             last_frame = after_frame
                             new_mask = self._recognizer.detect_unlocked_mask(last_frame)
-                            if self._tracker is not None:
-                                if is_bag_offer:
-                                    newly = _diff_newly_unlocked(before_mask, new_mask)
-                                    self._tracker.record_bag_expansion(newly, cost=go.cost or 0)
-                                else:
-                                    tracked_id = go.item_id or label.lower().replace(" ", "_")
-                                    buy_origin = empty_cells[0] if empty_cells else Coord(row=0, col=0)
-                                    self._tracker.record_buy(
-                                        tracked_id,
-                                        origin=buy_origin,
-                                        cost=go.cost or 0,
-                                        catalog=self._catalog,
-                                        display_name=label,
-                                        category=tip.category if tip is not None else None,
-                                        stamina_cost=tip.stamina_cost if tip is not None else None,
-                                    )
-                                    weapons_bought = self._tracker.stamina_weapon_count(
-                                        self._catalog
-                                    )
-                                current_state.grid.unlocked_mask = [
-                                    list(r) for r in self._tracker.unlocked_mask
-                                ]
+                        if self._tracker is not None:
+                            if is_bag_offer:
+                                newly = (
+                                    _diff_newly_unlocked(before_mask, new_mask)
+                                    if new_mask is not None
+                                    else []
+                                )
+                                self._tracker.record_bag_expansion(newly, cost=go.cost or 0)
                             else:
-                                current_state.grid.unlocked_mask = new_mask
+                                buy_origin = (
+                                    landed_origin
+                                    if landed_origin is not None
+                                    else (empty_cells[0] if empty_cells else Coord(row=0, col=0))
+                                )
+                                in_catalog = resolved_id in self._catalog.items
+                                self._tracker.record_buy(
+                                    resolved_id,
+                                    origin=buy_origin,
+                                    cost=go.cost or 0,
+                                    catalog=self._catalog,
+                                    display_name=label,
+                                    category=(
+                                        None
+                                        if in_catalog
+                                        else (tip.category if tip is not None else None)
+                                    ),
+                                    stamina_cost=(
+                                        None
+                                        if in_catalog
+                                        else (tip.stamina_cost if tip is not None else None)
+                                    ),
+                                )
+                                weapons_bought = self._tracker.stamina_weapon_count(
+                                    self._catalog
+                                )
+                            current_state = self._tracker.to_game_state(
+                                screen=current_state.screen,
+                                shop_offers=current_state.shop_offers,
+                            )
+                        elif new_mask is not None:
+                            current_state.grid.unlocked_mask = new_mask
                         did_shop_op = True
                         break
 
             if not did_shop_op:
-                max_rr = 5 if self._hero == "enoch" else 3
+                max_rr = ENOCH_MAX_REROLLS_PER_ROUND if self._hero == "enoch" else 3
                 min_gold = 3 if self._hero == "enoch" else 4
                 if (gold >= min_gold or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < max_rr:
                     btn = _button_center(cal, "reroll")
@@ -990,6 +1225,8 @@ class BackpackShopTurnAction(CustomAction):
                     executed_ops.append({"kind": "reroll"})
                     rerolls += 1
                     tried_slots.clear()
+                    if self._tracker is not None:
+                        self._tracker.gold = max(0, self._tracker.gold - 1)
                     if current_state.gold is not None:
                         current_state.gold = max(0, current_state.gold - 1)
                 else:
@@ -1002,9 +1239,14 @@ class BackpackShopTurnAction(CustomAction):
                 last_frame = frame
                 refreshed = _recognize_game_state(self._recognizer, frame)
                 if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
-                    if not refreshed.grid.storage_items and current_state.grid.storage_items:
-                        refreshed.grid.storage_items.extend(current_state.grid.storage_items)
-                    current_state = refreshed
+                    if self._tracker is not None:
+                        current_state, weapons_bought = self._reconcile_tracker_state(
+                            refreshed, frame
+                        )
+                    else:
+                        if not refreshed.grid.storage_items and current_state.grid.storage_items:
+                            refreshed.grid.storage_items.extend(current_state.grid.storage_items)
+                        current_state = refreshed
                     tried_slots.clear()
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.
@@ -1039,6 +1281,9 @@ class BackpackShopTurnAction(CustomAction):
             self._catalog,
             self._hero_def,
             prior_placements=solve_grid.placed_items,
+            stamina_overdraft_penalty=(
+                ENOCH_STAMINA_OVERDRAFT_PENALTY if self._hero == "enoch" else None
+            ),
         )
         moves = build_move_plan(
             solve_grid,
