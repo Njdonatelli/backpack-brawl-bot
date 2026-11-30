@@ -487,6 +487,27 @@ class BotRunner:
                     )
 
                 elif screen == ScreenState.POPUP:
+                    if idle_polls >= 5:
+                        action_tag, _ended_by_ocr, _texts = _handle_unknown_screen(
+                            frame, ctrl, self.recognizer, cal, idle_polls
+                        )
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "screen": "POPUP_FALLBACK",
+                                "conf": round(conf, 3),
+                                "idle_polls": idle_polls,
+                                "action": action_tag,
+                            },
+                        )
+                        if action_tag.startswith("ocr_tap:"):
+                            gestures += 1
+                            idle_polls = 0
+                        else:
+                            idle_polls += 1
+                        if poll_delay_s > 0:
+                            time.sleep(1.5)
+                        continue
                     btn = _button_center(cal, "popup_fight")
                     if btn is not None:
                         ctrl.click(*btn)
