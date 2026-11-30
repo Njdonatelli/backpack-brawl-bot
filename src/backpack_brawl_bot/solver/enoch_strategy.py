@@ -225,8 +225,8 @@ def score_enoch_offer(
     weapon_cap = 2 if round_num <= 5 else 3
     if category == "weapon":
         if weapons_count < 2:
-            score += 14.0
-            reasons.append("need_weapons(+14)")
+            score += 28.0
+            reasons.append("need_weapons(+28)")
         elif weapons_count < 3 and rarity in ("rare", "epic", "legendary", "mythic"):
             score += 10.0
             reasons.append(f"need_dps_{rarity}(+10)")
