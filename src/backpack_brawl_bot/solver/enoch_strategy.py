@@ -175,6 +175,8 @@ def score_enoch_offer(
     """Score a shop offer for Enoch (bags, zero-stamina class items, stamina guardrail)."""
     label = (tooltip.name if tooltip is not None else None) or item_id or "unknown"
     low = label.lower()
+    if any(ord(ch) > 127 for ch in label):
+        return -25.0, f"{label} ({cost}g): hard_reject_non_ascii(-25)"
     is_bag = tooltip.is_bag if tooltip is not None else ("bag" in low or "pack" in low or "belt" in low)
     category = tooltip.category if tooltip is not None else ("bag" if is_bag else "accessory")
     rarity = tooltip.rarity if tooltip is not None else "common"
@@ -207,6 +209,9 @@ def score_enoch_offer(
         # Heroic discipline: do not waste gold/cells on off-class common filler (rats, bugs, carp).
         score -= 5.0
         reasons.append("off_class_filler(-5)")
+    if round_num >= 4 and rarity == "common" and not is_bag and not in_tier_s:
+        score -= 10.0
+        reasons.append("late_common_filler(-10)")
 
     r_bonus = _RARITY_BONUS.get(rarity, 0.0)
     if r_bonus > 0:

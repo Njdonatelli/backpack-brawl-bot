@@ -1205,6 +1205,7 @@ class BackpackShopTurnAction(CustomAction):
                             continue
                         if self._tracker is not None:
                             _enoch_caps = {
+                                "wooden_sword": 1,
                                 "wooden_buckler": 1,
                                 "round_shield": 1,
                                 "banana": 1,
@@ -1246,6 +1247,15 @@ class BackpackShopTurnAction(CustomAction):
                             stamina_demand_per_sec=stam_demand,
                             stamina_regen=stam_regen,
                         )
+                        if self._tracker is not None and sc > -15.0:
+                            board_ids_now = {ti.item_id for ti in self._tracker.placed_items}
+                            if any(
+                                (chk_res == rec.ingredients[0] and rec.ingredients[1] in board_ids_now)
+                                or (chk_res == rec.ingredients[1] and rec.ingredients[0] in board_ids_now)
+                                for rec in self._catalog.recipes.values()
+                            ):
+                                sc += 18.0
+                                reason = f"{reason} +completes_recipe(+18)"
                     else:
                         sc, reason = score_ronan_offer(
                             tooltip=tip,
@@ -1573,11 +1583,21 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        if solution.craft_pairs or solution.active_star_hits > 0:
+        if (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0)) or (
+            initial_frame is not None and solution.craft_pairs
+        ):
             src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
                 (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
             }
-            live_moves = moves[:4] if initial_frame is not None else moves
+            live_moves = (
+                [
+                    op
+                    for op in moves
+                    if op.kind == "move" and op.src_cell is not None and op.dst_cell is not None
+                ][:2]
+                if initial_frame is not None
+                else moves
+            )
             for op in live_moves:
                 src_rot: Rotation = (
                     src_rot_by_cell.get((op.item_id, op.src_cell), 0)
