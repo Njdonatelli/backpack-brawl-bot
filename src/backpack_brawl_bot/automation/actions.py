@@ -1201,6 +1201,8 @@ class BackpackShopTurnAction(CustomAction):
                     if self._hero == "enoch":
                         chk_lbl = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res = self._resolve_catalog_item_id(o.item_id, chk_lbl)
+                        if tip is not None and tip.is_bag and len(empty_cells) >= 8:
+                            continue
                         if self._tracker is not None:
                             _enoch_caps = {
                                 "wooden_buckler": 1,
@@ -1571,11 +1573,14 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        if initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0):
+        if (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0)) or (
+            initial_frame is not None and solution.craft_pairs
+        ):
             src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
                 (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
             }
-            for op in moves:
+            live_moves = moves[:2] if initial_frame is not None else moves
+            for op in live_moves:
                 src_rot: Rotation = (
                     src_rot_by_cell.get((op.item_id, op.src_cell), 0)
                     if op.src_cell is not None
@@ -1583,7 +1588,7 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 self._execute_move_op(op, cal, src_rotation=src_rot)
                 executed_ops.append({"kind": op.kind, "item_id": op.item_id})
-            if self._tracker is not None and moves:
+            if self._tracker is not None and live_moves:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
 
         # Final storage sweep before Fight! if empty unlocked cells remain.
@@ -1661,7 +1666,7 @@ class BackpackShopTurnAction(CustomAction):
         slot_idx = op.slot_index if op.slot_index is not None else 0
         item_def = self._catalog.items.get(op.item_id) if op.item_id is not None else None
         dst_rotation: Rotation = ((src_rotation + op.rotation_steps * 90) % 360)  # type: ignore[assignment]
-        dy_off = round(120 * active_cal.resolution.height / 2400)
+        dy_off = round(240 * active_cal.resolution.height / 2400)
         if op.kind == "sell" and op.src_cell is not None:
             x1, y1 = _footprint_center(active_cal, op.src_cell, item_def, src_rotation)
             x2, y2 = _sell_drop_xy(active_cal)
