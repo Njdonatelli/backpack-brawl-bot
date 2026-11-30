@@ -1247,15 +1247,6 @@ class BackpackShopTurnAction(CustomAction):
                             stamina_demand_per_sec=stam_demand,
                             stamina_regen=stam_regen,
                         )
-                        if self._tracker is not None and sc > -15.0:
-                            board_ids_now = {ti.item_id for ti in self._tracker.placed_items}
-                            if any(
-                                (chk_res == rec.ingredients[0] and rec.ingredients[1] in board_ids_now)
-                                or (chk_res == rec.ingredients[1] and rec.ingredients[0] in board_ids_now)
-                                for rec in self._catalog.recipes.values()
-                            ):
-                                sc += 18.0
-                                reason = f"{reason} +completes_recipe(+18)"
                     else:
                         sc, reason = score_ronan_offer(
                             tooltip=tip,
@@ -1267,6 +1258,17 @@ class BackpackShopTurnAction(CustomAction):
                             weapons_count=weapons_bought,
                             empty_cells=len(empty_cells),
                         )
+                    if self._tracker is not None and sc > -15.0:
+                        chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
+                        chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)
+                        board_ids_now = {ti.item_id for ti in self._tracker.placed_items}
+                        if any(
+                            (chk_res_any == rec.ingredients[0] and rec.ingredients[1] in board_ids_now)
+                            or (chk_res_any == rec.ingredients[1] and rec.ingredients[0] in board_ids_now)
+                            for rec in self._catalog.recipes.values()
+                        ):
+                            sc += 18.0
+                            reason = f"{reason} +completes_recipe(+18)"
                     min_buy_score = 4.0 if self._hero == "enoch" else 0.0
                     if sc > min_buy_score or (sc > 0 and ("bag" in reason or "need_weapons" in reason)):
                         scored_offers.append((sc, o, tip, reason))

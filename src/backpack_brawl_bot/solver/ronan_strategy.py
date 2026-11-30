@@ -54,7 +54,34 @@ _TIER_A = (
 
 _AVOID_ALWAYS = ("wand", "staff", "spellbook", "mana orb")
 _AVOID_LATE = ("broom", "wooden stick")
-_JUNK_ITEMS = ("rock", "pebble", "coal", "fisherman", "hook")
+_JUNK_ITEMS = (
+    "rock",
+    "pebble",
+    "coal",
+    "fisherman",
+    "hook",
+    "ginseng",
+    "coconut",
+    "night dahlia",
+    "longing begonia",
+    "sausage",
+    "cheese",
+    "carp",
+    "fish",
+    "rat",
+    "watermelon",
+    "tusk",
+    "wooden stick",
+    "wooden club",
+    "stinkbug",
+    "succulent",
+    "garlic",
+    "bow tie",
+    "bowtie",
+    "potato",
+    "sash",
+    "paring knife",
+)
 
 _RARITY_BONUS = {
     "mythic": 14.0,
@@ -96,7 +123,13 @@ def score_ronan_offer(
     """Score a shop offer for Ronan, enforcing bag priority and stamina caps."""
     label = (tooltip.name if tooltip is not None else None) or item_id or "unknown"
     low = label.lower()
-    is_bag = tooltip.is_bag if tooltip is not None else ("bag" in low or "pack" in low)
+    if any(ord(ch) > 127 for ch in label):
+        return -25.0, f"{label} ({cost}g): hard_reject_non_ascii(-25)"
+    is_bag = (
+        tooltip.is_bag
+        if tooltip is not None
+        else any(k in low for k in ("bag", "pack", "sack", "belt", "pouch"))
+    )
     category = tooltip.category if tooltip is not None else ("bag" if is_bag else "accessory")
     rarity = tooltip.rarity if tooltip is not None else "common"
     stamina_cost = tooltip.stamina_cost if tooltip is not None else 0.0
@@ -105,14 +138,17 @@ def score_ronan_offer(
     score = 2.0
     reasons: list[str] = []
 
-    if is_bag and unlocked_cells < 28:
-        score += 20.0
-        reasons.append("bag_expansion(+20)")
+    if is_bag and unlocked_cells < 38:
+        bag_bonus = 22.0 if empty_cells < 8 else 6.0
+        score += bag_bonus
+        reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
-    if any(k in low for k in _TIER_S):
+    in_tier_s = any(k in low for k in _TIER_S)
+    in_tier_a = any(k in low for k in _TIER_A)
+    if in_tier_s:
         score += 10.0
         reasons.append("tier_s(+10)")
-    elif any(k in low for k in _TIER_A):
+    elif in_tier_a:
         score += 6.0
         reasons.append("tier_a(+6)")
 
@@ -124,8 +160,11 @@ def score_ronan_offer(
         reasons.append("off_class(-7)")
     is_junk = any(k in low for k in _JUNK_ITEMS)
     if is_junk:
-        score -= 5.0
-        reasons.append("junk(-5)")
+        return -20.0, f"{label} ({cost}g): hard_reject_junk(-20)"
+
+    if round_num >= 4 and rarity == "common" and not is_bag and not in_tier_s:
+        score -= 10.0
+        reasons.append("late_common_filler(-10)")
 
     if empty_cells >= 4 and not is_off_class and not is_junk and not is_bag:
         score += 3.5
@@ -140,12 +179,18 @@ def score_ronan_offer(
         score += 3.0
         reasons.append("sale(+3)")
     if has_craft:
-        score += 2.5
-        reasons.append("craft(+2.5)")
+        score += 10.0
+        reasons.append("craft(+10)")
 
     # Stamina guardrail: cap stamina-consuming weapons at 2 early, 3 mid/late.
     weapon_cap = 2 if round_num <= 5 else 3
-    if category == "weapon" and stamina_cost > 0:
+    if category == "weapon" and stamina_cost == 0.0 and weapons_count < 4 and not is_off_class:
+        score += 10.0
+        reasons.append("free_dps_weapon(+10)")
+    elif category == "weapon" and weapons_count < 2 and not is_off_class:
+        score += 14.0
+        reasons.append("need_weapons(+14)")
+    elif category == "weapon" and stamina_cost > 0:
         if weapons_count >= weapon_cap:
             score -= 12.0
             reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-12)")
