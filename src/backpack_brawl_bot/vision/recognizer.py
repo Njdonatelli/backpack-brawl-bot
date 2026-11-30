@@ -125,19 +125,18 @@ class BoardRecognizer:
 
     @staticmethod
     def _corner_median_bmr(cell: np.ndarray, bottom_only: bool = False) -> float:
-        """Return median (B - R) of inner corners (gray/neutral bag fabric vs blue stone)."""
+        """Return median (B - R) of outer corners (gray/neutral bag fabric vs blue stone)."""
         h, w = cell.shape[:2]
-        m1 = max(1, min(h, w) // 14)
-        m2 = max(m1 + 2, min(h, w) // 5)
+        k = max(2, min(h, w) // 10)
         parts = [
-            cell[h - m2 : h - m1, m1:m2].reshape(-1, 3),
-            cell[h - m2 : h - m1, w - m2 : w - m1].reshape(-1, 3),
+            cell[-k:, :k].reshape(-1, 3),
+            cell[-k:, -k:].reshape(-1, 3),
         ]
         if not bottom_only:
             parts.extend(
                 [
-                    cell[m1:m2, m1:m2].reshape(-1, 3),
-                    cell[m1:m2, w - m2 : w - m1].reshape(-1, 3),
+                    cell[:k, :k].reshape(-1, 3),
+                    cell[:k, -k:].reshape(-1, 3),
                 ]
             )
         corners = np.concatenate(parts, axis=0)

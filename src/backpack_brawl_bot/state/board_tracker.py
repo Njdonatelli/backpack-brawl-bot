@@ -700,7 +700,7 @@ class PersistentBoardTracker:
                         if (nr, nc) in cand_new and (nr, nc) not in connected_new:
                             connected_new.add((nr, nc))
                             frontier.append((nr, nc))
-                if 0 < len(connected_new) <= 6:
+                if 0 < len(connected_new) <= 8:
                     for r, c in connected_new:
                         self.unlocked_mask[r][c] = True
                     newly_unlocked = len(connected_new)

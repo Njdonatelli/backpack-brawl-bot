@@ -859,13 +859,15 @@ class BackpackShopTurnAction(CustomAction):
                         else set()
                     )
                     empty_r = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_r)
-                    if not empty_r:
-                        break
-                    dx_r, dy_r = _board_candidate_targets(
-                        cal, current_state.grid.unlocked_mask, empty_r
-                    )[0]
+                    if empty_r:
+                        dx_r, dy_r = _board_candidate_targets(
+                            cal, current_state.grid.unlocked_mask, empty_r
+                        )[0]
+                        drop_x, drop_y = dx_r, dy_r + dy_off
+                    else:
+                        drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 2220 / 2400)
                     self._controller.drag(
-                        int(fw_f * x_frac), int(fh_f * 0.315), dx_r, dy_r + dy_off, duration_ms=550
+                        int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=550
                     )
                     executed_ops.append({"kind": "choose_relic"})
                     if self._settle_delay_s > 0:
