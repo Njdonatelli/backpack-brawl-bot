@@ -144,16 +144,18 @@ def inspect_shop_offer_tooltip(
         return None
 
     ctrl.click(cx, cy)
-    time.sleep(0.28)
+    time.sleep(0.16)
     tip_frame = ctrl.screencap()
-    th, _tw = tip_frame.shape[:2]
+    th, tw = tip_frame.shape[:2]
     overlay = tip_frame[int(th * 0.15) : int(th * 0.85), :]
+    if tw > 600:
+        overlay = cv2.resize(overlay, (tw // 2, overlay.shape[0] // 2))
     boxes = detect_boxes(overlay)
     tooltip = parse_tooltip_texts([b.text for b in boxes])
 
     # Dismiss tooltip by tapping the blank dark top area (never hit "Shop ▲" at y=12%).
     ctrl.click(int(fw * 0.50), int(fh * 0.04))
-    time.sleep(0.22)
+    time.sleep(0.12)
 
     if tooltip.name != "unknown":
         cache[key] = tooltip

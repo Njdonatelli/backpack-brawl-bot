@@ -504,9 +504,9 @@ class BackpackShopTurnAction(CustomAction):
         cur_sx, cur_sy = sx, sy
         for dx, dy in cands:
             dst_y = min(cal.resolution.height - 40, dy + dy_off)
-            self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=450)
+            self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=260)
             if self._settle_delay_s > 0:
-                time.sleep(0.45)
+                time.sleep(0.25)
             frame = self._controller.screencap()
             new_mask = self._recognizer.detect_unlocked_mask(frame)
             newly = _diff_newly_unlocked(unlocked_mask, new_mask)
@@ -656,7 +656,7 @@ class BackpackShopTurnAction(CustomAction):
                             )
                             scored.append(((adj_hits, bonus_hits), xy))
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [xy for _, xy in scored[:6]]
+        return [xy for _, xy in scored[:3]]
 
     def _try_place_item(
         self,
@@ -686,9 +686,9 @@ class BackpackShopTurnAction(CustomAction):
         before_occ = len(before_occ_set)
         cur_sx, cur_sy = sx, sy
         for idx, (dx, dy) in enumerate(cands):
-            self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=450)
+            self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=250)
             if self._settle_delay_s > 0:
-                time.sleep(0.42)
+                time.sleep(0.22)
             frame = self._controller.screencap()
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now_set = self._recognizer.detect_occupied_cells(frame, unlocked_mask)
@@ -727,9 +727,12 @@ class BackpackShopTurnAction(CustomAction):
         sy = int(2210 * fh / 2400)
         half_w = max(20, int(65 * fw / 1080))
         half_h = max(20, int(65 * fh / 2400))
+        strip = last_frame[max(0, sy - half_h) : min(fh, sy + half_h), :]
+        if strip.size == 0 or float(strip.std()) < 16.0:
+            return last_frame, current_state
         moved = 0
         for s_idx, xf in enumerate((0.09, 0.23, 0.37, 0.50, 0.63, 0.77, 0.91)):
-            if moved >= 5:
+            if moved >= 3:
                 break
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now = self._recognizer.detect_occupied_cells(
@@ -752,10 +755,10 @@ class BackpackShopTurnAction(CustomAction):
                 break
             dx, dy = cands[0]
             before_occ = len(occ_now)
-            self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=450)
+            self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=250)
             executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
             if self._settle_delay_s > 0:
-                time.sleep(0.35)
+                time.sleep(0.18)
             after_frame = self._controller.screencap()
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 after_occ = len(
@@ -850,7 +853,12 @@ class BackpackShopTurnAction(CustomAction):
             top_boxes = detect_boxes(last_frame[:fh_top, :])
             top_joined = " ".join(b.text.lower() for b in top_boxes)
             if "relic" in top_joined or "unique" in top_joined:
-                for x_frac in (0.76, 0.41, 0.24, 0.59):
+                x_fracs = (
+                    (0.50, 0.67, 0.33, 0.76, 0.41, 0.24, 0.59)
+                    if "unique" in top_joined
+                    else (0.76, 0.41, 0.24, 0.59, 0.50, 0.67, 0.33)
+                )
+                for x_frac in x_fracs:
                     occ_r = (
                         self._recognizer.detect_occupied_cells(
                             last_frame, current_state.grid.unlocked_mask
@@ -867,11 +875,11 @@ class BackpackShopTurnAction(CustomAction):
                     else:
                         drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 2220 / 2400)
                     self._controller.drag(
-                        int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=550
+                        int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=300
                     )
                     executed_ops.append({"kind": "choose_relic"})
                     if self._settle_delay_s > 0:
-                        time.sleep(1.0)
+                        time.sleep(0.55)
                     last_frame = self._controller.screencap()
                     chk_boxes = detect_boxes(last_frame[:fh_top, :])
                     chk_joined = " ".join(b.text.lower() for b in chk_boxes)

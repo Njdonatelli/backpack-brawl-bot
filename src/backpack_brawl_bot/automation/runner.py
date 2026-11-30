@@ -433,6 +433,34 @@ class BotRunner:
                             match_end_seen = False
                             tracker = self._new_tracker(hero, live_start=True)
                             shop_action.set_tracker(tracker)
+                    detect_boxes_h = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                    h_boxes = detect_boxes_h(frame) if detect_boxes_h is not None else []
+                    top_hero_ok = any(
+                        hero.lower() in b.text.lower() for b in h_boxes if b.cy < fh * 0.28
+                    )
+                    if not top_hero_ok:
+                        hero_tile = next(
+                            (
+                                b
+                                for b in h_boxes
+                                if hero.lower() in b.text.lower() and b.cy >= fh * 0.35
+                            ),
+                            None,
+                        )
+                        if hero_tile is not None:
+                            ctrl.click(int(hero_tile.cx), int(hero_tile.cy))
+                            gestures += 1
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "screen": "HOME",
+                                    "conf": round(conf, 3),
+                                    "action": f"select_hero:{hero}",
+                                },
+                            )
+                            if poll_delay_s > 0:
+                                time.sleep(0.8)
+                            continue
                     btn = _button_center(cal, "play_ranked")
                     if btn is not None:
                         ctrl.click(*btn)
