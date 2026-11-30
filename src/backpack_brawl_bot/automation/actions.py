@@ -808,7 +808,8 @@ class BackpackShopTurnAction(CustomAction):
         if self._tracker is not None:
             current_state, weapons_bought = self._reconcile_tracker_state(current_state, last_frame)
 
-        dy_off = round(240 * cal.resolution.height / 2400)
+        bag_dy_off = round(240 * cal.resolution.height / 2400)
+        dy_off = round(120 * cal.resolution.height / 2400)
 
         # Round 1 live Enoch: immediately place the free starter 2x2 Leather Bag from Storage center.
         if (
@@ -825,7 +826,7 @@ class BackpackShopTurnAction(CustomAction):
                 int(fh_b * 2220 / 2400),
                 cal,
                 current_state.grid.unlocked_mask,
-                dy_off,
+                bag_dy_off,
             )
             if ok_bag and after_bag is not None:
                 last_frame = after_bag
@@ -1351,7 +1352,7 @@ class BackpackShopTurnAction(CustomAction):
                     landed_origin: Coord | None = None
                     if is_bag_offer:
                         ok, after_frame = self._try_place_bag(
-                            sx, sy, cal, current_state.grid.unlocked_mask, dy_off
+                            sx, sy, cal, current_state.grid.unlocked_mask, bag_dy_off
                         )
                     elif fit_targets is not None and not fit_targets:
                         ok, after_frame = False, None
@@ -1436,9 +1437,13 @@ class BackpackShopTurnAction(CustomAction):
 
             if not did_shop_op:
                 max_rr = (
-                    3
-                    if (self._hero == "enoch" and gold >= 4)
-                    else (ENOCH_MAX_REROLLS_PER_ROUND if self._hero == "enoch" else 3)
+                    4
+                    if (self._hero == "enoch" and gold >= 5)
+                    else (
+                        3
+                        if (self._hero == "enoch" and gold >= 4)
+                        else (ENOCH_MAX_REROLLS_PER_ROUND if self._hero == "enoch" else 3)
+                    )
                 )
                 min_gold = 3 if self._hero == "enoch" else 4
                 if (gold >= min_gold or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < max_rr:

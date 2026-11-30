@@ -122,6 +122,11 @@ _ENOCH_JUNK = (
     "ksg",
     "gains +",
     ")》",
+    "succulent",
+    "night dahlia",
+    "ginseng",
+    "jin)",
+    "longing begonia",
 )
 
 _RARITY_BONUS = {
@@ -222,6 +227,9 @@ def score_enoch_offer(
         if weapons_count < 2:
             score += 14.0
             reasons.append("need_weapons(+14)")
+        elif weapons_count < 3 and rarity in ("rare", "epic", "legendary", "mythic"):
+            score += 10.0
+            reasons.append(f"need_dps_{rarity}(+10)")
         elif stamina_cost > 0:
             projected_ratio = (stamina_demand_per_sec + stamina_cost / 2.5) / max(
                 0.1, stamina_regen

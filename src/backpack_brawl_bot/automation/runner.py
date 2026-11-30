@@ -109,7 +109,22 @@ def _handle_unknown_screen(
 
     # 3. Launcher / Off-app recovery
     if idle_polls >= 4 and any(
-        kw in joined for kw in ("projectivy", "play store", "settings", "search apps")
+        kw in joined
+        for kw in (
+            "projectivy",
+            "play store",
+            "settings",
+            "search apps",
+            "delivering to",
+            "sort + filter",
+            "chrome",
+            "target",
+        )
+    ):
+        ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+        return "relaunch_app", False, texts
+    if idle_polls >= 8 and not any(
+        kw in joined for kw in ("loading", "connecting", "battle", "fight", "defeat", "victory")
     ):
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         return "relaunch_app", False, texts
