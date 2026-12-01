@@ -245,6 +245,17 @@ def score_ronan_offer(
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
 
+    if (
+        round_num >= 3
+        and not is_off_class
+        and (
+            category == "armor"
+            or any(k in low for k in ("shield", "buckler", "aegis", "plate", "chainmail", "armor"))
+        )
+    ):
+        score += 5.0
+        reasons.append("ronan_defense(+5)")
+
     net = score - float(cost) * 0.9
     return net, f"{label} ({cost}g): " + (", ".join(reasons) if reasons else "base")
 

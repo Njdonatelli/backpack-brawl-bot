@@ -379,7 +379,7 @@ def _board_candidate_targets(
         xy = _cell_center(cal, c0)
         if xy not in targets:
             targets.append(xy)
-    return targets[:6]
+    return targets[:3]
 
 
 class BackpackStateRecognition(CustomRecognition):
@@ -721,7 +721,7 @@ class BackpackShopTurnAction(CustomAction):
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
                 cur_sx, cur_sy = sx, sy + 25
             else:
-                cur_sx, cur_sy = _storage_center(cal, 0)
+                break
         return False, None, None
 
     def _rescue_storage_sweep(
@@ -762,7 +762,9 @@ class BackpackShopTurnAction(CustomAction):
             ]
             if scrop.size == 0 or float(scrop.std()) < 18.0:
                 continue
-            cands = _board_candidate_targets(cal, current_state.grid.unlocked_mask, empty_now)
+            cands = _board_candidate_targets(
+                cal, current_state.grid.unlocked_mask, empty_now, is_2x2=True
+            )
             if not cands:
                 break
             dx, dy = cands[0]
@@ -1314,6 +1316,7 @@ class BackpackShopTurnAction(CustomAction):
                             _ronan_caps = {
                                 "wooden_sword": 1,
                                 "training_blade": 1,
+                                "fanged_axe": 2,
                                 "wooden_buckler": 1,
                                 "torch": 1,
                                 "water_potion": 1,
@@ -1506,7 +1509,7 @@ class BackpackShopTurnAction(CustomAction):
                             empty_cells,
                             dy_off,
                             before_frame=last_frame,
-                            is_2x2=is_2x2_offer,
+                            is_2x2=is_2x2_offer or (cat_item is None),
                             preferred_targets=fit_targets,
                         )
                     else:
@@ -1631,8 +1634,6 @@ class BackpackShopTurnAction(CustomAction):
             for p in current_state.grid.placed_items:
                 if p.item_id in self._catalog.items:
                     known_occ.update(p.occupied_cells(self._catalog.get_item(p.item_id)))
-                else:
-                    known_occ.add(p.origin)
             unknown_occ = live_occ - known_occ
             if unknown_occ:
                 masked = [list(row) for row in current_state.grid.unlocked_mask]
