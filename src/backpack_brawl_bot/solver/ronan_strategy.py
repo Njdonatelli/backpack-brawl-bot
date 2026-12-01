@@ -280,13 +280,13 @@ def score_ronan_offer(
         score += 10.0
         reasons.append("craft(+10)")
 
-    # Stamina guardrail: prioritize 2 real stamina weapons first, always welcome high-tier upgrades.
-    weapon_cap = 2 if round_num <= 3 else (3 if round_num <= 6 else 4)
+    # Stamina guardrail: prioritize 2 real stamina weapons first; cap at 3 stamina weapons to prevent OoS.
+    weapon_cap = 2 if round_num <= 4 else 3
     is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
-    elif is_stamina_weapon and is_high_tier and weapons_count < 6:
+    elif is_stamina_weapon and is_high_tier and weapons_count < 4:
         score += 20.0
         reasons.append("high_tier_weapon(+20)")
     elif is_stamina_weapon and weapons_count < weapon_cap and round_num >= 4:
@@ -304,15 +304,27 @@ def score_ronan_offer(
         reasons.append("zero_stam_synergy(+3)")
 
     if (
+        round_num >= 2
+        and not is_off_class
+        and any(k in low for k in ("shield", "buckler", "aegis", "unbreakable"))
+    ):
+        score += 11.0
+        reasons.append("ronan_shield(+11)")
+    elif (
         round_num >= 3
         and not is_off_class
-        and (
-            category == "armor"
-            or any(k in low for k in ("shield", "buckler", "aegis", "plate", "chainmail", "armor"))
-        )
+        and (category == "armor" or any(k in low for k in ("plate", "chainmail", "armor")))
     ):
-        score += 5.0
-        reasons.append("ronan_defense(+5)")
+        score += 6.0
+        reasons.append("ronan_armor(+6)")
+
+    if (
+        weapons_count >= 2
+        and not is_bag
+        and any(k in low for k in ("banana", "apple", "stamina", "wrath potion"))
+    ):
+        score += 8.0
+        reasons.append("stamina_sustain(+8)")
 
     # Context-aware wiki synergy, dynamic stamina curve, and 391-recipe craft-path valuation.
     if board_item_ids is not None and not is_bag:
