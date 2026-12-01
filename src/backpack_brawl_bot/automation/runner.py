@@ -941,6 +941,10 @@ class BotRunner:
                         idle_polls = min(idle_polls + 1, 2)
                     else:
                         idle_polls += 1
+                    if act == "unmatched_ocr" and idle_polls in (5, 10) and poll_delay_s > 0:
+                        ctrl.start_app(
+                            "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
+                        )
                     if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync", "select_hero")):
                         gestures += 1
                     if act.startswith("relic") and save_previews_dir is not None:
