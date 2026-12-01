@@ -498,6 +498,7 @@ class BackpackShopTurnAction(CustomAction):
             else {}
         )
         self.last_turn_summary: dict[str, Any] | None = None
+        self.last_prefight_frame: Any = None
 
     @property
     def tracker(self) -> PersistentBoardTracker | None:
@@ -1752,6 +1753,12 @@ class BackpackShopTurnAction(CustomAction):
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops
         )
+
+        # Capture exact pre-fight Shop + Inventory + Storage frame before tapping Fight!.
+        if self._settle_delay_s > 0:
+            self.last_prefight_frame = self._controller.screencap()
+        else:
+            self.last_prefight_frame = last_frame
 
         fight_btn = _button_center(cal, "fight")
         if fight_btn is not None:

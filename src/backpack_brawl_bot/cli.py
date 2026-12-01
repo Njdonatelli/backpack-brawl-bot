@@ -203,6 +203,7 @@ def run(
     frames_dir: Annotated[Path | None, typer.Option("--frames-dir", help="Optional directory of PNG frames for dry-run.")] = None,
     previews_dir: Annotated[Path | None, typer.Option("--previews-dir", help="Optional directory for compressed (<150 KB) JPEG previews.")] = None,
     milestone_sms: Annotated[str | None, typer.Option("--milestone-sms", help="Optional email-to-SMS address for 5/10/15 trophy screencaps.")] = None,
+    every_round_sms: Annotated[bool, typer.Option("--every-round-sms", help="Text pre-fight board+storage screencap after every battle (requires --milestone-sms).")] = False,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Run the Backpack Brawl Bot loop (defaults to --dry-run)."""
@@ -227,6 +228,7 @@ def run(
             target_win_streak=target_win_streak,
             save_previews_dir=previews_dir,
             milestone_sms_to=milestone_sms,
+            every_round_sms=every_round_sms,
         )
     else:
         frames: list[np.ndarray] = []

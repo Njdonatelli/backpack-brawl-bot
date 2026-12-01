@@ -72,26 +72,23 @@ def _read_shop_trophies(frame: np.ndarray, recognizer: BoardRecognizer) -> int |
     return val if 0 <= val <= 15 else None
 
 
-def _send_trophy_milestone_sms(
+def _send_screencap_sms(
     frame: np.ndarray,
-    milestone: int,
-    match_idx: int,
-    hero: str,
-    save_previews_dir: Path | None,
+    jpg_path: Path,
+    subject: str,
+    body: str,
     sms_to: str | None,
     log_path: Path,
     append_fn: Any,
-) -> None:
-    """Save a <150 KB milestone screencap and text it via Gmail MMS gateway if configured."""
-    out_dir = save_previews_dir or log_path.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
-    jpg_path = out_dir / f"{hero.lower()}_m{match_idx}_trophies_{milestone}.jpg"
+    event_name: str,
+    extra: dict[str, Any] | None = None,
+) -> bool:
+    """Save a <150 KB screencap JPEG and text it via Gmail MMS gateway if configured."""
+    jpg_path.parent.mkdir(parents=True, exist_ok=True)
     _save_preview(frame, jpg_path)
     sms_ok = False
     err_msg = ""
     if sms_to:
-        subj = f"{hero.title()} {milestone} Trophies (Match {match_idx})"
-        body = f"{hero.title()} earned {milestone} trophies in Ranked Match {match_idx}."
         try:
             proc = subprocess.run(
                 [
@@ -101,7 +98,7 @@ def _send_trophy_milestone_sms(
                     "--to",
                     sms_to,
                     "--subject",
-                    subj,
+                    subject,
                     "--body",
                     body,
                     "--file",
@@ -118,17 +115,44 @@ def _send_trophy_milestone_sms(
                 err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
         except Exception as exc:  # noqa: BLE001
             err_msg = str(exc)[:200]
-    append_fn(
-        log_path,
-        {
-            "event": "trophy_milestone",
-            "match_idx": match_idx,
-            "milestone": milestone,
-            "path": str(jpg_path),
-            "sms_to": sms_to,
-            "sms_ok": sms_ok,
-            "error": err_msg,
-        },
+    payload: dict[str, Any] = {
+        "event": event_name,
+        "path": str(jpg_path),
+        "sms_to": sms_to,
+        "sms_ok": sms_ok,
+        "error": err_msg,
+    }
+    if extra:
+        payload.update(extra)
+    append_fn(log_path, payload)
+    return sms_ok
+
+
+def _send_trophy_milestone_sms(
+    frame: np.ndarray,
+    milestone: int,
+    match_idx: int,
+    hero: str,
+    save_previews_dir: Path | None,
+    sms_to: str | None,
+    log_path: Path,
+    append_fn: Any,
+) -> None:
+    """Save a <150 KB milestone screencap and text it via Gmail MMS gateway if configured."""
+    out_dir = save_previews_dir or log_path.parent
+    jpg_path = out_dir / f"{hero.lower()}_m{match_idx}_trophies_{milestone}.jpg"
+    subj = f"{hero.title()} {milestone} Trophies (Match {match_idx})"
+    body = f"{hero.title()} earned {milestone} trophies in Ranked Match {match_idx}."
+    _send_screencap_sms(
+        frame=frame,
+        jpg_path=jpg_path,
+        subject=subj,
+        body=body,
+        sms_to=sms_to,
+        log_path=log_path,
+        append_fn=append_fn,
+        event_name="trophy_milestone",
+        extra={"match_idx": match_idx, "milestone": milestone},
     )
 
 
@@ -423,6 +447,7 @@ class BotRunner:
         controller: DeviceController | None = None,
         poll_delay_s: float = 2.0,
         milestone_sms_to: str | None = None,
+        every_round_sms: bool = False,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
@@ -669,21 +694,24 @@ class BotRunner:
                     state.round_num = match_turns
                     idle_polls = 0
                     shop_trophies = _read_shop_trophies(frame, self._recognizer)
+                    hit_milestone: int | None = None
                     if shop_trophies is not None and shop_trophies <= match_turns + 1:
                         tracker.trophies = shop_trophies
                         for ms in (5, 10, 15):
                             if shop_trophies >= ms and ms not in sent_milestones:
                                 sent_milestones.add(ms)
-                                _send_trophy_milestone_sms(
-                                    frame,
-                                    ms,
-                                    match_idx,
-                                    hero,
-                                    save_previews_dir,
-                                    milestone_sms_to,
-                                    log_path,
-                                    self._append_jsonl,
-                                )
+                                hit_milestone = ms
+                                if not every_round_sms:
+                                    _send_trophy_milestone_sms(
+                                        frame,
+                                        ms,
+                                        match_idx,
+                                        hero,
+                                        save_previews_dir,
+                                        milestone_sms_to,
+                                        log_path,
+                                        self._append_jsonl,
+                                    )
                     if save_previews_dir is not None:
                         prefix = f"{hero.lower()}_m{match_idx}"
                         if match_turns == 1:
@@ -699,6 +727,49 @@ class BotRunner:
                         log_path,
                         {"turn": turns, "mode": "live", "conf": round(conf, 3), **summary},
                     )
+                    if every_round_sms and milestone_sms_to:
+                        pre_frame = (
+                            shop_action.last_prefight_frame
+                            if shop_action.last_prefight_frame is not None
+                            else frame
+                        )
+                        out_dir_r = save_previews_dir or log_path.parent
+                        jpg_r = (
+                            out_dir_r
+                            / f"{hero.lower()}_m{match_idx}_r{match_turns}_prefight.jpg"
+                        )
+                        t_disp = (
+                            shop_trophies
+                            if shop_trophies is not None
+                            else tracker.trophies
+                        )
+                        ms_tag = f"[{hit_milestone}T!] " if hit_milestone is not None else ""
+                        bought_s = ", ".join(summary.get("bought_names") or []) or "none"
+                        subj_r = (
+                            f"{ms_tag}{hero.title()} M{match_idx} R{match_turns} "
+                            f"({t_disp}T) Pre-Fight"
+                        )
+                        body_r = (
+                            f"Bought: {bought_s} | "
+                            f"Cells: {summary.get('occupied_cells')}/{summary.get('unlocked_cells')} | "
+                            f"Gold: {summary.get('gold')}"
+                        )
+                        _send_screencap_sms(
+                            frame=pre_frame,
+                            jpg_path=jpg_r,
+                            subject=subj_r,
+                            body=body_r,
+                            sms_to=milestone_sms_to,
+                            log_path=log_path,
+                            append_fn=self._append_jsonl,
+                            event_name="round_prefight_sms",
+                            extra={
+                                "match_idx": match_idx,
+                                "round_num": match_turns,
+                                "trophies": t_disp,
+                                "milestone": hit_milestone,
+                            },
+                        )
 
                 elif screen == ScreenState.POPUP:
                     if idle_polls >= 2:
@@ -852,6 +923,20 @@ class BotRunner:
                                 _save_preview(
                                     frame,
                                     save_previews_dir / f"{hero.lower()}_m{match_idx}_summary.jpg",
+                                )
+                            if every_round_sms and milestone_sms_to and match_outcome != "WIN":
+                                out_dir_e = save_previews_dir or log_path.parent
+                                jpg_e = out_dir_e / f"{hero.lower()}_m{match_idx}_summary.jpg"
+                                _send_screencap_sms(
+                                    frame=frame,
+                                    jpg_path=jpg_e,
+                                    subject=f"{hero.title()} M{match_idx} End ({match_outcome})",
+                                    body=f"{hero.title()} Match {match_idx} finished after {match_turns} rounds ({match_outcome}).",
+                                    sms_to=milestone_sms_to,
+                                    log_path=log_path,
+                                    append_fn=self._append_jsonl,
+                                    event_name="match_end_sms",
+                                    extra={"match_idx": match_idx, "outcome": match_outcome},
                                 )
                     Path("captures").mkdir(parents=True, exist_ok=True)
                     cv2.imwrite("captures/unknown_latest.png", frame)
