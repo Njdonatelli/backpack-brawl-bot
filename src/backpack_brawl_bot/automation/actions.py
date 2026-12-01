@@ -430,34 +430,32 @@ def _bag_candidate_targets(
         for sc in (3, 4, 5):
             if sr < rows and sc < cols:
                 safe_mask[sr][sc] = True
-    scored_2x2: list[tuple[int, tuple[int, int]]] = []
-    cands_1x2: list[tuple[int, int]] = []
-    cands_1x1: list[tuple[int, int]] = []
+    scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_1x2: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    scored_1x1: list[tuple[tuple[int, int], tuple[int, int]]] = []
 
     for r in range(min(rows - 1, 5)):
         for c in range(cols - 1):
             block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
             if any(safe_mask[rr][cc] for rr, cc in block):
                 continue
-            adj = any(
-                0 <= rr + dr < rows and 0 <= cc + dc < cols and safe_mask[rr + dr][cc + dc]
+            shared_edges = sum(
+                1
                 for rr, cc in block
                 for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if 0 <= rr + dr < rows
+                and 0 <= cc + dc < cols
+                and safe_mask[rr + dr][cc + dc]
             )
-            if not adj:
+            if shared_edges <= 0:
                 continue
             pts = [_cell_center(cal, Coord(row=rr, col=cc)) for rr, cc in block]
             xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
-            # Prefer safe upper/side rows (r<=3) over bottom edge (r==4) so 2x2 bags never slip into Storage.
-            if r <= 3 and c >= 7:
-                prio = 5
-            elif r <= 3 and c <= 1:
-                prio = 4
-            elif r <= 3:
-                prio = 3
-            else:
-                prio = 1
-            scored_2x2.append((prio, xy))
+            # Prefer safe upper/side rows (r<=3), then maximize shared unlocked edges so bags
+            # expand into a contiguous rectangle with zero internal locked trenches.
+            safe_row = 1 if r <= 3 else 0
+            side_pref = 3 if c >= 7 else (2 if c <= 1 else 1)
+            scored_2x2.append(((safe_row, shared_edges, side_pref), xy))
 
     if scored_2x2:
         scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
@@ -467,23 +465,41 @@ def _bag_candidate_targets(
         for c in range(cols):
             if safe_mask[r][c]:
                 continue
-            adj = any(
-                0 <= r + dr < rows and 0 <= c + dc < cols and safe_mask[r + dr][c + dc]
+            adj_c = sum(
+                1
                 for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if 0 <= r + dr < rows and 0 <= c + dc < cols and safe_mask[r + dr][c + dc]
             )
-            if not adj:
+            if adj_c <= 0:
                 continue
+            safe_row = 1 if r <= 4 else 0
             if r + 1 < rows and not safe_mask[r + 1][c]:
+                adj_b = sum(
+                    1
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if 0 <= r + 1 + dr < rows
+                    and 0 <= c + dc < cols
+                    and safe_mask[r + 1 + dr][c + dc]
+                )
                 p1 = _cell_center(cal, Coord(row=r, col=c))
                 p2 = _cell_center(cal, Coord(row=r + 1, col=c))
-                cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
+                scored_1x2.append(((safe_row, adj_c + adj_b), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
             elif c + 1 < cols and not safe_mask[r][c + 1]:
+                adj_r = sum(
+                    1
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if 0 <= r + dr < rows
+                    and 0 <= c + 1 + dc < cols
+                    and safe_mask[r + dr][c + 1 + dc]
+                )
                 p1 = _cell_center(cal, Coord(row=r, col=c))
                 p2 = _cell_center(cal, Coord(row=r, col=c + 1))
-                cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
+                scored_1x2.append(((safe_row, adj_c + adj_r), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
             else:
-                cands_1x1.append(_cell_center(cal, Coord(row=r, col=c)))
-    return (cands_1x2 + cands_1x1)[:4]
+                scored_1x1.append(((safe_row, adj_c), _cell_center(cal, Coord(row=r, col=c))))
+    scored_1x2.sort(key=lambda pair: pair[0], reverse=True)
+    scored_1x1.sort(key=lambda pair: pair[0], reverse=True)
+    return ([xy for _, xy in scored_1x2] + [xy for _, xy in scored_1x1])[:4]
 
 
 # Verified Ronan crafting adjacency pairs from wiki.gg guides & wikigg_recipes.json.
@@ -520,17 +536,47 @@ _RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
 }
 
 
+def _has_contiguous_pocket(empty_cells: list[Coord], w: int, h: int) -> bool:
+    """Return True if empty_cells contains a contiguous w×h (or rotated h×w) rectangle."""
+    w = max(1, int(w))
+    h = max(1, int(h))
+    if len(empty_cells) < w * h:
+        return False
+    if w == 1 and h == 1:
+        return bool(empty_cells)
+    empty_set = set(empty_cells)
+    for r_span, c_span in {(h, w), (w, h)}:
+        for c0 in empty_cells:
+            if all(
+                Coord(row=c0.row + dr, col=c0.col + dc) in empty_set
+                for dr in range(r_span)
+                for dc in range(c_span)
+            ):
+                return True
+    return False
+
+
 def _board_candidate_targets(
     cal: CalibrationConfig,
     unlocked_mask: list[list[bool]],
     empty_cells: list[Coord],
     is_2x2: bool = False,
     partner_cells: set[Coord] | None = None,
+    is_1x1: bool = False,
 ) -> list[tuple[int, int]]:
-    """Return up to 3 distinct candidate board targets for placing an item."""
+    """Return up to 5 distinct candidate board targets, packing small items against walls
+    and non-2x2 scraps so open 2x2 pockets stay intact for Shields, Armor, and Weapons."""
     empty_set = set(empty_cells)
     rows = len(unlocked_mask)
     cols = len(unlocked_mask[0]) if rows else 0
+
+    cells_in_2x2: set[Coord] = set()
+    for c0 in empty_cells:
+        c_b = Coord(row=c0.row + 1, col=c0.col)
+        c_r = Coord(row=c0.row, col=c0.col + 1)
+        c_br = Coord(row=c0.row + 1, col=c0.col + 1)
+        if c_b in empty_set and c_r in empty_set and c_br in empty_set:
+            cells_in_2x2.update((c0, c_b, c_r, c_br))
 
     def _adj_score(cells: tuple[Coord, ...]) -> int:
         if not partner_cells:
@@ -544,10 +590,23 @@ def _board_candidate_targets(
             )
         )
 
-    scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
-    scored_v: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
-    scored_h: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
-    scored_1x1: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    def _wall_contact(cells: tuple[Coord, ...]) -> int:
+        cell_set = set(cells)
+        return sum(
+            1
+            for cell in cells
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            if Coord(row=cell.row + dr, col=cell.col + dc) not in empty_set
+            and Coord(row=cell.row + dr, col=cell.col + dc) not in cell_set
+        )
+
+    def _preserves_2x2(cells: tuple[Coord, ...]) -> int:
+        return 0 if any(c in cells_in_2x2 for c in cells) else 1
+
+    scored_2x2: list[tuple[tuple[int, int, int, int], tuple[int, int]]] = []
+    scored_v: list[tuple[tuple[int, int, int, int, int], tuple[int, int]]] = []
+    scored_h: list[tuple[tuple[int, int, int, int, int], tuple[int, int]]] = []
+    scored_1x1: list[tuple[tuple[int, int, int, int, int], tuple[int, int]]] = []
     seen: set[tuple[int, int]] = set()
 
     def _safe_row(cells: tuple[Coord, ...]) -> int:
@@ -571,7 +630,9 @@ def _board_candidate_targets(
                 xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
                 if xy not in seen:
                     seen.add(xy)
-                    scored_2x2.append(((_adj_score(block), _safe_row(block), 3), xy))
+                    scored_2x2.append(
+                        ((_adj_score(block), _safe_row(block), _wall_contact(block), 3), xy)
+                    )
     for c0 in empty_cells:
         c_b = Coord(row=c0.row + 1, col=c0.col)
         if c0.row + 1 < rows and c_b in empty_set:
@@ -580,7 +641,19 @@ def _board_candidate_targets(
             xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
             if xy not in seen:
                 seen.add(xy)
-                scored_v.append(((_adj_score((c0, c_b)), _safe_row((c0, c_b)), 2), xy))
+                pair = (c0, c_b)
+                scored_v.append(
+                    (
+                        (
+                            _adj_score(pair),
+                            _preserves_2x2(pair),
+                            _safe_row(pair),
+                            _wall_contact(pair),
+                            2,
+                        ),
+                        xy,
+                    )
+                )
     for c0 in empty_cells:
         c_r = Coord(row=c0.row, col=c0.col + 1)
         if c0.col + 1 < cols and c_r in empty_set:
@@ -589,20 +662,47 @@ def _board_candidate_targets(
             xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
             if xy not in seen:
                 seen.add(xy)
-                scored_h.append(((_adj_score((c0, c_r)), _safe_row((c0, c_r)), 2), xy))
+                pair = (c0, c_r)
+                scored_h.append(
+                    (
+                        (
+                            _adj_score(pair),
+                            _preserves_2x2(pair),
+                            _safe_row(pair),
+                            _wall_contact(pair),
+                            2,
+                        ),
+                        xy,
+                    )
+                )
     for c0 in empty_cells:
         xy = _cell_center(cal, c0)
         if xy not in seen:
             seen.add(xy)
-            scored_1x1.append(((_adj_score((c0,)), _safe_row((c0,)), 1), xy))
+            scored_1x1.append(
+                (
+                    (
+                        _adj_score((c0,)),
+                        _preserves_2x2((c0,)),
+                        _safe_row((c0,)),
+                        _wall_contact((c0,)),
+                        1,
+                    ),
+                    xy,
+                )
+            )
 
     for bucket in (scored_2x2, scored_v, scored_h, scored_1x1):
         bucket.sort(key=lambda pair: pair[0], reverse=True)
 
     # Interleave best pocket from each geometry (2x2, 2x1, 1x2, 1x1) so rotation retries
-    # always have a complementary orientation target available.
+    # always have a complementary orientation target available; 1x1 items lead with 1x1 alcoves.
     out: list[tuple[int, int]] = []
-    buckets = [scored_2x2, scored_v, scored_h, scored_1x1]
+    buckets: list[Any] = (
+        [scored_1x1, scored_v, scored_h]
+        if is_1x1
+        else [scored_2x2, scored_v, scored_h, scored_1x1]
+    )
     max_len = max((len(b) for b in buckets), default=0)
     for idx in range(max_len):
         for bucket in buckets:
@@ -1568,8 +1668,8 @@ class BackpackShopTurnAction(CustomAction):
         moved = 0
         attempts = 0
         skipped_items: list[tuple[int, int]] = []
-        max_moves = 5
-        max_attempts = 6
+        max_moves = 7
+        max_attempts = 10
 
         while moved < max_moves and attempts < max_attempts:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
@@ -1590,13 +1690,16 @@ class BackpackShopTurnAction(CustomAction):
                 for b in blobs
                 if not b["is_likely_bag"]
                 and not _is_skipped(b["x"], b["y"], skipped_items)
-                and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
-                <= len(empty_now)
+                and _has_contiguous_pocket(
+                    empty_now,
+                    int(b.get("est_width_cells", 1)),
+                    int(b.get("est_height_cells", 1)),
+                )
             ]
             if not item_blobs:
                 break
 
-            # Rescue larger weapons/shields/armor (2x2, 1x3, 2x3) before tiny 1x1 filler occupies pockets.
+            # Rescue larger fittable items (2x2, 1x2) before tiny 1x1 filler occupies pockets.
             item_blobs.sort(
                 key=lambda b: int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)),
                 reverse=True,
@@ -1607,7 +1710,11 @@ class BackpackShopTurnAction(CustomAction):
             est_h = int(blob["est_height_cells"])
             is_square_1x1 = est_w == 1 and est_h == 1
             cands = _board_candidate_targets(
-                cal, current_state.grid.unlocked_mask, empty_now, is_2x2=(not is_square_1x1)
+                cal,
+                current_state.grid.unlocked_mask,
+                empty_now,
+                is_2x2=(est_w >= 2 and est_h >= 2),
+                is_1x1=is_square_1x1,
             )
             if not cands:
                 break
@@ -3076,6 +3183,23 @@ class BackpackShopTurnAction(CustomAction):
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
+
+        # Post-shop Storage overflow cleanup: if 4+ non-bag items remain stranded in Storage
+        # after final rescue, sell up to 2 smallest items so Storage never overflows.
+        if (
+            self._settle_delay_s > 0
+            and last_frame is not None
+            and sum(
+                1
+                for b in _find_storage_item_blobs(last_frame, cal)
+                if not b["is_likely_bag"]
+            )
+            >= 4
+        ):
+            last_frame, current_state, post_storage_sells = self._sell_storage_sweep(
+                last_frame, current_state, cal, executed_ops, max_sells=2
+            )
+            sells += post_storage_sells
 
         # Board configuration confirmation check: optimize star-bearing items & rearrange empty bags if needed.
         board_config_report: dict[str, Any] = {}

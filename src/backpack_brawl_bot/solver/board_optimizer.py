@@ -186,6 +186,15 @@ def rank_star_optimal_targets(
     empty_set = set(empty_cells)
     occ_set: set[Coord] = set(occupied_cells) if occupied_cells is not None else set()
 
+    # Precompute empty cells belonging to any open 2x2 pocket so 1x1/1x2 items fill tight scraps first.
+    cells_in_2x2: set[Coord] = set()
+    for cell in empty_cells:
+        c_b = Coord(row=cell.row + 1, col=cell.col)
+        c_r = Coord(row=cell.row, col=cell.col + 1)
+        c_br = Coord(row=cell.row + 1, col=cell.col + 1)
+        if c_b in empty_set and c_r in empty_set and c_br in empty_set:
+            cells_in_2x2.update((cell, c_b, c_r, c_br))
+
     # Map occupied cells -> (PlacedItem, ItemDef) and precompute existing incoming star targets.
     cell_item_map: dict[Coord, tuple[PlacedItem, ItemDef]] = {}
     incoming_star_map: dict[Coord, list[tuple[tuple[str, ...], float]]] = {}
@@ -277,7 +286,25 @@ def rank_star_optimal_targets(
                     elif cell.row in (2, 3) and cell.col in (4, 5, 6):
                         bag_hits += 1
 
-                # 5. Subtle safe-row tiebreaker (rows 0..4 preferred over bottom row 5)
+                # 5. Bin-packing compactness: hug walls/neighbors and preserve open 2x2 pockets for big gear.
+                wall_contact = 0
+                for cell in abs_cells:
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nr, nc = cell.row + dr, cell.col + dc
+                        nb = Coord(row=nr, col=nc)
+                        if nb in abs_set:
+                            continue
+                        if (
+                            not (0 <= nr < rows and 0 <= nc < cols)
+                            or not unlocked_mask[nr][nc]
+                            or nb not in empty_set
+                        ):
+                            wall_contact += 1
+                breaks_2x2_penalty = (
+                    -1.6
+                    if len(abs_cells) <= 2 and any(cell in cells_in_2x2 for cell in abs_cells)
+                    else 0.0
+                )
                 safe_row_tie = 0.25 if max(cell.row for cell in abs_cells) <= 4 else 0.0
                 upright_tie = 0.05 if rot == 0 else 0.0
 
@@ -287,6 +314,8 @@ def rank_star_optimal_targets(
                     + in_bonus * 5.0
                     + unlocked_stars * 1.1
                     + bag_hits * 2.0
+                    + wall_contact * 0.45
+                    + breaks_2x2_penalty
                     + safe_row_tie
                     + upright_tie
                 )

@@ -133,13 +133,14 @@ def test_rescue_storage_sweep_rotates_and_continues_after_bag_revert() -> None:
     cal = cal_base.scale_to(1600, 720)
     catalog = load_catalog()
 
-    # Two bright items in Storage: left item triggers bag-revert guard, right elongated 1x2 item succeeds on 90° rotation!
+    # Two bright elongated 1x2 items in Storage: left item (same area, tie-broken left-first)
+    # triggers bag-revert guard, right item succeeds on 90° rotation!
     frame_start = np.full((1600, 720, 3), (35, 30, 26), dtype=np.uint8)
-    frame_start[1430:1520, 80:170] = (50, 210, 200)   # blob A (left, 1x1)
-    frame_start[1440:1500, 480:630] = (200, 190, 50)  # blob B (right, elongated 1x2)
+    frame_start[1420:1560, 80:145] = (50, 210, 200)   # blob A (left, elongated 1x2)
+    frame_start[1440:1500, 480:630] = (200, 190, 50)  # blob B (right, elongated 2x1)
 
     frame_done = np.full((1600, 720, 3), (35, 30, 26), dtype=np.uint8)
-    frame_done[1430:1520, 80:170] = (50, 210, 200)    # blob A still skipped, blob B rescued!
+    frame_done[1420:1560, 80:145] = (50, 210, 200)    # blob A still skipped, blob B rescued!
 
     occ_sequence = [
         {Coord(row=2, col=4), Coord(row=2, col=5)},  # before blob A (len=2)
