@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 from maa.context import Context
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
@@ -116,12 +118,135 @@ def _shop_center(calibration: CalibrationConfig, slot_index: int) -> tuple[int, 
     return 200 + slot_index * 160, 1900
 
 
+def _drag_offset_y(calibration: CalibrationConfig, height_cells: int = 2) -> int:
+    """Return vertical finger offset compensating for in-game 'Enable drag offset'.
+
+    Empirically verified on 720x1600 / 1080x2400: the game lifts the bottom edge of the held
+    item ~1 cell above the finger, so item center sits ~(1.0 + 0.5 * height_cells) cells above
+    the finger (180px for 1-row, 240px for 2-row, 300px for 3-row at 2400px height).
+    """
+    h_clamped = max(1, min(4, int(height_cells)))
+    return round((120 + 60 * h_clamped) * calibration.resolution.height / 2400)
+
+
+def _item_row_span(item_def: ItemDef | None, rotation: Rotation = 0) -> int:
+    """Return the number of board rows spanned by `item_def` at `rotation`."""
+    if item_def is None or not item_def.cells:
+        return 2
+    from backpack_brawl_bot.models.schemas import rotate_cells
+
+    rcells = rotate_cells(item_def.cells, rotation)
+    return max(1, len({c.row for c in rcells})) if rcells else 2
+
+
+def _rotate_tap_xy(calibration: CalibrationConfig) -> tuple[int, int]:
+    """Return a safe in-bounds second-finger tap point for drag_and_rotate."""
+    return int(calibration.resolution.width * 0.85), int(calibration.resolution.height * 0.55)
+
+
 def _sell_drop_xy(calibration: CalibrationConfig) -> tuple[int, int]:
-    """Return pixel target inside the shop area to sell a dragged board item."""
-    if calibration.shop_slots:
-        mid_idx = len(calibration.shop_slots) // 2
-        return _shop_center(calibration, mid_idx)
-    return int(calibration.resolution.width * 0.50), int(calibration.resolution.height * 0.30)
+    """Return finger drop target so held items land centered inside 'Drag here to sell'.
+
+    The in-game sell box spans x=10%..90%, y=30.5%..43.5% (center 50%, 37%). Adding a 2-row
+    drag offset (+240/2400) places 1-row, 2-row, and 3-row items cleanly inside the sell box.
+    """
+    return (
+        int(calibration.resolution.width * 0.50),
+        int(calibration.resolution.height * 0.37) + _drag_offset_y(calibration, 2),
+    )
+
+
+def _find_storage_item_blobs(
+    frame: Any,
+    calibration: CalibrationConfig,
+) -> list[dict[str, Any]]:
+    """Detect item blobs in the dark Storage tray using HSV foreground + distance transform.
+
+    Uses the deepest interior pixel (`distanceTransform` argmax) of each connected component
+    so pickup hits solid item pixels even on L-shaped or diagonal items, masks out the
+    `Storage ▲` pill, and tags dark reddish-brown 2x2 leather bags so rescue can place them
+    on locked stone cells instead of unseating unlocked board items.
+    """
+    if frame is None or not hasattr(frame, "shape") or frame.ndim < 3:
+        return []
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 64 or fw < 64:
+        return []
+    y0 = int(fh * 0.844)
+    y1 = int(fh * 0.990)
+    roi = frame[y0:y1, :]
+    if roi.size == 0 or float(roi.std()) < 14.0:
+        return []
+
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    v_ch = hsv[:, :, 2]
+    s_ch = hsv[:, :, 1]
+    fg = ((v_ch > 62) | ((s_ch > 100) & (v_ch > 42))).astype(np.uint8) * 255
+
+    # Mask out only the compact "Storage ▲" toggle pill (x=39%..61%, y<=86.8%) so items
+    # resting just below the pill (e.g. Fanged Axe) remain visible to blob detection.
+    pill_y1 = max(0, int(fh * 0.868) - y0)
+    fg[:pill_y1, int(fw * 0.39) : int(fw * 0.61)] = 0
+
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, k_open)
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, k_close)
+
+    n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg)
+    min_area = max(250, int(fw * fh * 0.00045))
+    cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
+    cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
+
+    blobs: list[dict[str, Any]] = []
+    for idx in range(1, n_labels):
+        area = int(stats[idx, cv2.CC_STAT_AREA])
+        if area < min_area:
+            continue
+        bx = int(stats[idx, cv2.CC_STAT_LEFT])
+        by = int(stats[idx, cv2.CC_STAT_TOP]) + y0
+        bw = int(stats[idx, cv2.CC_STAT_WIDTH])
+        bh = int(stats[idx, cv2.CC_STAT_HEIGHT])
+        comp_mask = (labels == idx).astype(np.uint8)
+        dist = cv2.distanceTransform(comp_mask, cv2.DIST_L2, 5)
+        _, _, _, max_loc = cv2.minMaxLoc(dist)
+        px = int(max_loc[0])
+        py = int(max_loc[1]) + y0
+
+        comp_h = hsv[:, :, 0][labels == idx]
+        comp_s = s_ch[labels == idx]
+        comp_v = v_ch[labels == idx]
+        mean_v = float(np.mean(comp_v))
+        p90_v = float(np.percentile(comp_v, 90))
+        fill = float(area) / max(1, bw * bh)
+        red_brown_frac = float(
+            np.mean(((comp_h <= 20) | (comp_h >= 165)) & (comp_v < 115) & (comp_s >= 50))
+        )
+        is_likely_bag = (
+            area >= int(cell_h * cell_h * 1.4)
+            and p90_v < 120.0
+            and mean_v < 90.0
+            and fill >= 0.55
+            and red_brown_frac >= 0.70
+        )
+        est_width_cells = 1 if bw < 1.35 * cell_w else 2
+        est_height_cells = 1 if bh < 1.35 * cell_h else 2
+        blobs.append(
+            {
+                "x": px,
+                "y": py,
+                "bx": bx,
+                "by": by,
+                "w": bw,
+                "h": bh,
+                "area": area,
+                "is_likely_bag": is_likely_bag,
+                "est_width_cells": est_width_cells,
+                "est_height_cells": est_height_cells,
+            }
+        )
+    blobs.sort(key=lambda b: (b["x"], b["y"]))
+    return blobs
 
 
 def _diff_newly_unlocked(
@@ -409,8 +534,16 @@ def _board_candidate_targets(
             )
         )
 
-    scored: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_v: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_h: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_1x1: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
     seen: set[tuple[int, int]] = set()
+
+    def _safe_row(cells: tuple[Coord, ...]) -> int:
+        # Prefer rows 0..4 slightly over row 5 so drag-offset finger never dips deep into Storage.
+        return 1 if max(c.row for c in cells) <= 4 else 0
+
     if is_2x2:
         for c0 in empty_cells:
             c_b = Coord(row=c0.row + 1, col=c0.col)
@@ -428,7 +561,7 @@ def _board_candidate_targets(
                 xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
                 if xy not in seen:
                     seen.add(xy)
-                    scored.append(((_adj_score(block), 3), xy))
+                    scored_2x2.append(((_adj_score(block), _safe_row(block), 3), xy))
     for c0 in empty_cells:
         c_b = Coord(row=c0.row + 1, col=c0.col)
         if c0.row + 1 < rows and c_b in empty_set:
@@ -437,7 +570,7 @@ def _board_candidate_targets(
             xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
             if xy not in seen:
                 seen.add(xy)
-                scored.append(((_adj_score((c0, c_b)), 2), xy))
+                scored_v.append(((_adj_score((c0, c_b)), _safe_row((c0, c_b)), 2), xy))
     for c0 in empty_cells:
         c_r = Coord(row=c0.row, col=c0.col + 1)
         if c0.col + 1 < cols and c_r in empty_set:
@@ -446,14 +579,30 @@ def _board_candidate_targets(
             xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
             if xy not in seen:
                 seen.add(xy)
-                scored.append(((_adj_score((c0, c_r)), 2), xy))
+                scored_h.append(((_adj_score((c0, c_r)), _safe_row((c0, c_r)), 2), xy))
     for c0 in empty_cells:
         xy = _cell_center(cal, c0)
         if xy not in seen:
             seen.add(xy)
-            scored.append(((_adj_score((c0,)), 1), xy))
-    scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [xy for _, xy in scored[:5]]
+            scored_1x1.append(((_adj_score((c0,)), _safe_row((c0,)), 1), xy))
+
+    for bucket in (scored_2x2, scored_v, scored_h, scored_1x1):
+        bucket.sort(key=lambda pair: pair[0], reverse=True)
+
+    # Interleave best pocket from each geometry (2x2, 2x1, 1x2, 1x1) so rotation retries
+    # always have a complementary orientation target available.
+    out: list[tuple[int, int]] = []
+    buckets = [scored_2x2, scored_v, scored_h, scored_1x1]
+    max_len = max((len(b) for b in buckets), default=0)
+    for idx in range(max_len):
+        for bucket in buckets:
+            if idx < len(bucket):
+                xy = bucket[idx][1]
+                if xy not in out:
+                    out.append(xy)
+                    if len(out) >= 5:
+                        return out
+    return out
 
 
 class BackpackStateRecognition(CustomRecognition):
@@ -676,6 +825,7 @@ class BackpackShopTurnAction(CustomAction):
         cal: CalibrationConfig,
         unlocked_mask: list[list[bool]],
         dy_off: int,
+        before_gold: int | None = None,
     ) -> tuple[bool, Any]:
         """Drag a bag onto candidate locked cells and verify unlocked count increases."""
         before_cnt = sum(sum(r) for r in unlocked_mask)
@@ -693,8 +843,20 @@ class BackpackShopTurnAction(CustomAction):
             newly = _diff_newly_unlocked(unlocked_mask, new_mask)
             if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
                 return True, frame
-            cur_sx = int(cal.resolution.width * 0.50)
-            cur_sy = int(cal.resolution.height * 2220 / 2400)
+            # Only switch pickup to Storage if the bag left the shop (gold dropped) or came from Storage.
+            left_shop = False
+            if before_gold is not None and hasattr(self._recognizer, "parse_hud_int"):
+                after_gold = self._recognizer.parse_hud_int(frame, "gold")
+                if after_gold is not None and after_gold < before_gold:
+                    left_shop = True
+            if left_shop:
+                blobs = _find_storage_item_blobs(frame, cal)
+                bag_blob = next((b for b in blobs if b["is_likely_bag"]), None)
+                if bag_blob is not None:
+                    cur_sx, cur_sy = int(bag_blob["x"]), int(bag_blob["y"])
+                else:
+                    cur_sx = int(cal.resolution.width * 0.50)
+                    cur_sy = int(cal.resolution.height * 2220 / 2400)
         return False, None
 
     def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
@@ -723,13 +885,32 @@ class BackpackShopTurnAction(CustomAction):
         assert self._tracker is not None
         rows = self._tracker.rows
         cols = self._tracker.cols
-        union_mask = [list(r) for r in self._tracker.unlocked_mask]
         obs_rows = min(rows, len(observed.grid.unlocked_mask))
-        for r in range(obs_rows):
-            obs_cols = min(cols, len(observed.grid.unlocked_mask[r]))
-            for c in range(obs_cols):
-                if observed.grid.unlocked_mask[r][c]:
-                    union_mask[r][c] = True
+        obs_cnt = sum(
+            1
+            for r in range(obs_rows)
+            for c in range(min(cols, len(observed.grid.unlocked_mask[r])))
+            if observed.grid.unlocked_mask[r][c]
+        )
+        anchor_ok = (
+            obs_rows > 2
+            and len(observed.grid.unlocked_mask[2]) > 4
+            and observed.grid.unlocked_mask[2][4]
+        )
+        use_live_mask = self._settle_delay_s > 0 and 10 <= obs_cnt <= 48 and anchor_ok
+        if use_live_mask:
+            union_mask = [[False] * cols for _ in range(rows)]
+            for r in range(obs_rows):
+                obs_cols = min(cols, len(observed.grid.unlocked_mask[r]))
+                for c in range(obs_cols):
+                    union_mask[r][c] = bool(observed.grid.unlocked_mask[r][c])
+        else:
+            union_mask = [list(r) for r in self._tracker.unlocked_mask]
+            for r in range(obs_rows):
+                obs_cols = min(cols, len(observed.grid.unlocked_mask[r]))
+                for c in range(obs_cols):
+                    if observed.grid.unlocked_mask[r][c]:
+                        union_mask[r][c] = True
         occ = (
             self._recognizer.detect_occupied_cells(frame, union_mask)
             if frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
@@ -778,6 +959,7 @@ class BackpackShopTurnAction(CustomAction):
             lives=observed.lives,
             trophies=observed.trophies,
             catalog=self._catalog,
+            trust_live_mask=use_live_mask,
         )
         merged = self._tracker.to_game_state(
             screen=observed.screen,
@@ -888,6 +1070,8 @@ class BackpackShopTurnAction(CustomAction):
         is_2x2: bool = False,
         preferred_targets: list[tuple[int, int]] | list[tuple[tuple[int, int], Rotation]] | None = None,
         partner_cells: set[Coord] | None = None,
+        item_def: ItemDef | None = None,
+        before_gold: int | None = None,
     ) -> tuple[bool, Any, Coord | None]:
         """Drag an item onto candidate board cells (with 4-way rotation), verify occupied count increases."""
         norm_cands: list[tuple[tuple[int, int], Rotation]] = []
@@ -915,18 +1099,33 @@ class BackpackShopTurnAction(CustomAction):
         )
         before_occ = len(before_occ_set)
         cur_sx, cur_sy = sx, sy
+        tap_x, tap_y = _rotate_tap_xy(cal)
         self._last_landed_rotation = 0
         self._last_landed_cells = set()
-        for idx, ((dx, dy), target_rot) in enumerate(norm_cands):
+        for idx, ((dx, dy), target_rot) in enumerate(norm_cands[:3]):
             rot_steps = (target_rot // 90) % 4
             if rot_steps == 0 and idx == 1 and preferred_targets is None:
                 rot_steps = 1
+            eff_rot: Rotation = ((rot_steps * 90) % 360)  # type: ignore[assignment]
+            eff_dy_off = (
+                _drag_offset_y(cal, _item_row_span(item_def, eff_rot))
+                if item_def is not None
+                else dy_off
+            )
+            dst_y = min(cal.resolution.height - 40, dy + eff_dy_off)
             if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                 self._controller.drag_and_rotate(
-                    cur_sx, cur_sy, dx, dy + dy_off, rotation_steps=rot_steps, duration_ms=260
+                    cur_sx,
+                    cur_sy,
+                    dx,
+                    dst_y,
+                    rotation_steps=rot_steps,
+                    tap_x=tap_x,
+                    tap_y=tap_y,
+                    duration_ms=280,
                 )
             else:
-                self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=250)
+                self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=260)
             if self._settle_delay_s > 0:
                 time.sleep(0.22)
             frame = self._controller.screencap()
@@ -942,17 +1141,25 @@ class BackpackShopTurnAction(CustomAction):
                         if new_cells
                         else (empty_cells[0] if empty_cells else None)
                     )
-                    self._last_landed_rotation = (rot_steps * 90) % 360  # type: ignore[assignment]
+                    self._last_landed_rotation = eff_rot
                     self._last_landed_cells = set(new_cells)
                     return True, frame, origin
             else:
-                self._last_landed_rotation = (rot_steps * 90) % 360  # type: ignore[assignment]
+                self._last_landed_rotation = eff_rot
                 return True, frame, (empty_cells[0] if empty_cells else None)
+            # If gold already dropped, the shop item was purchased and bounced into Storage;
+            # stop dragging the now-empty shop slot so end-of-turn Storage rescue places it.
+            if (
+                before_gold is not None
+                and self._settle_delay_s > 0
+                and hasattr(self._recognizer, "parse_hud_int")
+            ):
+                after_gold = self._recognizer.parse_hud_int(frame, "gold")
+                if after_gold is not None and after_gold < before_gold:
+                    return False, frame, None
             if idx == 0:
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
-                cur_sx, cur_sy = sx, sy + 25
-            else:
-                break
+                cur_sx, cur_sy = sx, sy + max(12, round(25 * cal.resolution.height / 2400))
         return False, None, None
 
     def _try_banish_junk(
@@ -1065,28 +1272,60 @@ class BackpackShopTurnAction(CustomAction):
         dy_off: int,
         executed_ops: list[dict[str, Any]],
     ) -> tuple[Any, GameState]:
-        """Sweep upper + lower Storage rows and move items onto empty board cells (no OCR)."""
+        """Rescue Storage bags (onto locked stone) and items (onto empty cells with 90° retry)."""
         if last_frame is None:
             return last_frame, current_state
         fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
-        half_w = max(20, int(65 * fw / 1080))
-        half_h = max(20, int(60 * fh / 2400))
-        y_top = int(2135 * fh / 2400)
         y_bot = int(2245 * fh / 2400)
-        strip = last_frame[max(0, y_top - half_h) : min(fh, y_bot + half_h), :]
-        if strip.size == 0 or float(strip.std()) < 16.0:
-            return last_frame, current_state
-        # Keep upper row strictly below Storage ▲ button (y~2055) and outside center x=0.38..0.62.
-        probe_pts: list[tuple[int, int]] = [
-            (int(fw * xf), y_top) for xf in (0.14, 0.28, 0.72, 0.86)
-        ] + [
-            (int(fw * xf), y_bot) for xf in (0.12, 0.32, 0.50, 0.70, 0.88)
-        ]
+        tap_x, tap_y = _rotate_tap_xy(cal)
+        skip_radius = max(24, int(42 * fw / 720))
+
+        def _is_skipped(px: int, py: int, skipped: list[tuple[int, int]]) -> bool:
+            return any(abs(px - sx) <= skip_radius and abs(py - sy) <= skip_radius for sx, sy in skipped)
+
+        # Phase 1: Rescue likely Leather Bags / Fanny Packs from Storage onto adjacent LOCKED stone cells first.
+        skipped_bags: list[tuple[int, int]] = []
+        for b_idx in range(3):
+            if not _bag_candidate_targets(cal, current_state.grid.unlocked_mask):
+                break
+            blobs = _find_storage_item_blobs(last_frame, cal)
+            bag_blobs = [
+                b for b in blobs if b["is_likely_bag"] and not _is_skipped(b["x"], b["y"], skipped_bags)
+            ]
+            if not bag_blobs:
+                break
+            b0 = bag_blobs[0]
+            bx, by = int(b0["x"]), int(b0["y"])
+            bag_h = int(b0.get("est_height_cells", 2))
+            before_mask = [list(r) for r in current_state.grid.unlocked_mask]
+            ok_bag, after_bag = self._try_place_bag(
+                bx, by, cal, current_state.grid.unlocked_mask, _drag_offset_y(cal, bag_h)
+            )
+            if ok_bag and after_bag is not None:
+                last_frame = after_bag
+                new_mask = self._recognizer.detect_unlocked_mask(last_frame)
+                newly = _diff_newly_unlocked(before_mask, new_mask)
+                if self._tracker is not None and 1 <= len(newly) <= 6:
+                    self._tracker.record_bag_expansion(newly, cost=0)
+                    current_state = self._tracker.to_game_state(
+                        screen=current_state.screen,
+                        shop_offers=current_state.shop_offers,
+                    )
+                else:
+                    current_state.grid.unlocked_mask = new_mask
+                executed_ops.append({"kind": "rescue_storage_bag", "slot_index": b_idx, "cells": len(newly)})
+            else:
+                skipped_bags.append((bx, by))
+                last_frame = self._controller.screencap()
+
+        # Phase 2: Rescue non-bag Storage items onto empty unlocked board cells (with 90° rotation retry).
         moved = 0
         attempts = 0
-        for s_idx, (sx, sy) in enumerate(probe_pts):
-            if moved >= 4 or attempts >= 7:
-                break
+        skipped_items: list[tuple[int, int]] = []
+        max_moves = 8
+        max_attempts = 12
+
+        while moved < max_moves and attempts < max_attempts:
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now = self._recognizer.detect_occupied_cells(
                     last_frame, current_state.grid.unlocked_mask
@@ -1096,45 +1335,104 @@ class BackpackShopTurnAction(CustomAction):
             empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
             if not empty_now:
                 break
-            scrop = last_frame[
-                max(0, sy - half_h) : min(fh, sy + half_h),
-                max(0, sx - half_w) : min(fw, sx + half_w),
+
+            blobs = _find_storage_item_blobs(last_frame, cal)
+            item_blobs = [
+                b
+                for b in blobs
+                if not b["is_likely_bag"]
+                and not _is_skipped(b["x"], b["y"], skipped_items)
+                and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
+                <= len(empty_now)
             ]
-            if scrop.size == 0 or float(scrop.std()) < 18.0:
-                continue
+            if not item_blobs:
+                break
+
+            blob = item_blobs[0]
+            sx, sy = int(blob["x"]), int(blob["y"])
+            est_w = int(blob.get("est_width_cells", 1))
+            est_h = int(blob["est_height_cells"])
+            is_square_1x1 = est_w == 1 and est_h == 1
             cands = _board_candidate_targets(
-                cal, current_state.grid.unlocked_mask, empty_now, is_2x2=True
+                cal, current_state.grid.unlocked_mask, empty_now, is_2x2=(not is_square_1x1)
             )
             if not cands:
                 break
-            # Cycle across distinct empty pockets so one blocked gap never stalls Storage rescue.
-            dx, dy = cands[attempts % len(cands)]
-            attempts += 1
+
             before_occ = len(occ_now)
-            self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=250)
-            executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
-            if self._settle_delay_s > 0:
-                time.sleep(0.18)
-            after_frame = self._controller.screencap()
-            if hasattr(self._recognizer, "detect_occupied_cells"):
-                after_occ = len(
-                    self._recognizer.detect_occupied_cells(
-                        after_frame, current_state.grid.unlocked_mask
-                    )
-                )
-                if after_occ < before_occ:
-                    # Guard: dragging a Storage bag onto an unlocked cell unseats items! Pull it back & stop.
-                    self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
-                    executed_ops.append({"kind": "revert_storage_bag", "slot_index": s_idx})
-                    if self._settle_delay_s > 0:
-                        time.sleep(0.22)
-                    last_frame = self._controller.screencap()
-                    break
-                if after_occ > before_occ:
-                    moved += 1
+            placed_this = False
+            # Skip redundant 90° rotation on 1x1 blobs; rotate elongated blobs onto a complementary pocket.
+            if is_square_1x1:
+                trial_plan: list[tuple[int, int, int]] = [
+                    (0, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0),
+                ]
+                if len(cands) >= 2:
+                    trial_plan.append((1, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0))
             else:
-                moved += 1
-            last_frame = after_frame
+                trial_plan = [
+                    (0, 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0),
+                    (1 % len(cands), 1, _drag_offset_y(cal, 3 - est_h) if dy_off > 0 else 0),
+                ]
+                if len(cands) >= 3:
+                    trial_plan.append((2, 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0))
+
+            for c_idx, rot_steps, eff_dy in trial_plan:
+                if attempts >= max_attempts:
+                    break
+                dx, dy = cands[c_idx]
+                dst_y = min(fh - 40, dy + eff_dy)
+                attempts += 1
+                if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
+                    self._controller.drag_and_rotate(
+                        sx,
+                        sy,
+                        dx,
+                        dst_y,
+                        rotation_steps=rot_steps,
+                        tap_x=tap_x,
+                        tap_y=tap_y,
+                        duration_ms=280,
+                    )
+                    executed_ops.append(
+                        {"kind": "rescue_storage", "slot_index": attempts - 1, "rotated": True}
+                    )
+                else:
+                    self._controller.drag(sx, sy, dx, dst_y, duration_ms=260)
+                    executed_ops.append({"kind": "rescue_storage", "slot_index": attempts - 1})
+
+                if self._settle_delay_s > 0:
+                    time.sleep(0.20)
+                after_frame = self._controller.screencap()
+                if hasattr(self._recognizer, "detect_occupied_cells"):
+                    after_occ = len(
+                        self._recognizer.detect_occupied_cells(
+                            after_frame, current_state.grid.unlocked_mask
+                        )
+                    )
+                    if after_occ < before_occ:
+                        # Guard: an undetected Storage bag unseated board items. Pull it back to
+                        # Storage (or locked stone), skip this blob, and continue rescuing others.
+                        self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
+                        executed_ops.append({"kind": "revert_storage_bag", "slot_index": attempts - 1})
+                        if self._settle_delay_s > 0:
+                            time.sleep(0.22)
+                        last_frame = self._controller.screencap()
+                        skipped_items.append((sx, sy))
+                        placed_this = True  # Handled; advance to next distinct blob.
+                        break
+                    last_frame = after_frame
+                    if after_occ > before_occ:
+                        moved += 1
+                        placed_this = True
+                        break
+                else:
+                    last_frame = after_frame
+                    moved += 1
+                    placed_this = True
+                    break
+
+            if not placed_this:
+                skipped_items.append((sx, sy))
         return last_frame, current_state
 
     def _sell_storage_sweep(
@@ -1145,39 +1443,67 @@ class BackpackShopTurnAction(CustomAction):
         executed_ops: list[dict[str, Any]],
         max_sells: int = 4,
     ) -> tuple[Any, GameState, int]:
-        """Sell leftover Storage items into the shop sell zone to earn gold before shopping."""
+        """Sell leftover Storage items into the calibrated Sell Box to earn gold."""
         if last_frame is None:
             return last_frame, current_state, 0
-        fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
-        half_w = max(20, int(65 * fw / 1080))
-        half_h = max(20, int(60 * fh / 2400))
-        y_top = int(2085 * fh / 2400)
-        y_bot = int(2235 * fh / 2400)
-        strip = last_frame[max(0, y_top - half_h) : min(fh, y_bot + half_h), :]
-        if strip.size == 0 or float(strip.std()) < 16.0:
-            return last_frame, current_state, 0
+        fw = int(last_frame.shape[1])
         sell_x, sell_y = _sell_drop_xy(cal)
-        probe_pts: list[tuple[int, int]] = [
-            (int(fw * xf), y_bot) for xf in (0.12, 0.32, 0.50, 0.70, 0.88)
-        ] + [
-            (int(fw * xf), int(2135 * fh / 2400)) for xf in (0.14, 0.28, 0.72, 0.86)
-        ]
+        skip_radius = max(24, int(42 * fw / 720))
+        skipped: list[tuple[int, int]] = []
         sold = 0
-        for s_idx, (sx, sy) in enumerate(probe_pts):
-            if sold >= max_sells:
-                break
-            scrop = last_frame[
-                max(0, sy - half_h) : min(fh, sy + half_h),
-                max(0, sx - half_w) : min(fw, sx + half_w),
+        attempts = 0
+        has_locked_bag_room = bool(_bag_candidate_targets(cal, current_state.grid.unlocked_mask))
+
+        while sold < max_sells and attempts < max_sells + 3:
+            blobs = _find_storage_item_blobs(last_frame, cal)
+            # Prefer selling non-bag items; never sell a Storage bag while locked cells remain.
+            sell_blobs = [
+                b
+                for b in blobs
+                if not (b["is_likely_bag"] and has_locked_bag_room)
+                and not any(
+                    abs(b["x"] - sx) <= skip_radius and abs(b["y"] - sy) <= skip_radius
+                    for sx, sy in skipped
+                )
             ]
-            if scrop.size == 0 or float(scrop.std()) < 18.0:
-                continue
-            self._controller.drag(sx, sy, sell_x, sell_y, duration_ms=260)
-            executed_ops.append({"kind": "sell_storage", "slot_index": s_idx})
-            sold += 1
+            if not sell_blobs:
+                break
+            b0 = sell_blobs[0]
+            sx, sy = int(b0["x"]), int(b0["y"])
+            before_count = len(blobs)
+            before_gold = (
+                self._recognizer.parse_hud_int(last_frame, "gold")
+                if self._settle_delay_s > 0 and hasattr(self._recognizer, "parse_hud_int")
+                else None
+            )
+            attempts += 1
+            self._controller.drag(sx, sy, sell_x, sell_y, duration_ms=280)
+            executed_ops.append({"kind": "sell_storage", "slot_index": attempts - 1})
             if self._settle_delay_s > 0:
-                time.sleep(0.20)
-            last_frame = self._controller.screencap()
+                time.sleep(0.25)
+            after_frame = self._controller.screencap()
+            if self._settle_delay_s > 0:
+                after_gold = (
+                    self._recognizer.parse_hud_int(after_frame, "gold")
+                    if hasattr(self._recognizer, "parse_hud_int")
+                    else None
+                )
+                after_blobs = _find_storage_item_blobs(after_frame, cal)
+                gold_up = (
+                    before_gold is not None and after_gold is not None and after_gold > before_gold
+                )
+                blob_gone = len(after_blobs) < before_count or not any(
+                    abs(b["x"] - sx) <= skip_radius and abs(b["y"] - sy) <= skip_radius
+                    for b in after_blobs
+                )
+                if gold_up or blob_gone:
+                    sold += 1
+                else:
+                    skipped.append((sx, sy))
+            else:
+                sold += 1
+            last_frame = after_frame
+
         if sold > 0 and hasattr(self._recognizer, "parse_hud_int"):
             new_gold = self._recognizer.parse_hud_int(last_frame, "gold")
             cur_gold = current_state.gold if current_state.gold is not None else 0
@@ -1349,18 +1675,28 @@ class BackpackShopTurnAction(CustomAction):
                         else:
                             current_state = refreshed
 
-        # Rescue items sitting in Storage onto empty unlocked board cells before shopping.
+        # Rescue items and bags sitting in Storage before shopping.
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops
         )
 
-        # Sell any leftover Storage items into gold before shopping so we can afford higher-tier gear.
+        # Sell leftover Storage items ONLY when the board is nearly full (<= 2 empty cells)
+        # so usable gear is never dumped when bag space is available.
         storage_sells = 0
-        if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2:
-            last_frame, current_state, storage_sells = self._sell_storage_sweep(
-                last_frame, current_state, cal, executed_ops
+        if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2 and last_frame is not None:
+            occ_post_rescue = (
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set()
             )
-            sells += storage_sells
+            empty_post_rescue = _find_empty_unlocked_cells(
+                current_state.grid.unlocked_mask, occ_post_rescue
+            )
+            if len(empty_post_rescue) <= 2:
+                last_frame, current_state, storage_sells = self._sell_storage_sweep(
+                    last_frame, current_state, cal, executed_ops
+                )
+                sells += storage_sells
 
         turn_deadline = time.monotonic() + 80.0 if self._settle_delay_s > 0 else float("inf")
         for _ in range(self._max_shop_steps):
@@ -1422,7 +1758,9 @@ class BackpackShopTurnAction(CustomAction):
             if bag_offer is not None and bag_target_xy is not None:
                 sx, sy = bag_offer.drag_xy or _shop_center(cal, bag_offer.slot_index)
                 dx, dy = bag_target_xy
-                self._controller.drag(sx, sy, dx, dy, duration_ms=450)
+                self._controller.drag(
+                    sx, sy, dx, min(cal.resolution.height - 40, dy + bag_dy_off), duration_ms=450
+                )
                 executed_ops.append(
                     {"kind": "buy_bag", "slot_index": bag_offer.slot_index, "item_id": bag_offer.item_id}
                 )
@@ -1491,7 +1829,14 @@ class BackpackShopTurnAction(CustomAction):
                         )
                     else:
                         dx, dy = self._free_storage_or_board_xy(current_state, cal)
-                    self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=450)
+                    buy_dy = (
+                        _drag_offset_y(cal, _item_row_span(item_def, 0))
+                        if item_def is not None
+                        else dy_off
+                    )
+                    self._controller.drag(
+                        sx, sy, dx, min(cal.resolution.height - 40, dy + buy_dy), duration_ms=450
+                    )
                     executed_ops.append(
                         {"kind": "buy", "slot_index": op.slot_index, "item_id": op.item_id}
                     )
@@ -2025,7 +2370,12 @@ class BackpackShopTurnAction(CustomAction):
                     landed_origin: Coord | None = None
                     if is_bag_offer:
                         ok, after_frame = self._try_place_bag(
-                            sx, sy, cal, current_state.grid.unlocked_mask, bag_dy_off
+                            sx,
+                            sy,
+                            cal,
+                            current_state.grid.unlocked_mask,
+                            bag_dy_off,
+                            before_gold=gold,
                         )
                     elif fit_targets is not None and not fit_targets:
                         ok, after_frame = False, None
@@ -2041,9 +2391,20 @@ class BackpackShopTurnAction(CustomAction):
                             is_2x2=is_2x2_offer or (cat_item is None),
                             preferred_targets=fit_targets,
                             partner_cells=p_cells or None,
+                            item_def=cat_item,
+                            before_gold=gold,
                         )
                     else:
                         ok, after_frame = False, None
+                    if not ok and after_frame is not None:
+                        # Item left shop and bounced into Storage; refresh frame & gold so loop stays synced.
+                        last_frame = after_frame
+                        if hasattr(self._recognizer, "parse_hud_int"):
+                            g_after = self._recognizer.parse_hud_int(after_frame, "gold")
+                            if g_after is not None and g_after < gold:
+                                current_state.gold = g_after
+                                if self._tracker is not None:
+                                    self._tracker.gold = g_after
                     if ok:
                         executed_ops.append(
                             {
@@ -2281,6 +2642,7 @@ class BackpackShopTurnAction(CustomAction):
                 )
             )
         )
+        repacked_any = False
         if should_repack:
             src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
                 (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
@@ -2292,22 +2654,66 @@ class BackpackShopTurnAction(CustomAction):
             )
             applied_any = False
             for op in live_moves:
-                pre_occ = (
-                    len(
-                        self._recognizer.detect_occupied_cells(
-                            last_frame, current_state.grid.unlocked_mask
-                        )
+                live_occ_before: set[Coord] | None = (
+                    self._recognizer.detect_occupied_cells(
+                        last_frame, current_state.grid.unlocked_mask
                     )
                     if last_frame is not None
                     and initial_frame is not None
                     and hasattr(self._recognizer, "detect_occupied_cells")
                     else None
                 )
+                pre_occ = len(live_occ_before) if live_occ_before is not None else None
                 src_rot: Rotation = (
                     src_rot_by_cell.get((op.item_id, op.src_cell), 0)
                     if op.src_cell is not None
                     else 0
                 )
+                # Visual collision guard on live frames: never drag onto visually occupied or locked cells.
+                if (
+                    initial_frame is not None
+                    and live_occ_before is not None
+                    and op.kind == "move_on_board"
+                    and op.src_cell is not None
+                    and op.dst_cell is not None
+                ):
+                    mv_def = self._catalog.items.get(op.item_id) if op.item_id is not None else None
+                    dst_rot_chk: Rotation = ((src_rot + op.rotation_steps * 90) % 360)  # type: ignore[assignment]
+                    src_fp = (
+                        set(
+                            PlacedItem(
+                                instance_id="_s",
+                                item_id=mv_def.id,
+                                origin=op.src_cell,
+                                rotation=src_rot,
+                            ).occupied_cells(mv_def)
+                        )
+                        if mv_def is not None
+                        else {op.src_cell}
+                    )
+                    dst_fp = (
+                        set(
+                            PlacedItem(
+                                instance_id="_d",
+                                item_id=mv_def.id,
+                                origin=op.dst_cell,
+                                rotation=dst_rot_chk,
+                            ).occupied_cells(mv_def)
+                        )
+                        if mv_def is not None
+                        else {op.dst_cell}
+                    )
+                    umask = current_state.grid.unlocked_mask
+                    u_rows = len(umask)
+                    u_cols = len(umask[0]) if u_rows else 0
+                    dst_all_unlocked = all(
+                        0 <= c.row < u_rows and 0 <= c.col < u_cols and umask[c.row][c.col]
+                        for c in dst_fp
+                    )
+                    src_has_item = bool(src_fp & live_occ_before)
+                    dst_collides = bool((dst_fp - src_fp) & live_occ_before)
+                    if not dst_all_unlocked or not src_has_item or dst_collides:
+                        continue
                 self._execute_move_op(op, cal, src_rotation=src_rot)
                 executed_ops.append({"kind": op.kind, "item_id": op.item_id})
                 applied_any = True
@@ -2322,16 +2728,19 @@ class BackpackShopTurnAction(CustomAction):
                                 post_mv, current_state.grid.unlocked_mask
                             )
                         )
-                        # Guard: abort repacking if a move unexpectedly displaced items off-board.
-                        if post_occ < pre_occ - 1:
+                        # Guard: abort repacking immediately if any move displaced items off-board.
+                        if post_occ < pre_occ:
                             break
+            repacked_any = applied_any
             if self._tracker is not None and applied_any:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
 
-        # Final storage sweep before Fight! if empty unlocked cells remain.
-        last_frame, current_state = self._rescue_storage_sweep(
-            last_frame, current_state, cal, dy_off, executed_ops
-        )
+        # Final storage sweep before Fight! only if shopping/repacking changed the board
+        # (avoids repeating the exact same pre-shop sweep when no buys or moves happened).
+        if buys > 0 or sells > 0 or repacked_any or self._settle_delay_s <= 0:
+            last_frame, current_state = self._rescue_storage_sweep(
+                last_frame, current_state, cal, dy_off, executed_ops
+            )
 
         # Crafting Hammer: instantly forge ready high-impact crafts before Fight! when lit & affordable.
         if initial_frame is not None:
@@ -2428,7 +2837,8 @@ class BackpackShopTurnAction(CustomAction):
         slot_idx = op.slot_index if op.slot_index is not None else 0
         item_def = self._catalog.items.get(op.item_id) if op.item_id is not None else None
         dst_rotation: Rotation = ((src_rotation + op.rotation_steps * 90) % 360)  # type: ignore[assignment]
-        dy_off = round(240 * active_cal.resolution.height / 2400)
+        dy_off = _drag_offset_y(active_cal, _item_row_span(item_def, dst_rotation))
+        tap_x, tap_y = _rotate_tap_xy(active_cal)
         if op.kind == "sell" and op.src_cell is not None:
             x1, y1 = _footprint_center(active_cal, op.src_cell, item_def, src_rotation)
             x2, y2 = _sell_drop_xy(active_cal)
@@ -2436,10 +2846,8 @@ class BackpackShopTurnAction(CustomAction):
         elif op.src_cell is not None and op.dst_cell is not None:
             x1, y1 = _footprint_center(active_cal, op.src_cell, item_def, src_rotation)
             x2, y2 = _footprint_center(active_cal, op.dst_cell, item_def, dst_rotation)
-            y2 += dy_off
+            y2 = min(active_cal.resolution.height - 40, y2 + dy_off)
             if op.rotation_steps % 4 != 0:
-                tap_x = int(active_cal.resolution.width * 0.85)
-                tap_y = int(active_cal.resolution.height * 0.55)
                 self._controller.drag_and_rotate(
                     x1, y1, x2, y2, op.rotation_steps, tap_x=tap_x, tap_y=tap_y, duration_ms=450
                 )
@@ -2452,10 +2860,8 @@ class BackpackShopTurnAction(CustomAction):
         elif op.kind == "move_from_storage" and op.dst_cell is not None:
             x1, y1 = _storage_center(active_cal, slot_idx)
             x2, y2 = _footprint_center(active_cal, op.dst_cell, item_def, dst_rotation)
-            y2 += dy_off
+            y2 = min(active_cal.resolution.height - 40, y2 + dy_off)
             if op.rotation_steps % 4 != 0:
-                tap_x = int(active_cal.resolution.width * 0.85)
-                tap_y = int(active_cal.resolution.height * 0.55)
                 self._controller.drag_and_rotate(
                     x1, y1, x2, y2, op.rotation_steps, tap_x=tap_x, tap_y=tap_y, duration_ms=450
                 )

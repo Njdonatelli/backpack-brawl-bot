@@ -249,16 +249,32 @@ class PersistentBoardTracker:
         starter_specs: list[tuple[tuple[str, ...], Coord]] = []
 
         if hero_key == "ronan":
-            # Ronan Spiked / Champion Bag on rows 2..3, cols 4..6 (6 cells).
-            for r in (2, 3):
-                for c in (4, 5, 6):
-                    if r < rows and c < cols:
-                        mask[r][c] = True
-                        bag_bonuses[(r, c)] = (("weapon", "armor", "shield", "melee"), 2.0)
-            starter_specs = [
-                (("wooden_sword", "knight_sword"), Coord(row=1, col=3)),
-                (("wooden_buckler",), Coord(row=1, col=4)),
-            ]
+            if live_start:
+                # Live 6x9 Ronan starts with 10 real cells: 2x2 bag (2..3, 2..3) + 2x3 Champion Bag (2..3, 4..6).
+                mask = [[False for _ in range(cols)] for _ in range(rows)]
+                for r in (2, 3):
+                    for c in (2, 3, 4, 5, 6):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                for r in (2, 3):
+                    for c in (4, 5, 6):
+                        if r < rows and c < cols:
+                            bag_bonuses[(r, c)] = (("weapon", "armor", "shield", "melee"), 2.0)
+                starter_specs = [
+                    (("training_blade", "dagger", "wooden_sword"), Coord(row=2, col=4)),
+                    (("cactus", "wooden_buckler"), Coord(row=3, col=5)),
+                ]
+            else:
+                # Ronan Spiked / Champion Bag on rows 2..3, cols 4..6 (6 cells).
+                for r in (2, 3):
+                    for c in (4, 5, 6):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                            bag_bonuses[(r, c)] = (("weapon", "armor", "shield", "melee"), 2.0)
+                starter_specs = [
+                    (("wooden_sword", "knight_sword"), Coord(row=1, col=3)),
+                    (("wooden_buckler",), Coord(row=1, col=4)),
+                ]
         elif hero_key == "enoch":
             if live_start:
                 # Live 6x9 Enoch starts with exactly 10 cells: rows 2..3, cols 2..6.
@@ -655,59 +671,84 @@ class PersistentBoardTracker:
         lives: int | None = None,
         trophies: int | None = None,
         catalog: Catalog | None = None,
+        trust_live_mask: bool = False,
     ) -> dict[str, int]:
         """Reconcile a live vision observation with persistent multi-turn board state.
 
-        - Monotonically unions `unlocked_mask` (never shrinks on transient occlusion).
+        - When `trust_live_mask=True` and the live mask is a clean board reading (`10..48`
+          unlocked cells with center `(2, 4)` unlocked), syncs directly so mid-match resumes
+          and bag moves never carry phantom locked cells or miss newly added bags.
+        - Otherwise monotonically unions `unlocked_mask` (never shrinks on transient occlusion).
         - Preserves tracked items across turns while their cells remain occupied.
         - Removes tracked items whose cells have all cleared.
         - Adds newly recognized items from `observed_grid.placed_items`.
         """
         newly_unlocked = 0
         obs_rows = min(self.rows, len(observed_grid.unlocked_mask))
-        has_existing = any(any(row) for row in self.unlocked_mask)
-        cand_new: set[tuple[int, int]] = set()
-        for r in range(obs_rows):
-            obs_cols = min(self.cols, len(observed_grid.unlocked_mask[r]))
-            for c in range(obs_cols):
-                if observed_grid.unlocked_mask[r][c] and not self.unlocked_mask[r][c]:
-                    cand_new.add((r, c))
+        obs_cnt = sum(
+            1
+            for r in range(obs_rows)
+            for c in range(min(self.cols, len(observed_grid.unlocked_mask[r])))
+            if observed_grid.unlocked_mask[r][c]
+        )
+        anchor_ok = (
+            obs_rows > 2
+            and len(observed_grid.unlocked_mask[2]) > 4
+            and observed_grid.unlocked_mask[2][4]
+        )
+        if trust_live_mask and 10 <= obs_cnt <= 48 and anchor_ok:
+            prev_cnt = self.unlocked_cell_count()
+            synced = [[False for _ in range(self.cols)] for _ in range(self.rows)]
+            for r in range(obs_rows):
+                obs_cols = min(self.cols, len(observed_grid.unlocked_mask[r]))
+                for c in range(obs_cols):
+                    synced[r][c] = bool(observed_grid.unlocked_mask[r][c])
+            self.unlocked_mask = synced
+            newly_unlocked = max(0, obs_cnt - prev_cnt)
+        else:
+            has_existing = any(any(row) for row in self.unlocked_mask)
+            cand_new: set[tuple[int, int]] = set()
+            for r in range(obs_rows):
+                obs_cols = min(self.cols, len(observed_grid.unlocked_mask[r]))
+                for c in range(obs_cols):
+                    if observed_grid.unlocked_mask[r][c] and not self.unlocked_mask[r][c]:
+                        cand_new.add((r, c))
 
-        if cand_new:
-            if has_existing:
-                # Anti-poisoning guard: only union cells 4-connected to existing unlocked cells,
-                # and reject dark/transition/tooltip frames that falsely flip >6 cells at once.
-                connected_new: set[tuple[int, int]] = set()
-                frontier = [
-                    (r, c)
-                    for r in range(self.rows)
-                    for c in range(self.cols)
-                    if self.unlocked_mask[r][c]
-                ]
-                while frontier:
-                    cr, cc = frontier.pop()
-                    for dr, dc in (
-                        (-1, 0),
-                        (1, 0),
-                        (0, -1),
-                        (0, 1),
-                        (-1, -1),
-                        (-1, 1),
-                        (1, -1),
-                        (1, 1),
-                    ):
-                        nr, nc = cr + dr, cc + dc
-                        if (nr, nc) in cand_new and (nr, nc) not in connected_new:
-                            connected_new.add((nr, nc))
-                            frontier.append((nr, nc))
-                if 0 < len(connected_new) <= 8:
-                    for r, c in connected_new:
+            if cand_new:
+                if has_existing:
+                    # Anti-poisoning guard: only union cells 8-connected to existing unlocked cells,
+                    # and reject dark/transition/tooltip frames that falsely flip >8 cells at once.
+                    connected_new: set[tuple[int, int]] = set()
+                    frontier = [
+                        (r, c)
+                        for r in range(self.rows)
+                        for c in range(self.cols)
+                        if self.unlocked_mask[r][c]
+                    ]
+                    while frontier:
+                        cr, cc = frontier.pop()
+                        for dr, dc in (
+                            (-1, 0),
+                            (1, 0),
+                            (0, -1),
+                            (0, 1),
+                            (-1, -1),
+                            (-1, 1),
+                            (1, -1),
+                            (1, 1),
+                        ):
+                            nr, nc = cr + dr, cc + dc
+                            if (nr, nc) in cand_new and (nr, nc) not in connected_new:
+                                connected_new.add((nr, nc))
+                                frontier.append((nr, nc))
+                    if 0 < len(connected_new) <= 8:
+                        for r, c in connected_new:
+                            self.unlocked_mask[r][c] = True
+                        newly_unlocked = len(connected_new)
+                else:
+                    for r, c in cand_new:
                         self.unlocked_mask[r][c] = True
-                    newly_unlocked = len(connected_new)
-            else:
-                for r, c in cand_new:
-                    self.unlocked_mask[r][c] = True
-                newly_unlocked = len(cand_new)
+                    newly_unlocked = len(cand_new)
 
         for coord_key, bonus in observed_grid.bag_bonuses.items():
             self.bag_bonuses.setdefault(coord_key, bonus)

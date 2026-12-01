@@ -157,7 +157,7 @@ class MaaAdbController:
         tap_y: int = 1200,
         duration_ms: int = 350,
     ) -> bool:
-        """Hold item with contact=0, tap with contact=1 to rotate, then release."""
+        """Smoothly drag with contact=0, tap with contact=1 to rotate, settle, then release."""
         steps = rotation_steps % 4
         if steps == 0:
             return self.drag(x1, y1, x2, y2, duration_ms=duration_ms)
@@ -165,17 +165,25 @@ class MaaAdbController:
         ctrl = self.raw_controller
         if not ctrl.post_touch_down(int(x1), int(y1), contact=0).wait().succeeded:
             return False
-        if not ctrl.post_touch_move(int(x2), int(y2), contact=0).wait().succeeded:
-            ctrl.post_touch_up(contact=0).wait()
-            return False
+        time.sleep(0.08)
+        move_steps = 8
+        step_sleep = max(0.02, duration_ms / 1000.0 / move_steps)
+        for i in range(1, move_steps + 1):
+            nx = int(x1 + (x2 - x1) * i / move_steps)
+            ny = int(y1 + (y2 - y1) * i / move_steps)
+            if not ctrl.post_touch_move(nx, ny, contact=0).wait().succeeded:
+                ctrl.post_touch_up(contact=0).wait()
+                return False
+            time.sleep(step_sleep)
 
-        time.sleep(max(0.05, duration_ms / 1000.0 * 0.25))
+        time.sleep(0.08)
         for _ in range(steps):
             ctrl.post_touch_down(int(tap_x), int(tap_y), contact=1).wait()
-            time.sleep(0.04)
+            time.sleep(0.06)
             ctrl.post_touch_up(contact=1).wait()
-            time.sleep(0.04)
+            time.sleep(0.10)
 
+        time.sleep(0.15)
         return bool(ctrl.post_touch_up(contact=0).wait().succeeded)
 
     def start_app(self, intent: str) -> bool:
