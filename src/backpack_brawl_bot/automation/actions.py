@@ -239,6 +239,15 @@ def _find_storage_item_blobs(
         )
         est_width_cells = 1 if bw < 1.35 * cell_w else 2
         est_height_cells = 1 if bh < 1.35 * cell_h else 2
+        # Curved/L-shaped items (e.g. Banana, Tusk, Sickle) have hollow 2x2 bounding boxes
+        # (fill < 0.62) and fit into 1x2 pockets; don't over-constrain them to 2x2 squares.
+        if (
+            not is_likely_bag
+            and est_width_cells == 2
+            and est_height_cells == 2
+            and fill < 0.62
+        ):
+            est_width_cells = 1
         blobs.append(
             {
                 "x": px,
@@ -1177,7 +1186,7 @@ class BackpackShopTurnAction(CustomAction):
         for cell in untracked:
             if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= 2 for s in sampled):
                 sampled.append(cell)
-                if len(sampled) >= 4:
+                if len(sampled) >= 3:
                     break
 
         _PROTECTED_WORDS = (
@@ -1233,8 +1242,11 @@ class BackpackShopTurnAction(CustomAction):
             int(cal.resolution.height * 0.48),
         )
         sell_x, sell_y = _sell_drop_xy(cal)
+        scan_deadline = time.monotonic() + 4.5
 
         for cell in sampled:
+            if time.monotonic() >= scan_deadline:
+                break
             cx, cy = _cell_center(cal, cell)
             self._controller.click(cx, cy)
             time.sleep(0.15)
@@ -1986,6 +1998,7 @@ class BackpackShopTurnAction(CustomAction):
         cal: CalibrationConfig,
         executed_ops: list[dict[str, Any]],
         max_sells: int = 2,
+        deadline_ts: float | None = None,
     ) -> tuple[Any, GameState, int]:
         """Sell leftover Storage items into the calibrated Sell Box to earn gold."""
         if last_frame is None:
@@ -2041,6 +2054,8 @@ class BackpackShopTurnAction(CustomAction):
         )
 
         while sold < max_sells and attempts < max_sells + 5:
+            if deadline_ts is not None and time.monotonic() >= deadline_ts:
+                break
             blobs = _find_storage_item_blobs(last_frame, cal)
             # Prefer selling non-bag items; never sell a Storage bag while locked cells remain.
             sell_blobs = [
@@ -2293,7 +2308,9 @@ class BackpackShopTurnAction(CustomAction):
                         else:
                             current_state = refreshed
 
-        turn_deadline = time.monotonic() + 50.0 if self._settle_delay_s > 0 else float("inf")
+        init_gold = current_state.gold if current_state.gold is not None else 0
+        turn_budget_s = 60.0 if init_gold >= 25 else 50.0
+        turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
 
         # Rescue items and bags sitting in Storage before shopping (capped at 10s).
         pre_rescue_dl = (
@@ -2303,22 +2320,15 @@ class BackpackShopTurnAction(CustomAction):
             last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=pre_rescue_dl
         )
 
-        # Sell leftover Storage items ONLY when the board is nearly full (<= 2 empty cells)
-        # so usable gear is never dumped when bag space is available.
+        # Sell leftover Storage clutter ONLY when Storage is actually crowded (>= 5 blobs),
+        # capped at 5s so tooltip OCR never eats the shopping budget on rich turns.
         storage_sells = 0
         if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2 and last_frame is not None:
-            occ_post_rescue = (
-                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
-                if hasattr(self._recognizer, "detect_occupied_cells")
-                else set()
-            )
-            empty_post_rescue = _find_empty_unlocked_cells(
-                current_state.grid.unlocked_mask, occ_post_rescue
-            )
             rem_storage_blobs = _find_storage_item_blobs(last_frame, cal)
-            if len(empty_post_rescue) <= 2 or len(rem_storage_blobs) >= 5:
+            if len(rem_storage_blobs) >= 5:
+                sell_st_dl = min(turn_deadline, time.monotonic() + 5.0)
                 last_frame, current_state, storage_sells = self._sell_storage_sweep(
-                    last_frame, current_state, cal, executed_ops
+                    last_frame, current_state, cal, executed_ops, deadline_ts=sell_st_dl
                 )
                 sells += storage_sells
 
@@ -3490,7 +3500,12 @@ class BackpackShopTurnAction(CustomAction):
             >= 6
         ):
             last_frame, current_state, post_storage_sells = self._sell_storage_sweep(
-                last_frame, current_state, cal, executed_ops, max_sells=2
+                last_frame,
+                current_state,
+                cal,
+                executed_ops,
+                max_sells=2,
+                deadline_ts=time.monotonic() + 5.0,
             )
             sells += post_storage_sells
 

@@ -316,6 +316,10 @@ def score_ronan_offer(
     if round_num >= 10 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
         score -= 12.0
         reasons.append("late_econ_trap(-12)")
+    # Avoid low-tier stamina-hog starter weapons past R6 unless upgrading a craft recipe.
+    if round_num >= 6 and any(k in low for k in ("training blade", "wooden sword", "wooden club")):
+        score -= 14.0
+        reasons.append("late_starter_weapon(-14)")
 
     # Stamina guardrail: prioritize 2 real stamina weapons first; boost Epic/Legendary/Mythic carry weapons.
     weapon_cap = 2 if round_num <= 4 else 3
@@ -366,7 +370,7 @@ def score_ronan_offer(
         reasons.append("ronan_armor(+6)")
 
     if (
-        weapons_count >= 2
+        weapons_count >= 1
         and not is_bag
         and any(
             k in low
@@ -380,8 +384,9 @@ def score_ronan_offer(
             )
         )
     ):
-        score += 8.0
-        reasons.append("stamina_sustain(+8)")
+        stam_boost = 12.0 if ("banana" in low and weapons_count >= 2) else (8.0 if weapons_count >= 2 else 6.0)
+        score += stam_boost
+        reasons.append(f"stamina_sustain(+{stam_boost:.0f})")
 
     # Context-aware wiki synergy, dynamic stamina curve, and 391-recipe craft-path valuation.
     if board_item_ids is not None and not is_bag:

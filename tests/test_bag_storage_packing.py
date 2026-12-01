@@ -346,3 +346,15 @@ def test_sell_storage_sweep_tooltip_guard_protects_rare_weapons_and_sells_clutte
     drags = [g for g in ctrl.gesture_log if g["op"] == "drag"]
     assert len(drags) == 1
     assert drags[0]["x1"] > 400  # Sold right blob (Bow Tie), NEVER touched left blob (Knight's Sigil)!
+
+
+def test_find_storage_item_blobs_treats_curved_banana_as_1x2() -> None:
+    cal = _make_cal().scale_to(1600, 720)
+    frame = np.full((1600, 720, 3), (25, 22, 20), dtype=np.uint8)
+    # Draw an L-shaped / curved bright yellow Banana spanning 130x130 px (~2x2 bbox, fill < 0.50)
+    frame[1400:1530, 480:525] = (40, 220, 240)
+    frame[1485:1530, 480:610] = (40, 220, 240)
+    blobs = _find_storage_item_blobs(frame, cal)
+    assert blobs
+    assert blobs[0]["est_width_cells"] == 1
+    assert blobs[0]["est_height_cells"] == 2
