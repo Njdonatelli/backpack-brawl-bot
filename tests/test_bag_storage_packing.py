@@ -238,3 +238,48 @@ def test_sell_untracked_weak_board_cell_sells_rat_but_protects_shield_and_epic(m
     assert len(ops) == 1
     assert ops[0]["kind"] == "sell_visual_weak"
     assert ops[0]["name"] == "Rat"
+
+
+def test_late_carry_weapon_outscores_econ_chest_and_helmet_even_without_ocr_stamina() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    axe_tip = ItemTooltip(
+        name="Double Axe",
+        category="weapon",
+        rarity="epic",
+        is_bag=False,
+        stamina_cost=0.0,  # Simulate OCR missing stamina text
+        has_craft=False,
+    )
+    chest_tip = ItemTooltip(
+        name="Treasure Chest",
+        category="accessory",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc_axe, _ = score_ronan_offer(
+        tooltip=axe_tip,
+        item_id="double_axe",
+        cost=9,
+        on_sale=False,
+        round_num=13,
+        unlocked_cells=42,
+        weapons_count=2,
+        empty_cells=4,
+    )
+    sc_chest, _ = score_ronan_offer(
+        tooltip=chest_tip,
+        item_id="treasure_chest",
+        cost=7,
+        on_sale=False,
+        round_num=13,
+        unlocked_cells=42,
+        weapons_count=2,
+        empty_cells=4,
+    )
+    assert sc_axe > 35.0
+    assert sc_chest < 0.0
+    assert sc_axe > sc_chest + 30.0

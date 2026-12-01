@@ -34,6 +34,9 @@ _TIER_S = (
     "abraxas",
     "bloodletter",
     "fanged axe",
+    "double axe",
+    "battle axe",
+    "great axe",
     "hooked blade",
     "wing clipper",
     "wingclipper",
@@ -309,14 +312,24 @@ def score_ronan_offer(
     if any(k in low for k in ("health potion", "healing potion")):
         score -= 6.0
         reasons.append("ronan_hp_pot_late(-6)")
+    # Late-game pure economy items cannot pay back their gold + board space past R10.
+    if round_num >= 10 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
+        score -= 12.0
+        reasons.append("late_econ_trap(-12)")
 
-    # Stamina guardrail: prioritize 2 real stamina weapons first; cap at 3 stamina weapons to prevent OoS.
+    # Stamina guardrail: prioritize 2 real stamina weapons first; boost Epic/Legendary/Mythic carry weapons.
     weapon_cap = 2 if round_num <= 4 else 3
     is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
+    is_carry_weapon = (
+        category == "weapon"
+        and not is_off_class
+        and not is_junk
+        and rarity in ("epic", "legendary", "mythic")
+    )
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
-    elif is_stamina_weapon and is_high_tier and weapons_count < 4:
+    elif (is_stamina_weapon or is_carry_weapon) and is_high_tier and weapons_count < 4:
         score += 20.0
         reasons.append("high_tier_weapon(+20)")
     elif is_stamina_weapon and weapons_count < weapon_cap and round_num >= 4:
@@ -332,6 +345,10 @@ def score_ronan_offer(
     elif not is_bag and stamina_cost == 0.0 and weapons_count >= 2:
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
+
+    if is_carry_weapon and round_num >= 6 and weapons_count < 4:
+        score += 10.0
+        reasons.append("late_carry_weapon(+10)")
 
     if (
         round_num >= 2
@@ -355,11 +372,11 @@ def score_ronan_offer(
             k in low
             for k in (
                 "banana",
-                "apple",
                 "stamina",
                 "tenacity",
                 "wrath potion",
                 "heavenly skull",
+                "golden eggnog",
             )
         )
     ):

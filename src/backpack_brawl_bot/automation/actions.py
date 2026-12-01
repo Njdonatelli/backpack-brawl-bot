@@ -1224,6 +1224,9 @@ class BackpackShopTurnAction(CustomAction):
             "apple",
             "flytrap",
             "nightshade",
+            "leaf",
+            "feather",
+            "jellybeans",
         )
         dismiss_xy = (
             int(cal.resolution.width * 0.46),
@@ -1252,7 +1255,11 @@ class BackpackShopTurnAction(CustomAction):
                 continue
 
             is_known_junk = any(jw in low_name for jw in _JUNK_BOARD_WORDS) or (
-                round_num >= 9 and any(w in low_name for w in ("wooden sword", "dagger", "cactus", "whetstone"))
+                round_num >= 9
+                and any(
+                    w in low_name
+                    for w in ("wooden sword", "dagger", "cactus", "whetstone", "treasure chest")
+                )
             )
             is_sellable_tier = tip.rarity.lower() == "common" or (
                 round_num >= 9
@@ -2953,7 +2960,14 @@ class BackpackShopTurnAction(CustomAction):
                             elif (
                                 last_frame is not None
                                 and self._settle_delay_s > 0
-                                and len(empty_cells) <= 2
+                                and (
+                                    len(empty_cells) <= 2
+                                    or (
+                                        fit_targets is not None
+                                        and not fit_targets
+                                        and len(empty_cells) <= 6
+                                    )
+                                )
                                 and time.monotonic() < turn_deadline - 12.0
                             ):
                                 sold_vis, last_frame = self._sell_untracked_weak_board_cell(
