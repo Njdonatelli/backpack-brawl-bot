@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from backpack_brawl_bot.solver.synergy import (
+    detect_build_arc,
+    evaluate_stamina_curve,
+    score_arc_and_wiki_synergy,
+    score_craft_path,
+)
 from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+if TYPE_CHECKING:
+    from backpack_brawl_bot.models.catalog import Catalog
 
 _TIER_S = (
     "whetstone",
@@ -183,8 +194,16 @@ def score_ronan_offer(
     unlocked_cells: int,
     weapons_count: int,
     empty_cells: int,
+    *,
+    board_item_ids: list[str] | set[str] | None = None,
+    catalog: Catalog | None = None,
+    hero_stamina_regen: float = 1.05,
+    target_bag_cells: int = 38,
+    bag_priority_until_round: int = 8,
+    max_stamina_ratio: float = 1.25,
+    stamina_overdraft_penalty: float = 8.0,
 ) -> tuple[float, str]:
-    """Score a shop offer for Ronan, enforcing bag priority and stamina caps."""
+    """Score a shop offer for Ronan using bag/stamina guards, wiki synergy, and craft paths."""
     label = (tooltip.name if tooltip is not None else None) or item_id or "unknown"
     low = label.lower()
     if any(ord(ch) > 127 for ch in label):
@@ -203,10 +222,15 @@ def score_ronan_offer(
     reasons: list[str] = []
 
     if is_bag:
-        # Stop buying bags by R8 or 38+ cells: avoids late Storage-bag board explosions and saves gold for weapons.
-        if round_num >= 8 or unlocked_cells >= 38 or (unlocked_cells >= 32 and empty_cells >= 8):
+        # Stop buying bags past target_bag_cells or bag_priority_until_round to prevent Storage-bag explosions.
+        soft_bag_cap = max(28, target_bag_cells - 6)
+        if (
+            round_num >= bag_priority_until_round
+            or unlocked_cells >= target_bag_cells
+            or (unlocked_cells >= soft_bag_cap and empty_cells >= 8)
+        ):
             return -15.0, f"{label} ({cost}g): enough_bag_space(-15)"
-        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < 30) else 12.0
+        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < min(30, target_bag_cells - 6)) else 12.0
         score += bag_bonus
         reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
@@ -289,6 +313,45 @@ def score_ronan_offer(
     ):
         score += 5.0
         reasons.append("ronan_defense(+5)")
+
+    # Context-aware wiki synergy, dynamic stamina curve, and 391-recipe craft-path valuation.
+    if board_item_ids is not None and not is_bag:
+        resolved_key = item_id or low.replace(" ", "_").replace("'", "_")
+        arc_summary = detect_build_arc(
+            board_item_ids,
+            catalog=catalog,
+            hero_stamina_regen=hero_stamina_regen,
+            round_num=round_num,
+        )
+        syn_delta, syn_reasons = score_arc_and_wiki_synergy(
+            resolved_key, label, arc_summary, catalog=catalog
+        )
+        if syn_delta != 0.0:
+            score += syn_delta
+            reasons.extend(syn_reasons)
+
+        cat_it = catalog.items.get(resolved_key) if catalog is not None else None
+        eff_cd = float(cat_it.cooldown) if cat_it is not None and cat_it.cooldown > 0 else 2.2
+        stam_delta, stam_reason = evaluate_stamina_curve(
+            offer_stamina_cost=stamina_cost,
+            offer_cooldown=eff_cd,
+            offer_label=label,
+            arc_summary=arc_summary,
+            max_stamina_ratio=max_stamina_ratio,
+            overdraft_penalty=stamina_overdraft_penalty,
+            weapons_count=weapons_count,
+        )
+        if stam_delta != 0.0 and stam_reason is not None:
+            score += stam_delta
+            reasons.append(stam_reason)
+
+        if catalog is not None:
+            cpath = score_craft_path(
+                resolved_key, set(board_item_ids), catalog, hero="ronan"
+            )
+            if cpath.score_delta > 0.0:
+                score += cpath.score_delta
+                reasons.append(cpath.reason)
 
     net = score - float(cost) * 0.9
     return net, f"{label} ({cost}g): " + (", ".join(reasons) if reasons else "base")

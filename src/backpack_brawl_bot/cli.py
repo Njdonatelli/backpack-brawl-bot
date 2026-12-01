@@ -471,6 +471,44 @@ def replay(
         typer.echo(f"Wrote replay report to {json_out}")
 
 
+@app.command(name="calibrate-sim")
+def calibrate_sim(
+    hero: Annotated[str, typer.Option("--hero", help="Hero to calibrate from live runs.")] = "ronan",
+    rank: Annotated[str, typer.Option("--rank", help="Rank tier for live-noise sim validation.")] = "silver",
+    matches: Annotated[int, typer.Option("--matches", help="Number of validation matches per sim condition.")] = 12,
+    runs_dir: Annotated[Path, typer.Option("--runs-dir", help="Directory containing live run_*.jsonl logs.")] = Path("runs"),
+    include_active: Annotated[bool, typer.Option("--include-active", help="Also include recently modified active logs.")] = False,
+) -> None:
+    """Mine live runs into calibration feedback JSON and validate strategy under live placement noise."""
+    from backpack_brawl_bot.sim.telemetry import run_closed_loop_calibration
+
+    res = run_closed_loop_calibration(
+        runs_dir=runs_dir,
+        hero=hero,
+        rank=rank,
+        n_matches=matches,
+        include_active=include_active,
+    )
+    fb = res["feedback"]
+    clean = res["sim_clean"]
+    noisy = res["sim_live_noise"]
+    typer.echo(
+        f"Live Telemetry ({hero}): runs={fb['runs_analyzed']} shops={fb['shop_turns']} "
+        f"battles={fb['battles_observed']} round_wr={fb['live_round_win_rate'] * 100:.1f}% "
+        f"bounce_rate={fb['live_placement_failure_rate'] * 100:.1f}% "
+        f"cell_util={fb['avg_cell_utilization'] * 100:.1f}% "
+        f"item_deltas={len(fb['item_score_deltas'])}"
+    )
+    typer.echo(
+        f"Sim Clean ({rank}): wr={clean['match_win_rate'] * 100:.1f}% | "
+        f"avg_trophies={clean['avg_trophies']:.2f}"
+    )
+    typer.echo(
+        f"Sim Live-Noise ({noisy['live_placement_failure_rate'] * 100:.1f}% bounce): "
+        f"wr={noisy['match_win_rate'] * 100:.1f}% | avg_trophies={noisy['avg_trophies']:.2f}"
+    )
+
+
 @app.command()
 def serve(
     host: Annotated[str, typer.Option("--host", help="Bind host address.")] = "127.0.0.1",

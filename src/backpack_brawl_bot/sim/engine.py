@@ -50,6 +50,7 @@ class StrategyConfig(BaseModel):
     reroll_cost: int = 2
     target_trophies: int = 15
     max_rounds: int = 25
+    live_placement_failure_rate: float = 0.0
 
 
 class RoundTrace(BaseModel):
@@ -742,7 +743,13 @@ class VirtualMatchEngine:
                             cost=cost,
                             catalog=self.catalog,
                         )
-                        self._pack_storage_into_free_cells(tracker)
+                        # Optional live-noise modeling: simulate Storage bounce-out at calibrated rate.
+                        bounced = (
+                            strat.live_placement_failure_rate > 0.0
+                            and rng.random() < strat.live_placement_failure_rate
+                        )
+                        if not bounced:
+                            self._pack_storage_into_free_cells(tracker)
                         bought_any = True
                         owned_ids.add(offer.item_id)
                         owned_tags.update(t.lower() for t in item_def.tags)

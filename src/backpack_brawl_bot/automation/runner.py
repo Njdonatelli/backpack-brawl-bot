@@ -967,6 +967,18 @@ class BotRunner:
                 "gestures_count": gestures,
             },
         )
+        if poll_delay_s > 0 and matches > 0:
+            try:
+                from backpack_brawl_bot.sim.telemetry import calibrate_from_live_runs
+
+                calibrate_from_live_runs(
+                    runs_dir=self._runs_dir, hero=hero, include_active=True
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._append_jsonl(
+                    log_path,
+                    {"event": "calibration_refresh_error", "error": str(exc)},
+                )
         return RunReport(
             mode="live",
             log_path=log_path,

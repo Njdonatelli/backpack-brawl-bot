@@ -1,0 +1,349 @@
+{
+  "generated_at": "2026-12-01T07:25:17.256580+00:00",
+  "hero": "ronan",
+  "runs_analyzed": 99,
+  "shop_turns": 539,
+  "battles_observed": 427,
+  "live_round_win_rate": 0.5199,
+  "avg_cell_utilization": 0.5444,
+  "avg_stamina_utilization": 0.8619,
+  "live_placement_failure_rate": 0.0445,
+  "shop_drought_rate": 0.18,
+  "planned_craft_turn_rate": 0.4119,
+  "item_score_deltas": {
+    "amethyst_pendant": -0.53,
+    "apple": -1.05,
+    "armor_kit": -1.17,
+    "bronze_bar": -1.56,
+    "broom": 0.96,
+    "brown_rat": -0.52,
+    "burning_water": 0.86,
+    "death_essence": 0.59,
+    "knight_s_aegis": -1.24,
+    "leather_boots": -0.75,
+    "longing_begonia": -0.52,
+    "night_dahlia": 0.52,
+    "nightshade": 0.68,
+    "paring_knife": -0.83,
+    "poison_apple": -0.62,
+    "sash": -1.1,
+    "stinkbug": 0.73,
+    "tender_sausage": -0.53,
+    "torch": 0.62,
+    "treasure_chest": 0.5,
+    "weathered_skull": 0.86,
+    "werewolf_paw": -1.41,
+    "wooden_stick": -1.41,
+    "wooden_sword": 0.56
+  },
+  "item_stats": {
+    "amethyst_pendant": {
+      "samples": 6,
+      "win_rate": 0.3333
+    },
+    "apple": {
+      "samples": 75,
+      "win_rate": 0.3333
+    },
+    "armor_kit": {
+      "samples": 22,
+      "win_rate": 0.3182
+    },
+    "axe_of_abraxas": {
+      "samples": 2,
+      "win_rate": 0.5
+    },
+    "banana": {
+      "samples": 192,
+      "win_rate": 0.4635
+    },
+    "banana_shaped_present": {
+      "samples": 8,
+      "win_rate": 0.5
+    },
+    "berserker_helmet": {
+      "samples": 3,
+      "win_rate": 0.3333
+    },
+    "bloodletter": {
+      "samples": 4,
+      "win_rate": 0.5
+    },
+    "bronze_bar": {
+      "samples": 26,
+      "win_rate": 0.2692
+    },
+    "broom": {
+      "samples": 77,
+      "win_rate": 0.5844
+    },
+    "brown_rat": {
+      "samples": 20,
+      "win_rate": 0.4
+    },
+    "burning_water": {
+      "samples": 8,
+      "win_rate": 0.625
+    },
+    "cactus": {
+      "samples": 138,
+      "win_rate": 0.4565
+    },
+    "carp": {
+      "samples": 3,
+      "win_rate": 0.3333
+    },
+    "cauldron": {
+      "samples": 18,
+      "win_rate": 0.4444
+    },
+    "cave_bat": {
+      "samples": 3,
+      "win_rate": 0.3333
+    },
+    "coconut": {
+      "samples": 14,
+      "win_rate": 0.4286
+    },
+    "dagger": {
+      "samples": 87,
+      "win_rate": 0.4598
+    },
+    "death_essence": {
+      "samples": 13,
+      "win_rate": 0.5385
+    },
+    "donut": {
+      "samples": 1,
+      "win_rate": 0.0
+    },
+    "dusty_book": {
+      "samples": 1,
+      "win_rate": 0.0
+    },
+    "fanged_axe": {
+      "samples": 138,
+      "win_rate": 0.5145
+    },
+    "fisherman_s_hook": {
+      "samples": 2,
+      "win_rate": 0.5
+    },
+    "fishing_harpoon": {
+      "samples": 1,
+      "win_rate": 0.0
+    },
+    "fly_agaric": {
+      "samples": 22,
+      "win_rate": 0.5
+    },
+    "frost_emblem": {
+      "samples": 3,
+      "win_rate": 0.3333
+    },
+    "frozen_stick": {
+      "samples": 2,
+      "win_rate": 1.0
+    },
+    "ginseng_root": {
+      "samples": 29,
+      "win_rate": 0.4828
+    },
+    "gloves_of_power": {
+      "samples": 8,
+      "win_rate": 0.5
+    },
+    "golden_egg": {
+      "samples": 2,
+      "win_rate": 0.0
+    },
+    "golden_tail": {
+      "samples": 3,
+      "win_rate": 0.0
+    },
+    "holy_essence": {
+      "samples": 10,
+      "win_rate": 0.5
+    },
+    "hooked_blade": {
+      "samples": 20,
+      "win_rate": 0.5
+    },
+    "icicle_shard": {
+      "samples": 2,
+      "win_rate": 1.0
+    },
+    "iron_bar": {
+      "samples": 189,
+      "win_rate": 0.4762
+    },
+    "jagged_blade": {
+      "samples": 108,
+      "win_rate": 0.4259
+    },
+    "knight_s_aegis": {
+      "samples": 4,
+      "win_rate": 0.0
+    },
+    "leather_armor": {
+      "samples": 50,
+      "win_rate": 0.48
+    },
+    "leather_boots": {
+      "samples": 62,
+      "win_rate": 0.371
+    },
+    "leather_cloak": {
+      "samples": 56,
+      "win_rate": 0.4464
+    },
+    "longing_begonia": {
+      "samples": 15,
+      "win_rate": 0.4
+    },
+    "lucky_clover": {
+      "samples": 167,
+      "win_rate": 0.479
+    },
+    "magic_essence": {
+      "samples": 3,
+      "win_rate": 0.6667
+    },
+    "mild_cheese": {
+      "samples": 11,
+      "win_rate": 0.4545
+    },
+    "night_dahlia": {
+      "samples": 17,
+      "win_rate": 0.5294
+    },
+    "nightshade": {
+      "samples": 51,
+      "win_rate": 0.549
+    },
+    "paring_knife": {
+      "samples": 7,
+      "win_rate": 0.2857
+    },
+    "pitahaya": {
+      "samples": 2,
+      "win_rate": 0.0
+    },
+    "poison_apple": {
+      "samples": 75,
+      "win_rate": 0.3867
+    },
+    "potato": {
+      "samples": 5,
+      "win_rate": 0.4
+    },
+    "rock": {
+      "samples": 2,
+      "win_rate": 0.5
+    },
+    "rune_of_r_lyeh": {
+      "samples": 2,
+      "win_rate": 0.5
+    },
+    "sash": {
+      "samples": 10,
+      "win_rate": 0.3
+    },
+    "serpent_s_tongue": {
+      "samples": 5,
+      "win_rate": 0.4
+    },
+    "skull_cap": {
+      "samples": 17,
+      "win_rate": 0.4706
+    },
+    "stinkbug": {
+      "samples": 18,
+      "win_rate": 0.5556
+    },
+    "succulent": {
+      "samples": 2,
+      "win_rate": 0.5
+    },
+    "tender_sausage": {
+      "samples": 6,
+      "win_rate": 0.3333
+    },
+    "throwing_hatchet": {
+      "samples": 4,
+      "win_rate": 0.5
+    },
+    "torch": {
+      "samples": 59,
+      "win_rate": 0.5424
+    },
+    "tournament_lance": {
+      "samples": 48,
+      "win_rate": 0.4375
+    },
+    "training_blade": {
+      "samples": 160,
+      "win_rate": 0.5125
+    },
+    "traveler_s_hat": {
+      "samples": 102,
+      "win_rate": 0.4804
+    },
+    "treasure_chest": {
+      "samples": 7,
+      "win_rate": 0.5714
+    },
+    "tusk": {
+      "samples": 39,
+      "win_rate": 0.4615
+    },
+    "water_potion": {
+      "samples": 59,
+      "win_rate": 0.4915
+    },
+    "watermelon": {
+      "samples": 40,
+      "win_rate": 0.475
+    },
+    "weathered_skull": {
+      "samples": 8,
+      "win_rate": 0.625
+    },
+    "werewolf_paw": {
+      "samples": 11,
+      "win_rate": 0.2727
+    },
+    "whetstone": {
+      "samples": 48,
+      "win_rate": 0.4375
+    },
+    "wild_rose": {
+      "samples": 8,
+      "win_rate": 0.375
+    },
+    "wing_clipper": {
+      "samples": 3,
+      "win_rate": 0.3333
+    },
+    "wooden_buckler": {
+      "samples": 173,
+      "win_rate": 0.4566
+    },
+    "wooden_club": {
+      "samples": 5,
+      "win_rate": 0.4
+    },
+    "wooden_stick": {
+      "samples": 11,
+      "win_rate": 0.2727
+    },
+    "wooden_sword": {
+      "samples": 103,
+      "win_rate": 0.534
+    },
+    "woodsman_s_axe": {
+      "samples": 5,
+      "win_rate": 0.6
+    }
+  }
+}

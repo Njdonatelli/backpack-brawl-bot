@@ -40,6 +40,8 @@ hud_rois:
 buttons:
   play_ranked: {x: 265, y: 1445, width: 550, height: 200}
   fight: {x: 710, y: 60, width: 325, height: 105}
+  crafting_hammer: {x: 690, y: 1085, width: 110, height: 110}
+  banish: {x: 815, y: 1085, width: 110, height: 110}
   reroll: {x: 940, y: 1085, width: 110, height: 110}
   next_round: {x: 340, y: 1960, width: 400, height: 145}
   continue: {x: 340, y: 1960, width: 400, height: 145}

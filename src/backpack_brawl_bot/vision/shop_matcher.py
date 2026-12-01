@@ -61,11 +61,15 @@ class ShopMatcher:
         scales: tuple[float, ...] = (0.45, 0.55, 0.65, 0.75, 0.85),
         coarse_size: int = 28,
         top_k: int = 12,
+        allowed_ids: set[str] | frozenset[str] | None = None,
     ) -> None:
         self.confidence_threshold = confidence_threshold
         self.scales = scales
         self.coarse_size = coarse_size
         self.top_k = top_k
+        self._allowed_ids: frozenset[str] | None = (
+            frozenset(allowed_ids) if allowed_ids is not None else None
+        )
 
         repo_root = Path(__file__).resolve().parents[3]
         self.template_dir = template_dir or (repo_root / "assets" / "templates" / "items_wiki")
@@ -81,6 +85,8 @@ class ShopMatcher:
             return []
         prepared: list[_PreparedTemplate] = []
         for path in sorted(directory.glob("*.png")):
+            if self._allowed_ids is not None and path.stem not in self._allowed_ids:
+                continue
             raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
             gray = _tight_crop_gray(raw)
             if gray is None or gray.shape[0] < 8 or gray.shape[1] < 8:
