@@ -259,7 +259,10 @@ class PersistentBoardTracker:
                 for r in (2, 3):
                     for c in (4, 5, 6):
                         if r < rows and c < cols:
-                            bag_bonuses[(r, c)] = (("weapon", "armor", "shield", "melee"), 2.0)
+                            bag_bonuses[(r, c)] = (
+                                ("weapon", "armor", "shield", "melee", "plant", "cactus"),
+                                2.0,
+                            )
                 starter_specs = [
                     (("training_blade", "dagger", "wooden_sword"), Coord(row=2, col=4)),
                     (("cactus", "wooden_buckler"), Coord(row=3, col=5)),
@@ -270,7 +273,10 @@ class PersistentBoardTracker:
                     for c in (4, 5, 6):
                         if r < rows and c < cols:
                             mask[r][c] = True
-                            bag_bonuses[(r, c)] = (("weapon", "armor", "shield", "melee"), 2.0)
+                            bag_bonuses[(r, c)] = (
+                                ("weapon", "armor", "shield", "melee", "plant", "cactus"),
+                                2.0,
+                            )
                 starter_specs = [
                     (("wooden_sword", "knight_sword"), Coord(row=1, col=3)),
                     (("wooden_buckler",), Coord(row=1, col=4)),

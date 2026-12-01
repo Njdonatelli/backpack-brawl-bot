@@ -51,7 +51,23 @@ _ARC_AFFINITIES: dict[str, dict[str, float]] = {
     },
 }
 
-_STAMINA_SUPPLY_KEYWORDS = ("banana", "apple", "stamina", "heroic potion", "eggnog")
+_STAMINA_SUPPLY_KEYWORDS = (
+    "banana",
+    "apple",
+    "stamina",
+    "tenacity",
+    "wrath potion",
+    "heroic potion",
+    "heavenly skull",
+    "eggnog",
+)
+_BELT_IDS = ("vanguard_belt", "potion_belt")
+_STAMINA_POTION_IDS = (
+    "stamina_potion",
+    "tenacity_potion",
+    "wrath_potion",
+    "heroic_potion",
+)
 
 
 @dataclass(frozen=True)
@@ -90,6 +106,16 @@ def detect_build_arc(
     extra_regen = 0.0
     armor_items = 0
     weapon_items = 0
+    board_lower = [iid.lower() for iid in board_item_ids]
+    has_belt = any(b in iid or "belt" in iid for iid in board_lower for b in _BELT_IDS)
+    has_stam_pot = any(p in iid for iid in board_lower for p in _STAMINA_POTION_IDS)
+    if has_belt and has_stam_pot:
+        # Belted Stamina/Tenacity Potion provides 5 charges, covering heavy endgame weapon lines.
+        extra_regen += 0.85
+    elif has_stam_pot:
+        extra_regen += 0.25
+    if any("heavenly_skull" in iid for iid in board_lower):
+        extra_regen += 0.35
 
     for item_id in board_item_ids:
         buffs, debuffs = lookup_item_buffs_debuffs(item_id)
@@ -165,6 +191,17 @@ def score_arc_and_wiki_synergy(
 
     if is_season_2_present(item_id) or is_season_2_present(label):
         return -12.0, ["season2_present(-12)"]
+
+    # Speed Essence starred on Shields procs Haste on every block.
+    if (
+        "speed_essence" in item_id.lower() or "speed essence" in label.lower()
+    ) and (
+        arc_summary.buff_counts.get("armor", 0) > 0
+        or arc_summary.buff_counts.get("shield", 0) > 0
+        or arc_summary.buff_counts.get("thorns", 0) > 0
+    ):
+        delta += 4.5
+        reasons.append("speed_essence_shield(+4.5)")
 
     buffs, debuffs = lookup_item_buffs_debuffs(item_id)
     if not buffs and not debuffs and label:

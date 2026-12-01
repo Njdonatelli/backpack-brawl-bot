@@ -89,7 +89,8 @@ def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
     )
     assert wand_sc < 0
 
-    # Broom is always avoided (even R1), while real stamina weapons beat bags when weapons_count < 2.
+    # R1-R2 Broom is welcomed (Double Broom -> Shovel opener), while R4+ Broom is rejected;
+    # real stamina weapons still beat bags when weapons_count < 2.
     broom_tip = ItemTooltip(
         name="Broom",
         category="weapon",
@@ -98,11 +99,16 @@ def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
         stamina_cost=1.0,
         has_craft=False,
     )
-    broom_sc, _ = score_ronan_offer(
+    broom_r1_sc, _ = score_ronan_offer(
         broom_tip, "broom", cost=3, on_sale=False, round_num=1,
         unlocked_cells=16, weapons_count=1, empty_cells=4,
     )
-    assert broom_sc < 0
+    assert broom_r1_sc > 0
+    broom_late_sc, _ = score_ronan_offer(
+        broom_tip, "broom", cost=3, on_sale=False, round_num=4,
+        unlocked_cells=28, weapons_count=2, empty_cells=4,
+    )
+    assert broom_late_sc < 0
     assert ok_sc > bag_sc
 
     # Hooked Blade must NOT be rejected by fisherman's hook junk filter.
@@ -309,3 +315,105 @@ def test_sell_storage_sweep_sells_items_and_updates_gold() -> None:
     assert ops[0]["kind"] == "sell_storage"
     assert len(ctrl.gesture_log) == 1
     assert ctrl.gesture_log[0]["op"] == "drag"
+
+
+def test_rarecroqs_ronan_upgrades() -> None:
+    """Verify RareCroqs 15-0 Ronan learnings: unblocked items, boons, belted stamina, Hero Bag, hammer gate."""
+    import numpy as np
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.automation.controller import DryRunController
+    from backpack_brawl_bot.models import load_full_catalog
+    from backpack_brawl_bot.solver.placement import PlacementSolver
+    from backpack_brawl_bot.solver.synergy import detect_build_arc
+    from backpack_brawl_bot.state import PersistentBoardTracker
+    from backpack_brawl_bot.vision import BoardRecognizer, TemplateLibrary
+
+    cat = load_full_catalog()
+
+    # 1. Previously rejected winning items now score positively
+    wc_tip = ItemTooltip(
+        name="Wing Clipper", category="weapon", rarity="epic", is_bag=False, stamina_cost=1.0, has_craft=False
+    )
+    wc_sc, _ = score_ronan_offer(
+        wc_tip, "wing_clipper", cost=11, on_sale=False, round_num=10,
+        unlocked_cells=36, weapons_count=2, empty_cells=6,
+        board_item_ids=["vanguard_belt", "stamina_potion", "knight_s_aegis"], catalog=cat,
+    )
+    assert wc_sc > 10.0
+
+    wp_tip = ItemTooltip(
+        name="Water Potion", category="potion", rarity="common", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    wp_sc, _ = score_ronan_offer(
+        wp_tip, "water_potion", cost=3, on_sale=False, round_num=3,
+        unlocked_cells=20, weapons_count=2, empty_cells=6,
+    )
+    assert wp_sc > 10.0
+
+    se_tip = ItemTooltip(
+        name="Speed Essence", category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    se_sc, se_rsn = score_ronan_offer(
+        se_tip, "speed_essence", cost=8, on_sale=False, round_num=8,
+        unlocked_cells=32, weapons_count=2, empty_cells=6,
+        board_item_ids=["knight_s_aegis", "cactus"], catalog=cat,
+    )
+    assert se_sc > 10.0
+    assert "speed_essence_shield" in se_rsn
+
+    hp_tip = ItemTooltip(
+        name="Health Potion", category="potion", rarity="uncommon", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    sp_tip = ItemTooltip(
+        name="Stamina Potion", category="potion", rarity="uncommon", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    hp_sc, _ = score_ronan_offer(
+        hp_tip, "health_potion", cost=4, on_sale=False, round_num=5,
+        unlocked_cells=28, weapons_count=2, empty_cells=6,
+    )
+    sp_sc, _ = score_ronan_offer(
+        sp_tip, "stamina_potion", cost=4, on_sale=False, round_num=5,
+        unlocked_cells=28, weapons_count=2, empty_cells=6,
+    )
+    assert sp_sc > hp_sc + 12.0
+
+    # 2. Boon scoring prefers Spirit of Heistmas & Sticky Fingers over traps
+    assert score_ronan_boon("The Spirit of Heistmas") > score_ronan_boon("Gambler's Fortitude")
+    assert score_ronan_boon("Sticky Fingers") > score_ronan_boon("Wrap It Up")
+
+    # 3. Belted Stamina Potion + Heavenly Skull boosts effective stamina regen
+    arc_plain = detect_build_arc(["wooden_sword", "cactus"], catalog=cat, round_num=8)
+    arc_belted = detect_build_arc(
+        ["wooden_sword", "vanguard_belt", "tenacity_potion", "heavenly_skull"], catalog=cat, round_num=8
+    )
+    assert arc_belted.effective_stamina_regen >= arc_plain.effective_stamina_regen + 1.1
+
+    # 4. Ronan Hero Bag pulls Cactus inside Hero Bag cells (rows 2..3, cols 4..6)
+    tracker = PersistentBoardTracker.for_hero("ronan", cat, live_start=True)
+    grid = tracker.to_game_state().grid
+    grid.placed_items.clear()
+    grid.storage_items = ["cactus"]
+    sol = PlacementSolver().solve(grid, cat)
+    assert len(sol.placements) == 1
+    assert (sol.placements[0].origin.row, sol.placements[0].origin.col) in grid.bag_bonuses
+
+    # 5. Crafting Hammer saves 5g when lives >= 4 before R13
+    cal = load_calibration()
+    lit_frame = np.full((2400, 1080, 3), 85, dtype=np.uint8)
+    roi = cal.buttons["crafting_hammer"]
+    lit_frame[roi.y : roi.y + roi.height, roi.x : roi.x + roi.width] = (20, 165, 245)
+    ctrl = DryRunController(frames=[lit_frame])
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), catalog=cat)
+    action = BackpackShopTurnAction(
+        recognizer=rec, catalog=cat, calibration=cal, controller=ctrl, settle_delay_s=0.0, hero="ronan"
+    )
+    ops: list[dict[str, object]] = []
+    ok_hi, cost_hi = action._try_use_crafting_hammer(
+        lit_frame, cal, gold=10, round_num=7, lives=5, has_planned_craft=True, executed_ops=ops
+    )
+    assert ok_hi is False and cost_hi == 0
+    ok_lo, cost_lo = action._try_use_crafting_hammer(
+        lit_frame, cal, gold=10, round_num=7, lives=3, has_planned_craft=True, executed_ops=ops
+    )
+    assert ok_lo is True and cost_lo == 5

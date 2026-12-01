@@ -35,6 +35,9 @@ _TIER_S = (
     "bloodletter",
     "fanged axe",
     "hooked blade",
+    "wing clipper",
+    "wingclipper",
+    "shovel",
     "tournament lance",
     "armor kit",
     "spiked shield",
@@ -43,17 +46,28 @@ _TIER_S = (
     "thornwall",
     "unbreakable wall",
     "spinegrowth",
+    "sniper's monocle",
+    "winged thorns",
+    "knight's blessing",
     "tower shield",
     "plate armor",
     "platemail",
     "scalemail",
     "chainmail",
     "bolstered helmet",
+    "iron helmet",
+    "mandalorian",
     "vanguard belt",
+    "potion belt",
+    "speed essence",
+    "heavenly skull",
     "cactrio",
     "tusk",
     "cactus",
     "stamina potion",
+    "tenacity potion",
+    "potion of botulinum",
+    "wrath potion",
     "heroic potion",
     "golden eggnog",
     "indomitable snowman",
@@ -79,7 +93,8 @@ _TIER_A = (
     "dagger",
     "apple",
     "herb",
-    "health potion",
+    "water potion",
+    "poison potion",
     "ruby",
     "emerald",
     "topaz",
@@ -104,18 +119,15 @@ _AVOID_ALWAYS = (
     "dusty book",
     "book",
     "mana orb",
-    "broom",
-    "essence",
-    "nightshade",
+    "mana essence",
+    "frost essence",
+    "fire essence",
+    "poison essence",
     "cave bat",
     "werewolf",
-    "water potion",
-    "water potlon",
-    "water fotlon",
 )
-_AVOID_LATE = ("wooden stick", "torch")
+_AVOID_LATE = ("wooden stick", "torch", "broom", "rock")
 _JUNK_ITEMS = (
-    "rock",
     "pebble",
     "coal",
     "fisherman",
@@ -125,7 +137,6 @@ _JUNK_ITEMS = (
     "night dahlia",
     "longing begonia",
     "wild rose",
-    "sausage",
     "cheese",
     "carp",
     "fish",
@@ -142,7 +153,6 @@ _JUNK_ITEMS = (
     "sash",
     "paring knife",
     "fly agaric",
-    "weathered skull",
     "lava rock",
     "traveler's hat",
     "cauldron",
@@ -163,6 +173,8 @@ _RARITY_BONUS = {
 }
 
 _BOON_KEYWORDS: dict[str, float] = {
+    "heistmas": 8.0,
+    "sticky fingers": 6.5,
     "thorn": 5.0,
     "armor": 4.5,
     "block": 4.5,
@@ -171,7 +183,7 @@ _BOON_KEYWORDS: dict[str, float] = {
     "weapon": 4.0,
     "melee": 4.0,
     "crit": 3.5,
-    "health": 3.0,
+    "health": 2.5,
     "regen": 3.0,
     "gold": 3.0,
     "haste": 3.5,
@@ -179,9 +191,12 @@ _BOON_KEYWORDS: dict[str, float] = {
     "bleed": 3.0,
     "folded steel": 5.0,
     "endurance": 4.5,
-    "fortitude": 4.0,
+    "fortitude": 1.0,
     "bargain": 3.5,
     "stocking": 3.0,
+    "wrap it up": -3.0,
+    "thoughtful thrift": -3.0,
+    "gambler": -2.5,
 }
 
 
@@ -274,11 +289,19 @@ def score_ronan_offer(
         reasons.append(f"{rarity}(+{r_bonus:.0f})")
 
     if on_sale:
-        score += 3.0
-        reasons.append("sale(+3)")
+        score += 4.5
+        reasons.append("sale(+4.5)")
     if has_craft:
         score += 10.0
         reasons.append("craft(+10)")
+    # RareCroqs R1-R2 Double Broom -> Shovel opening (blind wins early + prints econ).
+    if round_num <= 2 and "broom" in low:
+        score += 6.0
+        reasons.append("early_broom_shovel(+6)")
+    # Health potions trigger too late behind Ronan's heavy Armor wall.
+    if any(k in low for k in ("health potion", "healing potion")):
+        score -= 6.0
+        reasons.append("ronan_hp_pot_late(-6)")
 
     # Stamina guardrail: prioritize 2 real stamina weapons first; cap at 3 stamina weapons to prevent OoS.
     weapon_cap = 2 if round_num <= 4 else 3
@@ -321,7 +344,17 @@ def score_ronan_offer(
     if (
         weapons_count >= 2
         and not is_bag
-        and any(k in low for k in ("banana", "apple", "stamina", "wrath potion"))
+        and any(
+            k in low
+            for k in (
+                "banana",
+                "apple",
+                "stamina",
+                "tenacity",
+                "wrath potion",
+                "heavenly skull",
+            )
+        )
     ):
         score += 8.0
         reasons.append("stamina_sustain(+8)")

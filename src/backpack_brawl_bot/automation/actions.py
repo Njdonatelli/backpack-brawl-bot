@@ -1490,6 +1490,9 @@ class BackpackShopTurnAction(CustomAction):
         hammer_cost = 5 * (1 + self._hammer_uses)
         if gold < hammer_cost or hammer_cost > 10:
             return False, 0
+        # RareCroqs rule: save 5g when at high hearts (4-5) instead of rushing crafts.
+        if lives is not None and lives >= 4 and round_num < 13:
+            return False, 0
         if not (round_num >= 6 or (lives is not None and lives <= 2) or has_planned_craft):
             return False, 0
         if not is_crafting_hammer_ready(frame, cal):
@@ -1892,7 +1895,7 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 if choose_btns:
                     best_btn = choose_btns[0]
-                    best_bscore = -1.0
+                    best_bscore = float("-inf")
                     for idx_c, btn_c in enumerate(choose_btns):
                         col_x1 = int(fw_f * (idx_c / max(1, len(choose_btns))))
                         col_x2 = int(fw_f * ((idx_c + 1) / max(1, len(choose_btns))))
@@ -2410,7 +2413,16 @@ class BackpackShopTurnAction(CustomAction):
                                 "wooden_buckler": 2,
                                 "tusk": 1,
                                 "torch": 1,
+                                "broom": 2,
+                                "shovel": 1,
+                                "rock": 1,
                                 "water_potion": 1,
+                                "poison_potion": 1,
+                                "speed_essence": 1,
+                                "sausage": 1,
+                                "nightshade": 1,
+                                "weathered_skull": 1,
+                                "wing_clipper": 2,
                                 "cactus": 3,
                                 "banana": 2,
                                 "apple": 1,

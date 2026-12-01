@@ -81,12 +81,27 @@ def _generate_candidates(
                         star_landings[s_idx] = Coord(row=sr, col=sc)
 
                 bag_score = 0.0
+                touches_ronan_hero_bag = False
                 for cell in abs_cells:
                     bonus_entry = grid.bag_bonuses.get((cell.row, cell.col))
                     if bonus_entry is not None:
                         b_tags, b_val = bonus_entry
+                        if "cactus" in b_tags:
+                            touches_ronan_hero_bag = True
                         if _tags_match(b_tags, item_def.tags):
                             bag_score += b_val
+
+                if touches_ronan_hero_bag:
+                    # RareCroqs #1 Ronan rule: keep Cactus/Cactrio in Hero Bag (free Cactus/turn)
+                    # and poke Shields into Hero Bag (every block procs Hero Bag Armor).
+                    id_low = item_def.id.lower()
+                    tags_low = {t.lower() for t in item_def.tags}
+                    if id_low in ("cactus", "cactrio"):
+                        bag_score += 6.0
+                    elif "shield" in tags_low or any(
+                        k in id_low for k in ("shield", "buckler", "aegis", "unbreakable_wall", "thornwall")
+                    ):
+                        bag_score += 3.0
 
                 static_score = round((base_power + bag_score) * SCALE)
                 candidates.append(
