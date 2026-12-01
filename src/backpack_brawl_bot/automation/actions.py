@@ -873,6 +873,56 @@ class BackpackShopTurnAction(CustomAction):
             last_frame = after_frame
         return last_frame, current_state
 
+    def _sell_storage_sweep(
+        self,
+        last_frame: Any,
+        current_state: GameState,
+        cal: CalibrationConfig,
+        executed_ops: list[dict[str, Any]],
+        max_sells: int = 4,
+    ) -> tuple[Any, GameState, int]:
+        """Sell leftover Storage items into the shop sell zone to earn gold before shopping."""
+        if last_frame is None:
+            return last_frame, current_state, 0
+        fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
+        half_w = max(20, int(65 * fw / 1080))
+        half_h = max(20, int(60 * fh / 2400))
+        y_top = int(2085 * fh / 2400)
+        y_bot = int(2235 * fh / 2400)
+        strip = last_frame[max(0, y_top - half_h) : min(fh, y_bot + half_h), :]
+        if strip.size == 0 or float(strip.std()) < 16.0:
+            return last_frame, current_state, 0
+        sell_x, sell_y = _sell_drop_xy(cal)
+        probe_pts: list[tuple[int, int]] = [
+            (int(fw * xf), y_bot) for xf in (0.12, 0.32, 0.50, 0.70, 0.88)
+        ] + [
+            (int(fw * xf), y_top) for xf in (0.22, 0.44, 0.62, 0.78, 0.90)
+        ]
+        sold = 0
+        for s_idx, (sx, sy) in enumerate(probe_pts):
+            if sold >= max_sells:
+                break
+            scrop = last_frame[
+                max(0, sy - half_h) : min(fh, sy + half_h),
+                max(0, sx - half_w) : min(fw, sx + half_w),
+            ]
+            if scrop.size == 0 or float(scrop.std()) < 18.0:
+                continue
+            self._controller.drag(sx, sy, sell_x, sell_y, duration_ms=260)
+            executed_ops.append({"kind": "sell_storage", "slot_index": s_idx})
+            sold += 1
+            if self._settle_delay_s > 0:
+                time.sleep(0.20)
+            last_frame = self._controller.screencap()
+        if sold > 0 and hasattr(self._recognizer, "parse_hud_int"):
+            new_gold = self._recognizer.parse_hud_int(last_frame, "gold")
+            cur_gold = current_state.gold if current_state.gold is not None else 0
+            if new_gold is not None and new_gold >= cur_gold:
+                current_state.gold = new_gold
+                if self._tracker is not None:
+                    self._tracker.gold = new_gold
+        return last_frame, current_state, sold
+
     def execute_turn(
         self,
         state: GameState,
@@ -1039,6 +1089,14 @@ class BackpackShopTurnAction(CustomAction):
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops
         )
+
+        # Sell any leftover Storage items into gold before shopping so we can afford higher-tier gear.
+        storage_sells = 0
+        if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2:
+            last_frame, current_state, storage_sells = self._sell_storage_sweep(
+                last_frame, current_state, cal, executed_ops
+            )
+            sells += storage_sells
 
         turn_deadline = time.monotonic() + 80.0 if self._settle_delay_s > 0 else float("inf")
         for _ in range(self._max_shop_steps):
@@ -1537,9 +1595,9 @@ class BackpackShopTurnAction(CustomAction):
                         and round_num >= 5
                         and not is_bag_offer
                         and (not empty_cells or (fit_targets is not None and not fit_targets))
-                        and self._hero == "enoch"
+                        and self._hero in ("enoch", "ronan")
                         and self._tracker is not None
-                        and sells < 2
+                        and (sells - storage_sells) < 2
                     ):
                         offer_rarity = (
                             (tip.rarity if tip is not None else None)

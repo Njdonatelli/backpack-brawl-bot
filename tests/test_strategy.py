@@ -261,3 +261,51 @@ def test_enoch_optimizer_winning_parameters() -> None:
     )
     assert "stamina_overdraft" in reason_over
     assert sc_over == sc_ok - 8.0
+
+
+def test_sell_storage_sweep_sells_items_and_updates_gold() -> None:
+    import numpy as np
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.automation.controller import DryRunController
+    from backpack_brawl_bot.models import GameState, GridState, ScreenState
+
+    cal = load_calibration()
+    catalog = load_catalog()
+
+    # Build a synthetic 2400x1080 frame with a bright noisy item in Storage lower row.
+    frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    frame[2180:2290, 480:600] = rng.integers(0, 255, size=(110, 120, 3), dtype=np.uint8)
+    empty_frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+    class _GoldRec(BoardRecognizer):
+        def parse_hud_int(self, image: np.ndarray, key: str) -> int | None:
+            del image
+            return 9 if key == "gold" else None
+
+    ctrl = DryRunController(frames=[empty_frame])
+    rec = _GoldRec(cal=cal, templates=TemplateLibrary(), catalog=catalog)
+    action = BackpackShopTurnAction(
+        recognizer=rec,
+        catalog=catalog,
+        calibration=cal,
+        controller=ctrl,
+        settle_delay_s=0.0,
+        hero="ronan",
+    )
+    state = GameState(
+        screen=ScreenState.SHOP,
+        round_num=4,
+        gold=5,
+        lives=5,
+        trophies=3,
+        grid=GridState(rows=7, cols=9, unlocked_mask=[[False] * 9 for _ in range(7)]),
+    )
+    ops: list[dict[str, object]] = []
+    _after, updated_state, sold = action._sell_storage_sweep(frame, state, cal, ops)
+    assert sold == 1
+    assert updated_state.gold == 9
+    assert ops[0]["kind"] == "sell_storage"
+    assert len(ctrl.gesture_log) == 1
+    assert ctrl.gesture_log[0]["op"] == "drag"
