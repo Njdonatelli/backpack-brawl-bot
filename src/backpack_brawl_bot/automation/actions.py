@@ -1723,6 +1723,10 @@ class BackpackShopTurnAction(CustomAction):
             ]
             if not sell_blobs:
                 break
+            # Sell smallest 1x1 clutter (e.g. spawned Cacti/junk) first so big Shields/Armor stay safe.
+            sell_blobs.sort(
+                key=lambda b: int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
+            )
             b0 = sell_blobs[0]
             sx, sy = int(b0["x"]), int(b0["y"])
             before_count = len(blobs)
@@ -1952,7 +1956,8 @@ class BackpackShopTurnAction(CustomAction):
             empty_post_rescue = _find_empty_unlocked_cells(
                 current_state.grid.unlocked_mask, occ_post_rescue
             )
-            if len(empty_post_rescue) <= 2:
+            rem_storage_blobs = _find_storage_item_blobs(last_frame, cal)
+            if len(empty_post_rescue) <= 2 or len(rem_storage_blobs) >= 5:
                 last_frame, current_state, storage_sells = self._sell_storage_sweep(
                     last_frame, current_state, cal, executed_ops
                 )

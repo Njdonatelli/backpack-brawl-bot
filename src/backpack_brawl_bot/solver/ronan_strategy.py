@@ -161,6 +161,14 @@ _JUNK_ITEMS = (
     "golden egg",
     "present",
     "frost emblem",
+    "flytrap",
+    "mars flytrap",
+    "nightshade",
+    "sausage",
+    "skull cap",
+    "brain",
+    "branch",
+    "feather",
 )
 
 _RARITY_BONUS = {
