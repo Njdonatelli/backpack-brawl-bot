@@ -138,13 +138,13 @@ def build_reassessment_report(
                     bottlenecks[bn] += 1
                     player = rec.get("player") or {}
                     opp = rec.get("opponent") or {}
-                    loss_val_deltas.append(float(player.get("items_value_delta", 0.0)))
+                    loss_val_deltas.append(float(player.get("items_value_delta") or 0.0))
                     loss_dps_deltas.append(
-                        float(player.get("dps", 0.0)) - float(opp.get("dps", 0.0))
+                        float(player.get("dps") or 0.0) - float(opp.get("dps") or 0.0)
                     )
-                    loss_oos.append(float(player.get("out_of_stamina", 0.0)))
-                    loss_blocks.append(float(player.get("blocked", 0.0)))
-                    loss_armors.append(float(player.get("armor", 0.0)))
+                    loss_oos.append(float(player.get("out_of_stamina") or 0.0))
+                    loss_blocks.append(float(player.get("blocked") or 0.0))
+                    loss_armors.append(float(player.get("armor") or 0.0))
             elif ev in ("round_watchdog_triggered", "extra_heart_used", "calibration_refresh_error"):
                 errors[str(ev)] += 1
             elif rec.get("screen") == "SHOP" and "turn" in rec:
