@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import time
+from pathlib import Path
 from typing import Any
 
 from maa.context import Context
@@ -44,7 +45,11 @@ from backpack_brawl_bot.solver.enoch_strategy import (
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon, score_ronan_offer
 from backpack_brawl_bot.state import PersistentBoardTracker, TrackedItem
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
-from backpack_brawl_bot.vision.tooltip import ItemTooltip, inspect_shop_offer_tooltip
+from backpack_brawl_bot.vision.tooltip import (
+    ItemTooltip,
+    inspect_shop_offer_tooltip,
+    load_tooltip_cache,
+)
 
 
 def _recognize_game_state(recognizer: BoardRecognizer, image: Any) -> GameState:
@@ -451,7 +456,14 @@ class BackpackShopTurnAction(CustomAction):
                 self._hero_def = load_heroes().get(self._hero)
             except (FileNotFoundError, OSError, ValueError):
                 self._hero_def = None
-        self._tooltip_cache: dict[str, ItemTooltip] = {}
+        self._tooltip_cache_path: Path | None = (
+            Path("data/tooltip_cache.json") if settle_delay_s > 0 else None
+        )
+        self._tooltip_cache: dict[str, ItemTooltip] = (
+            load_tooltip_cache(self._tooltip_cache_path)
+            if self._tooltip_cache_path is not None
+            else {}
+        )
         self.last_turn_summary: dict[str, Any] | None = None
 
     @property
@@ -1145,6 +1157,7 @@ class BackpackShopTurnAction(CustomAction):
                                 last_frame,
                                 o.drag_xy,
                                 self._tooltip_cache,
+                                cache_path=self._tooltip_cache_path,
                             )
                             slot_tooltips[o.slot_index] = tip
                     elif o.item_id is not None and o.item_id in self._catalog.items:

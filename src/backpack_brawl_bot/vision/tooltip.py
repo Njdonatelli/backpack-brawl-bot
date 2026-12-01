@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -151,12 +153,58 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
     )
 
 
+def load_tooltip_cache(path: Path) -> dict[str, ItemTooltip]:
+    """Load persisted sprite-hash -> ItemTooltip cache from disk."""
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    out: dict[str, ItemTooltip] = {}
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        if not isinstance(v, dict) or not v.get("name"):
+            continue
+        out[str(k)] = ItemTooltip(
+            name=str(v["name"]),
+            category=str(v.get("category", "accessory")),
+            rarity=str(v.get("rarity", "common")),
+            is_bag=bool(v.get("is_bag", False)),
+            stamina_cost=float(v.get("stamina_cost", 0.0)),
+            has_craft=bool(v.get("has_craft", False)),
+        )
+    return out
+
+
+def save_tooltip_cache(path: Path, cache: dict[str, ItemTooltip]) -> None:
+    """Persist sprite-hash -> ItemTooltip cache to disk."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            k: {
+                "name": v.name,
+                "category": v.category,
+                "rarity": v.rarity,
+                "is_bag": v.is_bag,
+                "stamina_cost": v.stamina_cost,
+                "has_craft": v.has_craft,
+            }
+            for k, v in cache.items()
+        }
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def inspect_shop_offer_tooltip(
     ctrl: Any,
     recognizer: Any,
     frame: np.ndarray,
     drag_xy: tuple[int, int],
     cache: dict[str, ItemTooltip],
+    cache_path: Path | None = None,
 ) -> ItemTooltip | None:
     """Tap a shop offer to read its tooltip OCR (cached by sprite hash), then dismiss."""
     fh, fw = frame.shape[:2]
@@ -178,17 +226,19 @@ def inspect_shop_offer_tooltip(
         return None
 
     ctrl.click(cx, cy)
-    time.sleep(0.16)
+    time.sleep(0.12)
     tip_frame = ctrl.screencap()
-    th, _tw = tip_frame.shape[:2]
-    overlay = tip_frame[int(th * 0.15) : int(th * 0.85), :]
+    th, tw = tip_frame.shape[:2]
+    overlay = tip_frame[int(th * 0.18) : int(th * 0.78), int(tw * 0.05) : int(tw * 0.95)]
     boxes = detect_boxes(overlay)
     tooltip = parse_tooltip_texts([b.text for b in boxes])
 
     # Dismiss tooltip by tapping the blank dark top area (never hit "Shop ▲" at y=12%).
     ctrl.click(int(fw * 0.50), int(fh * 0.04))
-    time.sleep(0.12)
+    time.sleep(0.08)
 
     if tooltip.name != "unknown":
         cache[key] = tooltip
+        if cache_path is not None:
+            save_tooltip_cache(cache_path, cache)
     return tooltip

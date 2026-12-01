@@ -493,7 +493,7 @@ class BotRunner:
 
                 if poll_delay_s > 0 and (match_turns > 0 or consecutive_shop_turns >= 3):
                     elapsed_s = time.monotonic() - round_start_ts
-                    baseline_avg = max_avg_round_s if len(round_durations) >= 2 else 45.0
+                    baseline_avg = max_avg_round_s if round_durations else 60.0
                     limit_s = max(90.0, 2.0 * baseline_avg)
                     if elapsed_s > limit_s or consecutive_shop_turns >= 3:
                         wd_dir = save_previews_dir or log_path.parent
@@ -690,15 +690,6 @@ class BotRunner:
                             _save_preview(frame, save_previews_dir / f"{prefix}_r1_shop.jpg")
                         elif match_turns == 5:
                             _save_preview(frame, save_previews_dir / f"{prefix}_mid_shop.jpg")
-                        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
-                        if detect_boxes is not None:
-                            top_txt = " ".join(
-                                b.text.lower() for b in detect_boxes(frame[: int(fh * 0.45), :])
-                            )
-                            if "boon" in top_txt:
-                                _save_preview(frame, save_previews_dir / f"{prefix}_boon.jpg")
-                            elif "relic" in top_txt or "unique" in top_txt:
-                                _save_preview(frame, save_previews_dir / f"{prefix}_relic.jpg")
                     summary = shop_action.execute_turn(
                         state, frame_shape=(fh, fw), initial_frame=frame
                     )
