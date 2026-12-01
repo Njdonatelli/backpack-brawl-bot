@@ -605,7 +605,11 @@ class BotRunner:
                 cal = self._calibration.scale_to(fh, fw)
                 screen, conf = self._recognizer.classify_screen(frame)
 
-                if poll_delay_s > 0 and (match_turns > 0 or consecutive_shop_turns >= 3):
+                if (
+                    poll_delay_s > 0
+                    and screen != ScreenState.HOME
+                    and (match_turns > 0 or consecutive_shop_turns >= 3)
+                ):
                     elapsed_s = time.monotonic() - round_start_ts
                     baseline_avg = (
                         max_avg_round_s
