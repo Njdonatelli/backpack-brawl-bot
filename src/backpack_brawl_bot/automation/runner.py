@@ -82,8 +82,9 @@ def _send_screencap_sms(
     append_fn: Any,
     event_name: str,
     extra: dict[str, Any] | None = None,
+    move_to_label_id: str | None = None,
 ) -> bool:
-    """Save a <150 KB screencap JPEG and text it via Gmail MMS gateway if configured."""
+    """Save a <150 KB screencap JPEG and text/email it via Gmail CLI if configured."""
     jpg_path.parent.mkdir(parents=True, exist_ok=True)
     _save_preview(frame, jpg_path)
     sms_ok = False
@@ -95,6 +96,7 @@ def _send_screencap_sms(
                     "gmail",
                     "mutate",
                     "send-with-attachment",
+                    "--json",
                     "--to",
                     sms_to,
                     "--subject",
@@ -113,6 +115,34 @@ def _send_screencap_sms(
             sms_ok = proc.returncode == 0
             if not sms_ok:
                 err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
+            elif move_to_label_id:
+                msg_id = ""
+                try:
+                    parsed = json.loads(proc.stdout or "{}")
+                    if isinstance(parsed, dict):
+                        msg_id = str(parsed.get("id") or "")
+                except json.JSONDecodeError:
+                    m_id = re.search(r"\b[0-9a-f]{16}\b", proc.stdout or "")
+                    if m_id:
+                        msg_id = m_id.group(0)
+                if msg_id:
+                    subprocess.run(
+                        [
+                            "gmail",
+                            "mutate",
+                            "batch-modify",
+                            msg_id,
+                            "--add-labels",
+                            move_to_label_id,
+                            "--remove-labels",
+                            "INBOX",
+                        ],
+                        shell=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
         except Exception as exc:  # noqa: BLE001
             err_msg = str(exc)[:200]
     payload: dict[str, Any] = {
@@ -449,6 +479,7 @@ class BotRunner:
         milestone_sms_to: str | None = None,
         every_round_sms: bool = False,
         round_email_to: str | None = None,
+        round_email_label: str | None = "Label_41",
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
@@ -776,6 +807,7 @@ class BotRunner:
                                 "trophies": t_disp,
                                 "milestone": hit_milestone,
                             },
+                            move_to_label_id=round_email_label if round_email_to else None,
                         )
 
                 elif screen == ScreenState.POPUP:
@@ -947,6 +979,7 @@ class BotRunner:
                                     append_fn=self._append_jsonl,
                                     event_name="match_end_sms",
                                     extra={"match_idx": match_idx, "outcome": match_outcome},
+                                    move_to_label_id=round_email_label if round_email_to else None,
                                 )
                     Path("captures").mkdir(parents=True, exist_ok=True)
                     cv2.imwrite("captures/unknown_latest.png", frame)
