@@ -834,7 +834,7 @@ class BackpackShopTurnAction(CustomAction):
             return False, None
         cur_sx, cur_sy = sx, sy
         for dx, dy in cands:
-            dst_y = min(cal.resolution.height - 40, dy + dy_off)
+            dst_y = min(cal.resolution.height - 110, dy + dy_off)
             self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=260)
             if self._settle_delay_s > 0:
                 time.sleep(0.25)
@@ -1112,7 +1112,7 @@ class BackpackShopTurnAction(CustomAction):
                 if item_def is not None
                 else dy_off
             )
-            dst_y = min(cal.resolution.height - 40, dy + eff_dy_off)
+            dst_y = min(cal.resolution.height - 110, dy + eff_dy_off)
             if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                 self._controller.drag_and_rotate(
                     cur_sx,
@@ -1759,7 +1759,7 @@ class BackpackShopTurnAction(CustomAction):
                 sx, sy = bag_offer.drag_xy or _shop_center(cal, bag_offer.slot_index)
                 dx, dy = bag_target_xy
                 self._controller.drag(
-                    sx, sy, dx, min(cal.resolution.height - 40, dy + bag_dy_off), duration_ms=450
+                    sx, sy, dx, min(cal.resolution.height - 110, dy + bag_dy_off), duration_ms=450
                 )
                 executed_ops.append(
                     {"kind": "buy_bag", "slot_index": bag_offer.slot_index, "item_id": bag_offer.item_id}
@@ -1835,7 +1835,7 @@ class BackpackShopTurnAction(CustomAction):
                         else dy_off
                     )
                     self._controller.drag(
-                        sx, sy, dx, min(cal.resolution.height - 40, dy + buy_dy), duration_ms=450
+                        sx, sy, dx, min(cal.resolution.height - 110, dy + buy_dy), duration_ms=450
                     )
                     executed_ops.append(
                         {"kind": "buy", "slot_index": op.slot_index, "item_id": op.item_id}
@@ -2846,7 +2846,7 @@ class BackpackShopTurnAction(CustomAction):
         elif op.src_cell is not None and op.dst_cell is not None:
             x1, y1 = _footprint_center(active_cal, op.src_cell, item_def, src_rotation)
             x2, y2 = _footprint_center(active_cal, op.dst_cell, item_def, dst_rotation)
-            y2 = min(active_cal.resolution.height - 40, y2 + dy_off)
+            y2 = min(active_cal.resolution.height - 110, y2 + dy_off)
             if op.rotation_steps % 4 != 0:
                 self._controller.drag_and_rotate(
                     x1, y1, x2, y2, op.rotation_steps, tap_x=tap_x, tap_y=tap_y, duration_ms=450
@@ -2860,7 +2860,7 @@ class BackpackShopTurnAction(CustomAction):
         elif op.kind == "move_from_storage" and op.dst_cell is not None:
             x1, y1 = _storage_center(active_cal, slot_idx)
             x2, y2 = _footprint_center(active_cal, op.dst_cell, item_def, dst_rotation)
-            y2 = min(active_cal.resolution.height - 40, y2 + dy_off)
+            y2 = min(active_cal.resolution.height - 110, y2 + dy_off)
             if op.rotation_steps % 4 != 0:
                 self._controller.drag_and_rotate(
                     x1, y1, x2, y2, op.rotation_steps, tap_x=tap_x, tap_y=tap_y, duration_ms=450
