@@ -24,6 +24,10 @@ from backpack_brawl_bot.automation.controller import (
     DryRunController,
     MaaAdbController,
 )
+from backpack_brawl_bot.automation.reassessment import (
+    build_reassessment_report,
+    save_reassessment_report,
+)
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
 from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.vision import (
@@ -46,6 +50,8 @@ class RunReport:
     wins: int = 0
     max_win_streak: int = 0
     consecutive_wins: int = 0
+    stop_reason: str = ""
+    reassessment_path: Path | None = None
 
 
 def _save_preview(frame: np.ndarray, path: Path, max_bytes: int = 150_000) -> Path:
@@ -555,6 +561,8 @@ class BotRunner:
         every_round_sms: bool = False,
         round_email_to: str | None = None,
         round_email_label: str | None = "Label_41",
+        reassess_every_matches: int = 0,
+        reassess_every_turns: int = 0,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
@@ -609,6 +617,7 @@ class BotRunner:
         used_extra_heart_this_battle = False
         last_battle_summary: str | None = None
         sent_milestones: set[int] = set()
+        stop_reason = ""
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -665,6 +674,7 @@ class BotRunner:
                             f"screen={screen.value}, saved={wd_path}",
                             flush=True,
                         )
+                        stop_reason = "round_watchdog"
                         break
 
                 if screen == ScreenState.HOME:
@@ -703,9 +713,16 @@ class BotRunner:
                                     "max_win_streak": max_win_streak,
                                 },
                             )
-                            if (
-                                target_win_streak > 0 and consecutive_wins >= target_win_streak
-                            ) or (target_win_streak == 0 and matches >= max_matches):
+                            if target_win_streak > 0 and consecutive_wins >= target_win_streak:
+                                stop_reason = f"target_win_streak_reached({consecutive_wins})"
+                                break
+                            if target_win_streak == 0 and matches >= max_matches:
+                                stop_reason = f"max_matches_reached({matches})"
+                                break
+                            if reassess_every_matches > 0 and matches >= reassess_every_matches:
+                                stop_reason = (
+                                    f"periodic_reassessment_matches({matches}/{reassess_every_matches})"
+                                )
                                 break
                             match_idx += 1
                             match_turns = 0
@@ -809,6 +826,11 @@ class BotRunner:
                         saw_battle_this_round = False
                         assessed_battle_this_round = False
                         used_extra_heart_this_battle = False
+                        if reassess_every_turns > 0 and turns >= reassess_every_turns:
+                            stop_reason = (
+                                f"periodic_reassessment_turns({turns}/{reassess_every_turns})"
+                            )
+                            break
                     elif match_turns == 0:
                         round_start_ts = time.monotonic()
                     consecutive_shop_turns += 1
@@ -1239,8 +1261,28 @@ class BotRunner:
                 "turns_executed": turns,
                 "matches_completed": matches,
                 "gestures_count": gestures,
+                "stop_reason": stop_reason or "loop_limit",
             },
         )
+        reassessment_path: Path | None = None
+        if poll_delay_s > 0 or reassess_every_matches > 0 or reassess_every_turns > 0:
+            reassess = build_reassessment_report(
+                log_path, stop_reason=stop_reason or "loop_limit"
+            )
+            out_dir = save_previews_dir or log_path.parent
+            reassessment_path = save_reassessment_report(
+                reassess, out_dir / "reassessment_report.json"
+            )
+            self._append_jsonl(
+                log_path,
+                {
+                    "event": "periodic_reassessment_stop",
+                    "stop_reason": reassess.stop_reason,
+                    "reassessment_path": str(reassessment_path),
+                    "recommended_fixes": reassess.recommended_fixes,
+                },
+            )
+            print(reassess.format_summary(), flush=True)
         if poll_delay_s > 0 and matches > 0:
             try:
                 from backpack_brawl_bot.sim.telemetry import calibrate_from_live_runs
@@ -1262,4 +1304,6 @@ class BotRunner:
             wins=wins,
             max_win_streak=max_win_streak,
             consecutive_wins=consecutive_wins,
+            stop_reason=stop_reason or "loop_limit",
+            reassessment_path=reassessment_path,
         )

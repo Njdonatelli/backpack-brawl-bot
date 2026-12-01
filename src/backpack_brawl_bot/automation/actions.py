@@ -1468,9 +1468,9 @@ class BackpackShopTurnAction(CustomAction):
                 {"kind": "lock_offer", "slot_index": offer.slot_index, "name": label}
             )
             locked = True
-        # Dismiss tooltip cleanly via top dark margin.
+        # Dismiss tooltip cleanly via safe center Gold strip (outside all shop/board tooltips).
         self._controller.click(
-            int(cal.resolution.width * 0.50), int(cal.resolution.height * 0.04)
+            int(cal.resolution.width * 0.46), int(cal.resolution.height * 0.48)
         )
         if self._settle_delay_s > 0:
             time.sleep(0.10)
@@ -1596,6 +1596,11 @@ class BackpackShopTurnAction(CustomAction):
             if not item_blobs:
                 break
 
+            # Rescue larger weapons/shields/armor (2x2, 1x3, 2x3) before tiny 1x1 filler occupies pockets.
+            item_blobs.sort(
+                key=lambda b: int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)),
+                reverse=True,
+            )
             blob = item_blobs[0]
             sx, sy = int(blob["x"]), int(blob["y"])
             est_w = int(blob.get("est_width_cells", 1))
@@ -1790,7 +1795,7 @@ class BackpackShopTurnAction(CustomAction):
         # Tooltip-open safety guard: if <6 unlocked cells detected, dismiss stray overlay.
         if last_frame is not None and sum(sum(r) for r in current_state.grid.unlocked_mask) < 6:
             fw_g, fh_g = int(last_frame.shape[1]), int(last_frame.shape[0])
-            self._controller.click(int(fw_g * 0.50), int(fh_g * 0.04))
+            self._controller.click(int(fw_g * 0.46), int(fh_g * 0.48))
             if self._settle_delay_s > 0:
                 time.sleep(0.4)
             last_frame = self._controller.screencap()
@@ -2599,14 +2604,15 @@ class BackpackShopTurnAction(CustomAction):
                                         )
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
+                    sell_weak_cap = 3 if gold >= 10 else 2
                     if (
                         ENOCH_ENABLE_SELL_WEAK
-                        and round_num >= 5
+                        and round_num >= 3
                         and not is_bag_offer
                         and (not empty_cells or (fit_targets is not None and not fit_targets))
                         and self._hero in ("enoch", "ronan")
                         and self._tracker is not None
-                        and (sells - storage_sells) < 2
+                        and (sells - storage_sells) < sell_weak_cap
                     ):
                         offer_rarity = (
                             (tip.rarity if tip is not None else None)

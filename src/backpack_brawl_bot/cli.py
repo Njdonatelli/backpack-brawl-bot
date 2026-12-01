@@ -205,6 +205,8 @@ def run(
     milestone_sms: Annotated[str | None, typer.Option("--milestone-sms", help="Optional email-to-SMS address for 10/15 trophy screencaps.")] = None,
     round_email: Annotated[str | None, typer.Option("--round-email", help="Optional email address for every-round pre-fight board+storage screencaps and match summaries.")] = None,
     every_round_sms: Annotated[bool, typer.Option("--every-round-sms", help="Text pre-fight board+storage screencap after every battle (legacy fallback when --round-email is unset).")] = False,
+    reassess_every_matches: Annotated[int, typer.Option("--reassess-every-matches", help="Stop cleanly at HOME every N matches to run error/strategy reassessment (0=disabled).")] = 2,
+    reassess_every_turns: Annotated[int, typer.Option("--reassess-every-turns", help="Stop cleanly between rounds every N shop turns for reassessment (0=disabled).")] = 30,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Run the Backpack Brawl Bot loop (defaults to --dry-run)."""
@@ -231,6 +233,8 @@ def run(
             milestone_sms_to=milestone_sms,
             every_round_sms=every_round_sms,
             round_email_to=round_email,
+            reassess_every_matches=reassess_every_matches,
+            reassess_every_turns=reassess_every_turns,
         )
     else:
         frames: list[np.ndarray] = []
@@ -246,8 +250,27 @@ def run(
         f"Run complete ({report.mode}): turns={report.turns_executed}, "
         f"matches={report.matches_completed}, wins={report.wins}, "
         f"streak={report.consecutive_wins}/{report.max_win_streak}, "
-        f"gestures={report.gestures_count}, log={report.log_path}"
+        f"gestures={report.gestures_count}, reason={report.stop_reason or 'done'}, "
+        f"log={report.log_path}"
     )
+
+
+@app.command()
+def reassess(
+    log_path: Annotated[Path, typer.Argument(help="Path to a run_*.jsonl file.")],
+    json_out: Annotated[Path | None, typer.Option("--json-out", help="Optional JSON output path.")] = None,
+) -> None:
+    """Summarize errors, shop efficiency, and combat bottlenecks from a run JSONL log."""
+    from backpack_brawl_bot.automation.reassessment import (
+        build_reassessment_report,
+        save_reassessment_report,
+    )
+
+    rep = build_reassessment_report(log_path, stop_reason="cli_reassess")
+    typer.echo(rep.format_summary())
+    if json_out is not None:
+        save_reassessment_report(rep, json_out)
+        typer.echo(f"Wrote reassessment report to {json_out}")
 
 
 @app.command()
