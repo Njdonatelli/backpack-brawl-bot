@@ -27,6 +27,14 @@ _TIER_S = (
 
 _TIER_A = (
     "wooden sword",
+    "sword",
+    "blade",
+    "claymore",
+    "greatsword",
+    "katana",
+    "halberd",
+    "cleaver",
+    "flail",
     "buckler",
     "shield",
     "armor",
@@ -52,8 +60,19 @@ _TIER_A = (
     "mace",
 )
 
-_AVOID_ALWAYS = ("wand", "staff", "spellbook", "mana orb")
-_AVOID_LATE = ("broom", "wooden stick", "torch")
+_AVOID_ALWAYS = (
+    "wand",
+    "staff",
+    "spellbook",
+    "mana orb",
+    "broom",
+    "essence",
+    "nightshade",
+    "cave bat",
+    "werewolf",
+    "skull cap",
+)
+_AVOID_LATE = ("wooden stick", "torch")
 _JUNK_ITEMS = (
     "rock",
     "pebble",
@@ -163,7 +182,14 @@ def score_ronan_offer(
     if is_junk:
         return -20.0, f"{label} ({cost}g): hard_reject_junk(-20)"
 
-    if round_num >= 4 and rarity == "common" and not is_bag and not in_tier_s:
+    is_stamina_weapon = category == "weapon" and not is_off_class and stamina_cost > 0.0
+    if (
+        round_num >= 4
+        and rarity == "common"
+        and not is_bag
+        and not in_tier_s
+        and not (is_stamina_weapon and weapons_count < 2)
+    ):
         score -= 10.0
         reasons.append("late_common_filler(-10)")
 
@@ -183,22 +209,21 @@ def score_ronan_offer(
         score += 10.0
         reasons.append("craft(+10)")
 
-    # Stamina guardrail: cap stamina-consuming weapons at 2 early, 3 mid/late.
+    # Stamina guardrail: prioritize 2 real stamina weapons first, scale to 3 mid/late.
     weapon_cap = 2 if round_num <= 5 else 3
-    if category == "weapon" and stamina_cost == 0.0 and weapons_count < 4 and not is_off_class:
+    if is_stamina_weapon and weapons_count < 2:
+        score += 26.0
+        reasons.append("need_stamina_weapon(+26)")
+    elif (
+        is_stamina_weapon
+        and weapons_count < 3
+        and (rarity in ("rare", "epic", "legendary", "mythic") or round_num >= 5)
+    ):
+        score += 14.0
+        reasons.append("scale_weapon(+14)")
+    elif category == "weapon" and stamina_cost == 0.0 and weapons_count < 4 and not is_off_class:
         score += 10.0
         reasons.append("free_dps_weapon(+10)")
-    elif category == "weapon" and weapons_count < 2 and not is_off_class:
-        score += 14.0
-        reasons.append("need_weapons(+14)")
-    elif (
-        category == "weapon"
-        and not is_off_class
-        and weapons_count < 3
-        and rarity in ("rare", "epic", "legendary", "mythic")
-    ):
-        score += 12.0
-        reasons.append("upgrade_weapon(+12)")
     elif category == "weapon" and stamina_cost > 0:
         if weapons_count >= weapon_cap:
             score -= 12.0

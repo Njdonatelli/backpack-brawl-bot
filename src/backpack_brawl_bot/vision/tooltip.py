@@ -39,10 +39,38 @@ def sprite_hash(crop: np.ndarray) -> str:
     return hashlib.md5(quantized).hexdigest()
 
 
+_WEAPON_NAME_WORDS = (
+    "sword",
+    "axe",
+    "dagger",
+    "blade",
+    "spear",
+    "lance",
+    "halberd",
+    "hammer",
+    "mace",
+    "flail",
+    "bow",
+    "crossbow",
+    "scythe",
+    "sickle",
+    "cleaver",
+    "club",
+    "wand",
+    "staff",
+    "katana",
+    "claymore",
+    "broom",
+    "excalibur",
+    "twinblade",
+)
+
+
 def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
     """Parse raw OCR lines from a Backpack Brawl tooltip into structured metadata."""
     cleaned = [t.strip() for t in texts if t.strip()]
     joined = " ".join(cleaned).lower()
+    header_joined = " ".join(cleaned[:3]).lower()
 
     # Extract item name from first non-version, non-tag, non-effect title line.
     name = "unknown"
@@ -76,23 +104,28 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
 
     rarity = "common"
     for r in _RARITIES:
-        if r in joined:
+        if r in header_joined or r in joined:
             rarity = r
             break
 
-    is_bag = any(bw in name.lower() or bw in joined for bw in _BAG_WORDS)
+    name_low = name.lower()
+    is_bag = any(bw in name_low or bw in header_joined for bw in _BAG_WORDS)
 
     if is_bag:
         category = "bag"
-    elif any(k in joined for k in ("weapon", "melee", "ranged", "damage", "dps")):
+    elif any(k in header_joined for k in ("weapon", "dps")) or any(
+        w in name_low for w in _WEAPON_NAME_WORDS
+    ):
         category = "weapon"
-    elif any(k in joined for k in ("armor", "shield", "block")):
+    elif any(k in header_joined for k in ("armor", "shield", "helmet")) or any(
+        k in name_low for k in ("armor", "shield", "buckler", "helm", "boots", "gloves")
+    ):
         category = "armor"
-    elif "potion" in joined:
+    elif "potion" in header_joined or "potion" in name_low:
         category = "potion"
-    elif any(k in joined for k in ("food", "fruit", "herb")):
+    elif any(k in header_joined for k in ("food", "fruit", "herb", "plant")):
         category = "food"
-    elif "relic" in joined:
+    elif "relic" in header_joined:
         category = "relic"
     else:
         category = "accessory"
@@ -101,10 +134,11 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
     m = _STAMINA_RE.search(joined)
     if m:
         stamina_cost = float(m.group(1))
-    elif category == "weapon" and "dagger" not in name.lower():
+    elif category == "weapon" and "dagger" not in name_low:
         stamina_cost = 1.0
 
-    has_craft = any(k in joined for k in ("craft", "recipe", "combines", "+"))
+    # Never match lone "+" because effect lines ("+2 Armor", "+3 Block") contain "+".
+    has_craft = any(k in joined for k in ("craft", "recipe", "combines"))
 
     return ItemTooltip(
         name=name,

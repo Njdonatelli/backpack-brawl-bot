@@ -30,6 +30,14 @@ def test_parse_tooltip_texts_bag_and_weapon() -> None:
     assert sword_tip.stamina_cost == 1.2
     assert sword_tip.has_craft is True
 
+    # Shields/armor mentioning "damage" or "+2 Armor" must NOT become stamina weapons or craftables.
+    buckler_tip = parse_tooltip_texts(
+        ["Wooden Buckler", "Common Armor", "Block 6 damage", "+2 Armor on hit"]
+    )
+    assert buckler_tip.category == "armor"
+    assert buckler_tip.stamina_cost == 0.0
+    assert buckler_tip.has_craft is False
+
 
 def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
     bag_tip = ItemTooltip(
@@ -80,6 +88,22 @@ def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
         unlocked_cells=12, weapons_count=0, empty_cells=4,
     )
     assert wand_sc < 0
+
+    # Broom is always avoided (even R1), while real stamina weapons beat bags when weapons_count < 2.
+    broom_tip = ItemTooltip(
+        name="Broom",
+        category="weapon",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=1.0,
+        has_craft=False,
+    )
+    broom_sc, _ = score_ronan_offer(
+        broom_tip, "broom", cost=3, on_sale=False, round_num=1,
+        unlocked_cells=16, weapons_count=1, empty_cells=4,
+    )
+    assert broom_sc < 0
+    assert ok_sc > bag_sc
 
 
 def test_score_ronan_boon_and_survival_never_clicked(tmp_path: Path) -> None:

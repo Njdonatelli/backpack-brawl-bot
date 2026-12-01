@@ -795,6 +795,7 @@ class BackpackShopTurnAction(CustomAction):
         weapons_bought = 0
         bought_names: list[str] = []
         tried_slots: set[int] = set()
+        slot_tooltips: dict[int, ItemTooltip | None] = {}
 
         # Tooltip-open safety guard: if <6 unlocked cells detected, dismiss stray overlay.
         if last_frame is not None and sum(sum(r) for r in current_state.grid.unlocked_mask) < 6:
@@ -1135,13 +1136,17 @@ class BackpackShopTurnAction(CustomAction):
                         continue
                     tip: ItemTooltip | None = None
                     if o.item_id is None and last_frame is not None:
-                        tip = inspect_shop_offer_tooltip(
-                            self._controller,
-                            self._recognizer,
-                            last_frame,
-                            o.drag_xy,
-                            self._tooltip_cache,
-                        )
+                        if o.slot_index in slot_tooltips:
+                            tip = slot_tooltips[o.slot_index]
+                        else:
+                            tip = inspect_shop_offer_tooltip(
+                                self._controller,
+                                self._recognizer,
+                                last_frame,
+                                o.drag_xy,
+                                self._tooltip_cache,
+                            )
+                            slot_tooltips[o.slot_index] = tip
                     elif o.item_id is not None and o.item_id in self._catalog.items:
                         cat_it = self._catalog.get_item(o.item_id)
                         tags_low = {t.lower() for t in cat_it.tags}
@@ -1179,13 +1184,19 @@ class BackpackShopTurnAction(CustomAction):
                                 "staff",
                                 "wand",
                                 "spear",
+                                "lance",
+                                "halberd",
                                 "hammer",
                                 "mace",
                                 "flail",
                                 "blade",
+                                "claymore",
+                                "katana",
                                 "broom",
                                 "reaper",
                                 "cleaver",
+                                "excalibur",
+                                "twinblade",
                                 "pumpkin",
                                 "lantern",
                                 "skull",
@@ -1195,6 +1206,29 @@ class BackpackShopTurnAction(CustomAction):
                                 "shield",
                                 "buckler",
                                 "armor",
+                                "chainmail",
+                                "plate",
+                                "helm",
+                                "boots",
+                                "gloves",
+                                "gauntlet",
+                                "ring",
+                                "amulet",
+                                "ruby",
+                                "emerald",
+                                "topaz",
+                                "sapphire",
+                                "amethyst",
+                                "whetstone",
+                                "iron",
+                                "steel",
+                                "bar",
+                                "cactus",
+                                "spiked",
+                                "knight",
+                                "hero",
+                                "champion",
+                                "herb",
                                 "potion",
                                 "clover",
                                 "banana",
@@ -1262,6 +1296,8 @@ class BackpackShopTurnAction(CustomAction):
                                 "training_blade": 1,
                                 "wooden_buckler": 1,
                                 "torch": 1,
+                                "water_potion": 1,
+                                "cactus": 2,
                                 "banana": 1,
                                 "apple": 1,
                                 "lucky_clover": 2,
@@ -1295,17 +1331,26 @@ class BackpackShopTurnAction(CustomAction):
                         ):
                             sc += 18.0
                             reason = f"{reason} +completes_recipe(+18)"
-                    min_buy_score = 4.0 if self._hero == "enoch" else 0.0
-                    if sc > min_buy_score or (sc > 0 and ("bag" in reason or "need_weapons" in reason)):
+                    min_buy_score = 4.0 if self._hero == "enoch" else 2.5
+                    if sc > min_buy_score or (
+                        sc > 0
+                        and ("bag" in reason or "need_weapons" in reason or "need_stamina_weapon" in reason)
+                    ):
                         scored_offers.append((sc, o, tip, reason))
-                def _offer_sort_key(entry: tuple[float, Any, ItemTooltip | None, str]) -> tuple[int, int, float]:
+                def _offer_sort_key(
+                    entry: tuple[float, Any, ItemTooltip | None, str],
+                    _wb: int = weapons_bought,
+                    _uc: int = unlocked_cnt,
+                ) -> tuple[int, int, float]:
                     sc_val, offer_obj, tip_obj, _ = entry
                     lbl = (tip_obj.name if tip_obj is not None else None) or offer_obj.item_id or ""
                     rid = self._resolve_catalog_item_id(offer_obj.item_id, lbl)
                     c_it = self._catalog.items.get(rid)
                     is_bg = 1 if ((tip_obj is not None and tip_obj.is_bag) or (c_it is not None and c_it.is_bag)) else 0
+                    # Only force bags ahead of weapons once we have 2 stamina weapons or still <24 cells.
+                    bag_prio = is_bg if (_wb >= 2 or _uc < 24) else 0
                     n_cells = len(c_it.cells) if c_it is not None else 1
-                    return (is_bg, n_cells if sc_val >= 8.0 else 0, sc_val)
+                    return (bag_prio, n_cells if sc_val >= 8.0 else 0, sc_val)
 
                 scored_offers.sort(key=_offer_sort_key, reverse=True)
                 for _sc, go, tip, reason in scored_offers:
@@ -1530,6 +1575,7 @@ class BackpackShopTurnAction(CustomAction):
                     executed_ops.append({"kind": "reroll"})
                     rerolls += 1
                     tried_slots.clear()
+                    slot_tooltips.clear()
                     if self._tracker is not None:
                         self._tracker.gold = max(0, self._tracker.gold - 1)
                     if current_state.gold is not None:
@@ -1553,6 +1599,7 @@ class BackpackShopTurnAction(CustomAction):
                             refreshed.grid.storage_items.extend(current_state.grid.storage_items)
                         current_state = refreshed
                     tried_slots.clear()
+                    slot_tooltips.clear()
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.
         solve_grid = current_state.grid
