@@ -95,6 +95,17 @@ def _send_screencap_sms(
     sms_ok = False
     err_msg = ""
     if sms_to:
+        safe_subject = (
+            subject.replace("\r", " ").replace("\n", " ").replace("|", ";").replace("&", "and")
+        )
+        safe_body = (
+            body.replace("\r", " ")
+            .replace("\n", " ; ")
+            .replace("|", ";")
+            .replace("&", "and")
+            .replace(">", "gt")
+            .replace("<", "lt")
+        )
         try:
             proc = subprocess.run(
                 [
@@ -105,9 +116,9 @@ def _send_screencap_sms(
                     "--to",
                     sms_to,
                     "--subject",
-                    subject,
+                    safe_subject,
                     "--body",
-                    body,
+                    safe_body,
                     "--file",
                     str(jpg_path),
                 ],
@@ -848,7 +859,7 @@ class BotRunner:
                             f"Gold: {summary.get('gold')}"
                         )
                         if last_battle_summary:
-                            body_r = f"{body_r}\nLast fight: {last_battle_summary}"
+                            body_r = f"{body_r} | Last fight: {last_battle_summary}"
                         _send_screencap_sms(
                             frame=pre_frame,
                             jpg_path=jpg_r,
@@ -1161,7 +1172,7 @@ class BotRunner:
                                     f"{match_turns} rounds ({match_outcome})."
                                 )
                                 if last_battle_summary:
-                                    end_body = f"{end_body}\nLast fight: {last_battle_summary}"
+                                    end_body = f"{end_body} | Last fight: {last_battle_summary}"
                                 _send_screencap_sms(
                                     frame=frame,
                                     jpg_path=jpg_e,
