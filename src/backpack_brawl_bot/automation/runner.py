@@ -979,6 +979,27 @@ class BotRunner:
                             time.sleep(1.5)
                         continue
                     btn = _button_center(cal, "popup_fight")
+                    if poll_delay_s > 0:
+                        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        if detect_boxes is not None:
+                            p_boxes = detect_boxes(frame)
+                            p_joined = " ".join(b.text.lower() for b in p_boxes)
+                            if "don't show" in p_joined or "gold unspent" in p_joined:
+                                # Permanently suppress "Gold unspent" / confirmation popups.
+                                ctrl.click(int(fw * 0.854), int(fh * 0.538))
+                                gestures += 1
+                                time.sleep(0.22)
+                            fight_box = next(
+                                (
+                                    b
+                                    for b in p_boxes
+                                    if "fight" in b.text.lower()
+                                    and int(fh * 0.35) <= b.cy <= int(fh * 0.65)
+                                ),
+                                None,
+                            )
+                            if fight_box is not None:
+                                btn = (int(fight_box.cx), int(fight_box.cy))
                     if btn is not None:
                         ctrl.click(*btn)
                         gestures += 1
