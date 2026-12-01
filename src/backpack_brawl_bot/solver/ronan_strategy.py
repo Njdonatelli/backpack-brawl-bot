@@ -10,9 +10,16 @@ _TIER_S = (
     "iron bar",
     "hero sword",
     "knight",
+    "aegis",
     "champion",
     "excalibur",
     "twinblade",
+    "abraxas",
+    "bloodletter",
+    "fanged axe",
+    "hooked blade",
+    "tournament lance",
+    "armor kit",
     "spiked shield",
     "tower shield",
     "plate armor",
@@ -101,6 +108,9 @@ _JUNK_ITEMS = (
     "potato",
     "sash",
     "paring knife",
+    "fly agaric",
+    "weathered skull",
+    "lava rock",
 )
 
 _RARITY_BONUS = {
@@ -209,18 +219,21 @@ def score_ronan_offer(
         score += 10.0
         reasons.append("craft(+10)")
 
-    # Stamina guardrail: prioritize 2 real stamina weapons first, scale to 3 mid/late.
-    weapon_cap = 2 if round_num <= 5 else 3
+    # Stamina guardrail: prioritize 2 real stamina weapons first, scale to 3-4 high-tier weapons mid/late.
+    weapon_cap = 2 if round_num <= 3 else (3 if round_num <= 6 else 4)
+    is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
-    elif (
-        is_stamina_weapon
-        and weapons_count < 3
-        and (rarity in ("rare", "epic", "legendary", "mythic") or round_num >= 5)
-    ):
-        score += 14.0
-        reasons.append("scale_weapon(+14)")
+    elif is_stamina_weapon and is_high_tier and weapons_count < 4:
+        score += 18.0
+        reasons.append("high_tier_weapon(+18)")
+    elif is_stamina_weapon and is_high_tier and weapons_count == 4 and rarity in ("epic", "legendary", "mythic"):
+        score += 10.0
+        reasons.append("mythic_weapon_upgrade(+10)")
+    elif is_stamina_weapon and weapons_count < weapon_cap and round_num >= 4:
+        score += 10.0
+        reasons.append("scale_weapon(+10)")
     elif category == "weapon" and stamina_cost == 0.0 and weapons_count < 4 and not is_off_class:
         score += 10.0
         reasons.append("free_dps_weapon(+10)")

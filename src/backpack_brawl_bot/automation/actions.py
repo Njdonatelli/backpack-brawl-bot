@@ -952,7 +952,10 @@ class BackpackShopTurnAction(CustomAction):
             last_frame, current_state, cal, dy_off, executed_ops
         )
 
+        turn_deadline = time.monotonic() + 80.0 if self._settle_delay_s > 0 else float("inf")
         for _ in range(self._max_shop_steps):
+            if time.monotonic() >= turn_deadline:
+                break
             if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells"):
                 occupied = self._recognizer.detect_occupied_cells(
                     last_frame, current_state.grid.unlocked_mask
@@ -1210,6 +1213,10 @@ class BackpackShopTurnAction(CustomAction):
                                 "cleaver",
                                 "excalibur",
                                 "twinblade",
+                                "aegis",
+                                "bloodletter",
+                                "abraxas",
+                                "kit",
                                 "pumpkin",
                                 "lantern",
                                 "skull",

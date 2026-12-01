@@ -65,14 +65,45 @@ _WEAPON_NAME_WORDS = (
     "broom",
     "excalibur",
     "twinblade",
+    "bloodletter",
+    "abraxas",
+    "gladius",
+    "rapier",
+    "cutlass",
+    "scimitar",
+    "machete",
+    "glaive",
+    "pike",
+    "trident",
 )
+
+_BAD_NAME_PREFIXES = (
+    "when ",
+    "start of",
+    "per ",
+    "every ",
+    "on hit",
+    "on shop",
+    "gain ",
+    "inflict ",
+    "chance to",
+    "common,",
+    "uncommon,",
+    "rare,",
+    "epic,",
+    "legendary,",
+    "mythic,",
+    "level ",
+)
+
+_BAD_NAME_EXACT = {"unknown", "inventory", "storage", "shop", "gold", "sale", "ale", "gol"}
 
 
 def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
     """Parse raw OCR lines from a Backpack Brawl tooltip into structured metadata."""
     cleaned = [t.strip() for t in texts if t.strip()]
     joined = " ".join(cleaned).lower()
-    header_joined = " ".join(cleaned[:3]).lower()
+    header_joined = " ".join(cleaned[:4]).lower()
 
     # Extract item name from first non-version, non-tag, non-effect title line.
     name = "unknown"
@@ -80,6 +111,8 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
         low = line.lower()
         if (
             line[0] in ("·", "•", "-", "+", "*", "★")
+            or low in _BAD_NAME_EXACT
+            or low.startswith(_BAD_NAME_PREFIXES)
             or any(
                 skip in low
                 for skip in (
@@ -100,7 +133,7 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
             )
         ):
             continue
-        if len(line) >= 2 and not line.isdigit():
+        if len(line) >= 3 and not line.isdigit():
             name = line
             break
 
@@ -226,10 +259,11 @@ def inspect_shop_offer_tooltip(
         return None
 
     ctrl.click(cx, cy)
-    time.sleep(0.12)
+    time.sleep(0.14)
     tip_frame = ctrl.screencap()
     th, tw = tip_frame.shape[:2]
-    overlay = tip_frame[int(th * 0.18) : int(th * 0.78), int(tw * 0.05) : int(tw * 0.95)]
+    # Keep y>=7% so top-row/tall item titles and rarity lines are never clipped.
+    overlay = tip_frame[int(th * 0.07) : int(th * 0.82), int(tw * 0.04) : int(tw * 0.96)]
     boxes = detect_boxes(overlay)
     tooltip = parse_tooltip_texts([b.text for b in boxes])
 
@@ -237,7 +271,12 @@ def inspect_shop_offer_tooltip(
     ctrl.click(int(fw * 0.50), int(fh * 0.04))
     time.sleep(0.08)
 
-    if tooltip.name != "unknown":
+    n_low = tooltip.name.lower()
+    if (
+        n_low not in _BAD_NAME_EXACT
+        and not n_low.startswith(_BAD_NAME_PREFIXES)
+        and len(tooltip.name) >= 3
+    ):
         cache[key] = tooltip
         if cache_path is not None:
             save_tooltip_cache(cache_path, cache)
