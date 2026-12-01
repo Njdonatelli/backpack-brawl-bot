@@ -117,7 +117,7 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
                 skip in low
                 for skip in (
                     "8.0.",
-                    "gold",
+                    "gold:",
                     "sale",
                     "fight!",
                     "shop",
@@ -144,10 +144,15 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
             break
 
     name_low = name.lower()
-    is_bag = any(bw in name_low or bw in header_joined for bw in _BAG_WORDS)
+    from backpack_brawl_bot.models.guide_rules import lookup_wiki_item_category
+
+    wiki_cat = lookup_wiki_item_category(name) if name != "unknown" else None
+    is_bag = wiki_cat == "bag" or any(bw in name_low or bw in header_joined for bw in _BAG_WORDS)
 
     if is_bag:
         category = "bag"
+    elif wiki_cat is not None:
+        category = wiki_cat
     elif any(k in header_joined for k in ("weapon", "dps")) or any(
         w in name_low for w in _WEAPON_NAME_WORDS
     ):

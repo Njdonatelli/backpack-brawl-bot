@@ -1,0 +1,803 @@
+{
+  "metadata": {
+    "url": "https://backpackbrawl.wiki.gg/wiki/List_of_Ingredient_and_Charm%27s_Absorb_Effects",
+    "oldid": 8161,
+    "patch": "4.0.0"
+  },
+  "ingredients": [
+    {
+      "Item": "Apple",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 0.5 Stamina and heal for 4 Health"
+    },
+    {
+      "Item": "Bag of Flour",
+      "Rarity": "Common",
+      "Types": "Ingredient Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 3",
+      "Effect": "Inflict 1 Blind or heal for 5 Health"
+    },
+    {
+      "Item": "Banana",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 0.5 Stamina and heal for 2 Health"
+    },
+    {
+      "Item": "Blazing Berry",
+      "Rarity": "Legendary",
+      "Types": "Jelly Bean Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Inflict 2 Burn"
+    },
+    {
+      "Item": "Blue Chilly Cheese",
+      "Rarity": "Legendary",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 7",
+      "Effect": "Inflict 2 Chill and Star Rat Type gains +4 Damage"
+    },
+    {
+      "Item": "Blueberry Bliss",
+      "Rarity": "Rare",
+      "Types": "Jelly Bean Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Inflict 2 Chill"
+    },
+    {
+      "Item": "Boo Bar",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Steal 1 Lifesteal and 1 Empower"
+    },
+    {
+      "Item": "Butter",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Gain 5 Max Health"
+    },
+    {
+      "Item": "Candy Corn",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Inflict 1 Chill or 1 Curse"
+    },
+    {
+      "Item": "Carp",
+      "Rarity": "Rare",
+      "Types": "Shallow Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 3 or Morrow Initially available",
+      "Effect": "Gain 1 Mana and 1 Luck"
+    },
+    {
+      "Item": "Carrot",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type Plant Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 3 Max Health and 1 Luck"
+    },
+    {
+      "Item": "Champion's Syrup",
+      "Rarity": "Epic",
+      "Types": "Honey Ingredient Type Food Type",
+      "Hero": "Buzz.png Buzz",
+      "Unlock Source": "Initially available",
+      "Effect": "Star Pet Type gains +20% Crit Damage"
+    },
+    {
+      "Item": "Cheese",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 5",
+      "Effect": "Star Rat Type gains +2 Damage"
+    },
+    {
+      "Item": "Coconut",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 6 Armor"
+    },
+    {
+      "Item": "Coldfin Cod",
+      "Rarity": "Common",
+      "Types": "Shallow Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 5 or Morrow Initially available",
+      "Effect": "Gain 0.5 Stamina and 2 Max Health"
+    },
+    {
+      "Item": "Corny Corn",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Nymphedora.png Nymphedora",
+      "Unlock Source": "Hero Level 2",
+      "Effect": "Gain 5 Luck for 3 seconds"
+    },
+    {
+      "Item": "Croissant",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Gain 4 Max Health and 1 Regeneration"
+    },
+    {
+      "Item": "Cursed Candy",
+      "Rarity": "Legendary",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Inflict 2 Debuff on both players"
+    },
+    {
+      "Item": "Dragonbreath Chili",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Inflict 2 Burn on opponent and 1 Burn on yourself"
+    },
+    {
+      "Item": "Fly Agaric",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Inflict 2 Poison"
+    },
+    {
+      "Item": "Fury Fungus",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Harkon.png Harkon",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Empower and lose 12 Health"
+    },
+    {
+      "Item": "Ginseng Root",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Food Type Plant Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 3 Max Health"
+    },
+    {
+      "Item": "Goblin Spice Mix",
+      "Rarity": "Legendary",
+      "Types": "Charm Type Ingredient Type Food Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Steal 3 Buff and 14 Health"
+    },
+    {
+      "Item": "Gold Elixir",
+      "Rarity": "Rare",
+      "Types": "Honey Ingredient Type Food Type",
+      "Hero": "Buzz.png Buzz",
+      "Unlock Source": "Initially available",
+      "Effect": "Star Pet Type gains +5% Crit Chance"
+    },
+    {
+      "Item": "Grape Burst",
+      "Rarity": "Epic",
+      "Types": "Jelly Bean Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Inflict 1 Blind"
+    },
+    {
+      "Item": "Grapes",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Gain 2 Mana or 1 Regeneration"
+    },
+    {
+      "Item": "Green Snapper",
+      "Rarity": "Legendary",
+      "Types": "Deep Ingredient Type Pet Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 3 or Morrow Level 3",
+      "Effect": "Gain 2 Regeneration and 3 Mana"
+    },
+    {
+      "Item": "Guppy",
+      "Rarity": "Common",
+      "Types": "Shallow Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 5 or Morrow Initially available",
+      "Effect": "Gain 3 Max Health"
+    },
+    {
+      "Item": "Harvest Pumpkin",
+      "Rarity": "Common",
+      "Types": "Pumpkin Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 6 Max Health or inflict 1 Curse"
+    },
+    {
+      "Item": "Kiwi Dewdrop",
+      "Rarity": "Mythic",
+      "Types": "Jelly Bean Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Gain 3 Buff"
+    },
+    {
+      "Item": "Loaf of Bread",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 3",
+      "Effect": "Heal for 4 Health and gain 1 Regeneration"
+    },
+    {
+      "Item": "Lucky Tuna",
+      "Rarity": "Epic",
+      "Types": "Deep Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 3 or Morrow Level 3",
+      "Effect": "Gain 2 Mana and 1 Luck"
+    },
+    {
+      "Item": "Mana Strudel",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Chana.png Chana",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Mana and 1 Regeneration"
+    },
+    {
+      "Item": "Mango Delight",
+      "Rarity": "Mythic",
+      "Types": "Jelly Bean Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Gain 1 Luck and 1 Empower"
+    },
+    {
+      "Item": "Manuka Honey",
+      "Rarity": "Common",
+      "Types": "Honey Ingredient Type Food Type",
+      "Hero": "Buzz.png Buzz",
+      "Unlock Source": "Initially available",
+      "Effect": "Star Pet Type gains +1 Damage"
+    },
+    {
+      "Item": "Marshmallow",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Chana.png Chana",
+      "Unlock Source": "Initially available",
+      "Effect": "Heal for 1 Health per Burn on opponent"
+    },
+    {
+      "Item": "Noxious Red Mush",
+      "Rarity": "Rare",
+      "Types": "Charm Type Ingredient Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Inflict 1 Poison and steal 1 Regeneration"
+    },
+    {
+      "Item": "Octorius",
+      "Rarity": "Legendary",
+      "Types": "Deep Pet Type Ingredient Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 11 or Morrow Level 3",
+      "Effect": "Inflict 5 Chill"
+    },
+    {
+      "Item": "Odd Cod",
+      "Rarity": "Rare",
+      "Types": "Deep Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 11 or Morrow Level 3",
+      "Effect": "Gain 0.5 Stamina and 3 Max Health"
+    },
+    {
+      "Item": "Perfectly Normal Crab",
+      "Rarity": "Common",
+      "Types": "Crab Ingredient Type Food Type",
+      "Hero": "Morrow.png Morrow",
+      "Unlock Source": "Hero Level 2",
+      "Effect": "Gain 2 Max Health and 2 Armor"
+    },
+    {
+      "Item": "Pinktail",
+      "Rarity": "Epic",
+      "Types": "Shallow Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 5 or Morrow Initially available",
+      "Effect": "Gain 1 Regeneration and cleanse 3 Bleed"
+    },
+    {
+      "Item": "Pitahaya",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Haste and cleanse 1 Debuff"
+    },
+    {
+      "Item": "Pleasant Green Paste",
+      "Rarity": "Rare",
+      "Types": "Charm Type Ingredient Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Cleanse 1 Debuff and steal 1 Mana"
+    },
+    {
+      "Item": "Potato",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 2 Max Health"
+    },
+    {
+      "Item": "Regular Old Lobster",
+      "Rarity": "Rare",
+      "Types": "Lobster Ingredient Type Food Type",
+      "Hero": "Morrow.png Morrow",
+      "Unlock Source": "Hero Level 2",
+      "Effect": "Gain 4 Max Health and 4 Armor"
+    },
+    {
+      "Item": "Royal Nectar",
+      "Rarity": "Legendary",
+      "Types": "Honey Ingredient Type Food Type",
+      "Hero": "Buzz.png Buzz",
+      "Unlock Source": "Initially available",
+      "Effect": "Star Pet Type gains +15% faster attacks"
+    },
+    {
+      "Item": "Sawfin Shark",
+      "Rarity": "Epic",
+      "Types": "Deep Fish Type Ingredient Type Pet Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 11 or Morrow Level 3",
+      "Effect": "Inflict 3 Bleed"
+    },
+    {
+      "Item": "Snow Pear",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Harkon.png Harkon",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 0.5 Stamina and inflict 2 Chill"
+    },
+    {
+      "Item": "Spectral Sweet",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Cleanse 1 Debuff and heal for 4 Health"
+    },
+    {
+      "Item": "Spice",
+      "Rarity": "Legendary",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 3 Buff and heal for 15 Health"
+    },
+    {
+      "Item": "Spicy Sausage",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 5",
+      "Effect": "Inflict 2 Burn and cleanse 3 Chill"
+    },
+    {
+      "Item": "Sticky Stuff",
+      "Rarity": "Common",
+      "Types": "Ingredient Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Initially available",
+      "Effect": "Inflict 1 Chill and steal 1 Haste"
+    },
+    {
+      "Item": "Struggling Marlin",
+      "Rarity": "Legendary",
+      "Types": "Deep Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 11 or Morrow Level 3",
+      "Effect": "Gain 2 Empower and 1 Haste"
+    },
+    {
+      "Item": "Succulent Cheese",
+      "Rarity": "Epic",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 5",
+      "Effect": "Star Rat Type gains +3 Damage"
+    },
+    {
+      "Item": "Tender Sausage",
+      "Rarity": "Rare",
+      "Types": "Ingredient Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 5",
+      "Effect": "Gain 6 Max Health or gain 1 Empower"
+    },
+    {
+      "Item": "Tidal Clam",
+      "Rarity": "Common",
+      "Types": "Shallow Ingredient Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 5 or Morrow Initially available",
+      "Effect": "20% chance to inflict Stun for 0.5 second"
+    },
+    {
+      "Item": "Unfortunate Tuna",
+      "Rarity": "Legendary",
+      "Types": "Deep Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 11 or Morrow Level 3",
+      "Effect": "Gain 3 Mana and 6 Max Health"
+    },
+    {
+      "Item": "Vanilla Dream",
+      "Rarity": "Common",
+      "Types": "Jelly Bean Ingredient Type Food Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Heal for 5 Health"
+    },
+    {
+      "Item": "Watermelon",
+      "Rarity": "Common",
+      "Types": "Food Type Ingredient Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Mana and cleanse 1 Debuff"
+    },
+    {
+      "Item": "Willowfin",
+      "Rarity": "Rare",
+      "Types": "Shallow Ingredient Type Fish Type Food Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 5 or Morrow Initially available",
+      "Effect": "Cleanse 2 Debuff"
+    },
+    {
+      "Item": "Writhing Tentacle",
+      "Rarity": "Legendary",
+      "Types": "Abyssal Pet Type Ingredient Type",
+      "Hero": "Morrow.png Morrow",
+      "Unlock Source": "Shared Area 11 or Morrow Level 9",
+      "Effect": "Inflict 2 Chill and 3 Insanity"
+    }
+  ],
+  "charms": [
+    {
+      "Item": "Amethyst Pendant",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 2 Mana and steal 12 Health"
+    },
+    {
+      "Item": "Ancestral Spirit",
+      "Rarity": "Legendary",
+      "Types": "Pet Type Charm Type",
+      "Hero": "Harkon.png Harkon",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Gain 1 Empower or inflict 5 Chill"
+    },
+    {
+      "Item": "Bloodthorn",
+      "Rarity": "Epic",
+      "Types": "Bramble Charm Type Plant Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 9",
+      "Effect": "Gain 2 Thorns and steal 6 Max Health"
+    },
+    {
+      "Item": "Brambleheart",
+      "Rarity": "Rare",
+      "Types": "Bramble Charm Type Plant Type",
+      "Hero": "Buzz.png Buzz",
+      "Unlock Source": "Hero Level 3",
+      "Effect": "Gain 1 Thorns and inflict 1 Poison"
+    },
+    {
+      "Item": "Brimstone Powder",
+      "Rarity": "Epic",
+      "Types": "Charm Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Inflict 2 Burn and steal 10 Health"
+    },
+    {
+      "Item": "Burning Water",
+      "Rarity": "Legendary",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Inflict 2 Burn and steal Regeneration"
+    },
+    {
+      "Item": "Cave Bat",
+      "Rarity": "Epic",
+      "Types": "Charm Type Pet Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 4",
+      "Effect": "Steal 6 Health and cleanse 2 Bleed"
+    },
+    {
+      "Item": "Charged Tesseract",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Celeste.png Celeste",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Gain 1 Empower"
+    },
+    {
+      "Item": "Chef's Hat",
+      "Rarity": "Rare",
+      "Types": "Armor Type Charm Type",
+      "Hero": "Pepper.png Pepper",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Gain 1 Resist and steal 3 Max Health"
+    },
+    {
+      "Item": "Creepy Doll",
+      "Rarity": "Legendary",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 6",
+      "Effect": "Remove 2 Luck and inflict 2 Curse"
+    },
+    {
+      "Item": "Crystal Shard",
+      "Rarity": "Rare",
+      "Types": "Charm Type Mineral Type Ranged Weapon Type",
+      "Hero": "Dorf.png Dorf",
+      "Unlock Source": "Hero Level 3",
+      "Effect": "Gain 1 Resist and remove 1 Buff"
+    },
+    {
+      "Item": "Cursed Clover",
+      "Rarity": "Epic",
+      "Types": "Charm Type Plant Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Inflict 1 Poison and 2 Curse"
+    },
+    {
+      "Item": "Emerald Scarab",
+      "Rarity": "Mythic",
+      "Types": "Charm Type Pet Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 9",
+      "Effect": "Steal 1 Buff and inflict 2 Debuff"
+    },
+    {
+      "Item": "Enchanter's Antlers",
+      "Rarity": "Rare",
+      "Types": "Accessory Type Charm Type",
+      "Hero": "Fern.png Fern",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Inflict 2 Curse and cleanse 2 Curse"
+    },
+    {
+      "Item": "Eyeball",
+      "Rarity": "Common",
+      "Types": "Accessory Type Charm Type",
+      "Hero": "Enoch.png Enoch",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Inflict 1 Blind"
+    },
+    {
+      "Item": "Faulty Compass",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Morrow.png Morrow",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Inflict 3 Insanity on both player"
+    },
+    {
+      "Item": "Finely Ground Gravel",
+      "Rarity": "Common",
+      "Types": "Charm Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 3",
+      "Effect": "Inflict 1 Blind and steal 1 Luck"
+    },
+    {
+      "Item": "Forest Spirit",
+      "Rarity": "Epic",
+      "Types": "Pet Type Charm Type",
+      "Hero": "Harkon.png Harkon",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Gain 1 Empower or inflict 3 Chill"
+    },
+    {
+      "Item": "Frost Emblem",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 7",
+      "Effect": "Inflict 2 Chill"
+    },
+    {
+      "Item": "Goblin Gizmo",
+      "Rarity": "Rare",
+      "Types": "Part Charm Type Accessory Type",
+      "Hero": "Tink.png Tink",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Gain 1 Haste and 1 Regeneration"
+    },
+    {
+      "Item": "Goblin Spice Mix",
+      "Rarity": "Legendary",
+      "Types": "Charm Type Ingredient Type Food Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Steal 3 Buff and 14 Health"
+    },
+    {
+      "Item": "Golden Tail",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Luck or 1 Empower and cleanse 3 Chill"
+    },
+    {
+      "Item": "Knight's Sigil",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Ronan.png Ronan",
+      "Unlock Source": "Hero Level 3",
+      "Effect": "Gain 1 Empower"
+    },
+    {
+      "Item": "Lost Symbol",
+      "Rarity": "Common",
+      "Types": "Rune Charm Type Accessory Type",
+      "Hero": "Harkon.png Harkon",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Regeneration and remove 1 Regeneration"
+    },
+    {
+      "Item": "Mana Crystal",
+      "Rarity": "Rare",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Chana.png Chana",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 3 Mana"
+    },
+    {
+      "Item": "Noxious Red Mush",
+      "Rarity": "Rare",
+      "Types": "Charm Type Ingredient Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Inflict 1 Poison and steal 1 Regeneration"
+    },
+    {
+      "Item": "Pleasant Green Paste",
+      "Rarity": "Rare",
+      "Types": "Charm Type Ingredient Type Potion Type",
+      "Hero": "Hob Gang.png Hob Gang",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Cleanse 1 Debuff and steal 1 Mana"
+    },
+    {
+      "Item": "Poison Apple",
+      "Rarity": "Rare",
+      "Types": "Charm Type Plant Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Stun a random enemy Pet Type for 2 seconds"
+    },
+    {
+      "Item": "Prayer Bell",
+      "Rarity": "Common",
+      "Types": "Bell Accessory Type Charm Type",
+      "Hero": "Kragg.png Kragg",
+      "Unlock Source": "Hero Level 5",
+      "Effect": "Gain 2 Resist"
+    },
+    {
+      "Item": "Predator Teeth",
+      "Rarity": "Rare",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Initially available",
+      "Effect": "Gain 1 Thorns and inflict 2 Bleed"
+    },
+    {
+      "Item": "Red Widow",
+      "Rarity": "Epic",
+      "Types": "Charm Type Pet Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 3",
+      "Effect": "Gain 1 Lifesteal and inflict 3 Poison"
+    },
+    {
+      "Item": "Refined Jade",
+      "Rarity": "Rare",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Sage.png Sage",
+      "Unlock Source": "Hero Level 9",
+      "Effect": "Gain 1 Luck or 1 Empower"
+    },
+    {
+      "Item": "Snake Oil",
+      "Rarity": "Rare",
+      "Types": "Charm Type Potion Type",
+      "Hero": "Nymphedora.png Nymphedora",
+      "Unlock Source": "Hero Level 6",
+      "Effect": "Gain 3 Haste"
+    },
+    {
+      "Item": "Sundancer",
+      "Rarity": "Rare",
+      "Types": "Shallow Charm Type Pet Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Shared Area 5 or Morrow Initially available",
+      "Effect": "Inflict 1-2 Burn"
+    },
+    {
+      "Item": "Weathered Skull",
+      "Rarity": "Rare",
+      "Types": "Skull Type Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 6",
+      "Effect": "Drain 0.5 Stamina and inflict 1 Curse"
+    },
+    {
+      "Item": "Weightless Stone",
+      "Rarity": "Epic",
+      "Types": "Accessory Type Mineral Type Charm Type",
+      "Hero": "Kragg.png Kragg",
+      "Unlock Source": "Hero Level 2",
+      "Effect": "Gain 1 Haste and 1 Empower"
+    },
+    {
+      "Item": "Werewolf Paw",
+      "Rarity": "Epic",
+      "Types": "Charm Type Accessory Type",
+      "Hero": "Shared.png Shared",
+      "Unlock Source": "Area 8",
+      "Effect": "Inflict 2 Curse"
+    },
+    {
+      "Item": "Wood Sprite",
+      "Rarity": "Epic",
+      "Types": "Bloomer Pet Type Plant Type Charm Type",
+      "Hero": "Fern.png Fern",
+      "Unlock Source": "Hero Level 8",
+      "Effect": "Gain 1 Thorns and steal 2 Regeneration"
+    }
+  ]
+}

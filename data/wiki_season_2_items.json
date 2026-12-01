@@ -1,0 +1,324 @@
+{
+  "metadata": {
+    "url": "https://backpackbrawl.wiki.gg/wiki/Season_2_Items",
+    "oldid": 9280,
+    "patch": "4.0.0"
+  },
+  "items": [
+    {
+      "Item": "Axe-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Banana-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Big Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Extra Long Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Big Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Long Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Small Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Tiny Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Golden Eggnog",
+      "Rarity": "Special",
+      "Types": "Potion Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Hammer-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Indomitable Snowman",
+      "Rarity": "Special",
+      "Types": "Pet Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Long Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Magic Wrapping Paper",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Oddly-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Small Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Snow Boulder",
+      "Rarity": "Special",
+      "Types": "Ranged Weapon Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Snowball",
+      "Rarity": "Special",
+      "Types": "Ranged Weapon Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Tiny Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Very Big Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Weirdly-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    }
+  ],
+  "present_items": [
+    {
+      "Item": "Axe-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Banana-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Big Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Extra Long Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Big Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Long Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Small Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Fancy Tiny Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Hammer-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Long Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Oddly-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Small Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Tiny Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Very Big Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    },
+    {
+      "Item": "Weirdly-shaped Present",
+      "Rarity": "Special",
+      "Types": "Accessory Type",
+      "Unlock Source": "Season 2 Event"
+    }
+  ],
+  "present_rule": "On shop entered, if a present is in your bag, you will get a random item of that shape.",
+  "boons": [
+    {
+      "Item": "Bargain Hunter",
+      "Max Level": "3",
+      "Type": "Season 1 \u2022 Season 2 \u2022 Season 3"
+    },
+    {
+      "Item": "Bottomless Stocking",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Enhanced Endurance",
+      "Max Level": "3",
+      "Type": "General"
+    },
+    {
+      "Item": "Folded Steel",
+      "Max Level": "5",
+      "Type": "General"
+    },
+    {
+      "Item": "Gambler's Fortitude",
+      "Max Level": "5",
+      "Type": "General"
+    },
+    {
+      "Item": "It Fell Off A Sleigh",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Keen Edges",
+      "Max Level": "5",
+      "Type": "General"
+    },
+    {
+      "Item": "Kill Command",
+      "Max Level": "3",
+      "Type": "General"
+    },
+    {
+      "Item": "Mealtime Metabolism",
+      "Max Level": "5",
+      "Type": "General"
+    },
+    {
+      "Item": "Naughty or Nice",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Pantry Power",
+      "Max Level": "5",
+      "Type": "General"
+    },
+    {
+      "Item": "Rich Flavour",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Rippon Ripper",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Snowballer",
+      "Max Level": "1",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Sticky Fingers",
+      "Max Level": "3",
+      "Type": "Season 2 \u2022 Season 4"
+    },
+    {
+      "Item": "The Spirit of Heistmas",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Thoughtful Thrifts",
+      "Max Level": "3",
+      "Type": "Season 2"
+    },
+    {
+      "Item": "Transmutation",
+      "Max Level": "5",
+      "Type": "Season 1 \u2022 Season 2 \u2022 Season 3"
+    },
+    {
+      "Item": "Upcycling",
+      "Max Level": "3",
+      "Type": "General"
+    },
+    {
+      "Item": "Wrap It Up",
+      "Max Level": "3",
+      "Type": "Season 2"
+    }
+  ]
+}

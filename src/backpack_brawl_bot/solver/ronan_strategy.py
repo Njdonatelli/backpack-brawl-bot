@@ -44,6 +44,8 @@ _TIER_S = (
     "cactus",
     "stamina potion",
     "heroic potion",
+    "golden eggnog",
+    "indomitable snowman",
     "banana",
     "clover",
     "unique",
@@ -157,6 +159,11 @@ _BOON_KEYWORDS: dict[str, float] = {
     "haste": 3.5,
     "speed": 3.5,
     "bleed": 3.0,
+    "folded steel": 5.0,
+    "endurance": 4.5,
+    "fortitude": 4.0,
+    "bargain": 3.5,
+    "stocking": 3.0,
 }
 
 

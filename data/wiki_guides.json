@@ -31,8 +31,32 @@
       {
         "title": "Buffs and Debuffs",
         "url": "https://backpackbrawl.wiki.gg/wiki/Buffs_and_Debuffs",
+        "oldid": 9431,
         "patch": "4.0.0",
-        "status": "ingested_from_community_index"
+        "dataset": "data/wiki_buffs_debuffs.json",
+        "status": "ingested"
+      },
+      {
+        "title": "Item Types",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Item_Types",
+        "patch": "4.0.0",
+        "dataset": "data/wiki_item_types.json",
+        "status": "ingested"
+      },
+      {
+        "title": "List of Ingredient and Charm's Absorb Effects",
+        "url": "https://backpackbrawl.wiki.gg/wiki/List_of_Ingredient_and_Charm%27s_Absorb_Effects",
+        "patch": "4.0.0",
+        "dataset": "data/wiki_absorb_effects.json",
+        "status": "ingested"
+      },
+      {
+        "title": "Season 2 Items",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Season_2_Items",
+        "oldid": 9280,
+        "patch": "4.0.0",
+        "dataset": "data/wiki_season_2_items.json",
+        "status": "ingested"
       }
     ]
   },
