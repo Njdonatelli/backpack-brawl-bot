@@ -15,6 +15,11 @@ from backpack_brawl_bot.models.schemas import (
     RecipeDef,
     StarOffset,
 )
+from backpack_brawl_bot.models.wikigg_loader import (
+    WikiItem,
+    load_wikigg_items,
+    load_wikigg_recipes,
+)
 
 _NUM_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 _STAT_TOKEN_RE = re.compile(
@@ -33,6 +38,9 @@ _RARITY_BASE_COST: dict[str, int] = {
     "epic": 7,
     "legendary": 9,
     "mythic": 11,
+    "unique": 10,
+    "relic": 10,
+    "special": 6,
 }
 
 _RARITY_POWER_BONUS: dict[str, float] = {
@@ -42,6 +50,9 @@ _RARITY_POWER_BONUS: dict[str, float] = {
     "epic": 5.0,
     "legendary": 7.5,
     "mythic": 10.0,
+    "unique": 9.0,
+    "relic": 9.5,
+    "special": 5.0,
 }
 
 # Real crafting recipes (ing_a, ing_b, result_id, craft_bonus) registered when all 3 exist.
@@ -64,17 +75,17 @@ _KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
     ("cave_bat", "ancient_soul", "haunted_bat", 14.0),
     ("bat_visor", "vampire_worm", "bloodsucker_s_visage", 15.0),
     # Ronan
-    ("wooden_buckler", "cactus", "spiked_shield", 14.0),
+    ("wooden_buckler", "tusk", "spiked_shield", 14.0),
     ("training_blade", "whetstone", "hooked_blade", 12.0),
-    ("hooked_blade", "whetstone", "jagged_blade", 14.0),
+    ("wooden_sword", "cactus", "jagged_blade", 14.0),
     ("jagged_blade", "iron_bar", "champion_s_ripper", 16.0),
-    ("wooden_buckler", "iron_bar", "heater_shield", 13.0),
     ("heater_shield", "cactus", "thornwall", 16.0),
+    ("sturdy_targe", "leather_cloak", "heater_shield", 14.0),
     ("leather_armor", "cactus", "spinegrowth_breastplate", 15.0),
     ("cactus", "water_potion", "prickly_potion", 12.0),
     ("wooden_sword", "iron_bar", "knight_s_razor", 14.0),
     # Shared
-    ("wooden_sword", "bronze_bar", "iron_sword", 12.0),
+    ("wooden_sword", "wooden_sword", "iron_sword", 12.0),
     ("iron_sword", "whetstone", "fine_sword", 14.0),
     ("leather_armor", "iron_bar", "chainmail", 14.0),
     ("dagger", "nightshade", "poison_dagger", 12.0),
@@ -88,7 +99,7 @@ _KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
     ("wooden_stick", "rock", "wooden_club", 10.0),
     ("brown_rat", "mild_cheese", "muck_rat", 11.0),
     ("brown_rat", "watermelon", "ratomelon", 12.0),
-    ("wooden_buckler", "bronze_bar", "sturdy_targe", 13.0),
+    ("wooden_buckler", "wooden_buckler", "sturdy_targe", 13.0),
     ("leather_cap", "iron_bar", "bolstered_helmet", 13.0),
 )
 
@@ -986,16 +997,147 @@ def _build_item_from_unlocked(entry: dict[str, Any], item_id: str) -> ItemDef:
     )
 
 
+def _extract_wikigg_tags(wiki_item: WikiItem) -> tuple[str, ...]:
+    """Derive normalized lowercase tags from a `WikiItem`'s Cargo types and hero."""
+    tags: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        norm = slugify_name(raw)
+        if norm and norm not in seen and len(norm) >= 2:
+            seen.add(norm)
+            tags.append(norm)
+
+    for raw_type in wiki_item.types:
+        _add(raw_type)
+        for token in raw_type.split():
+            _add(token)
+
+    if wiki_item.damage_max and wiki_item.damage_max > 0.0:
+        _add("weapon")
+
+    if wiki_item.hero and wiki_item.hero != "Shared":
+        _add(wiki_item.hero)
+
+    if not tags:
+        _add("accessory")
+
+    return tuple(tags)
+
+
+def _build_item_from_wikigg(
+    wiki_item: WikiItem,
+    *,
+    apply_wiki_geometry: bool = True,
+) -> ItemDef:
+    """Convert one `WikiItem` from `data/wikigg_items.json` into an `ItemDef`."""
+    rarity = (wiki_item.rarity or "common").lower()
+    is_bag = any("bag" in t.lower() for t in wiki_item.types)
+    cost = wiki_item.cost if wiki_item.cost > 0 else _RARITY_BASE_COST.get(rarity, 4)
+    sell_value = max(1, (cost + 1) // 2)
+
+    combat = {
+        "damage_min": max(0.0, float(wiki_item.damage_min or 0.0)),
+        "damage_max": max(0.0, float(wiki_item.damage_max or 0.0)),
+        "accuracy": min(
+            max((wiki_item.accuracy / 100.0) if wiki_item.accuracy is not None else 1.0, 0.0),
+            1.5,
+        ),
+        "stamina_cost": max(0.0, float(wiki_item.stamina_cost or 0.0)),
+        "cooldown": max(0.0, float(wiki_item.cooldown or 0.0)),
+        "crit_chance": min(
+            max((wiki_item.crit_chance / 100.0) if wiki_item.crit_chance is not None else 0.05, 0.0),
+            1.0,
+        ),
+        "crit_damage": max(
+            (wiki_item.crit_damage / 100.0) if wiki_item.crit_damage is not None else 0.5,
+            0.0,
+        ),
+    }
+
+    tags = _extract_wikigg_tags(wiki_item)
+    ability_lines = [
+        f"{ab.trigger}: {' '.join(ab.effects)}" if ab.trigger else " ".join(ab.effects)
+        for ab in wiki_item.abilities
+    ]
+    synthetic_entry: dict[str, Any] = {
+        "name": wiki_item.name,
+        "hero": wiki_item.hero,
+        "is_bag": is_bag,
+        "effects": ability_lines,
+    }
+    effects = _extract_effects(synthetic_entry, tags)
+
+    if apply_wiki_geometry and wiki_item.cells:
+        cells = tuple(Coord(row=r, col=c) for r, c in wiki_item.cells)
+    else:
+        cells = _infer_cells(synthetic_entry, tags)
+
+    if apply_wiki_geometry and wiki_item.stars:
+        stars = tuple(StarOffset(row=r, col=c, tag_filter=(), bonus=2.0) for r, c in wiki_item.stars)
+    else:
+        stars = ()
+
+    base_power = _infer_base_power(rarity, cost, combat, effects, is_bag)
+
+    bag_bonus_tags: tuple[str, ...] = ()
+    bag_bonus_value = 0.0
+    if is_bag:
+        if wiki_item.hero != "Shared":
+            bag_bonus_tags = (slugify_name(wiki_item.hero), "weapon", "armor")
+            bag_bonus_value = 1.5
+        else:
+            bag_bonus_tags = ("weapon", "armor", "food")
+            bag_bonus_value = 1.0
+
+    return ItemDef(
+        id=wiki_item.id,
+        name=wiki_item.name,
+        cost=cost,
+        sell_value=sell_value,
+        rarity=rarity,
+        tags=tags,
+        cells=cells,
+        stars=stars,
+        base_power=base_power,
+        is_bag=is_bag,
+        bag_bonus_tags=bag_bonus_tags,
+        bag_bonus_value=bag_bonus_value,
+        hero=wiki_item.hero,
+        stamina_cost=combat["stamina_cost"],
+        cooldown=combat["cooldown"],
+        damage_min=combat["damage_min"],
+        damage_max=combat["damage_max"],
+        accuracy=combat["accuracy"],
+        crit_chance=combat["crit_chance"],
+        crit_damage=combat["crit_damage"],
+        armor_gain=effects["armor_gain"],
+        thorns_gain=effects["thorns_gain"],
+        heal_amount=effects["heal_amount"],
+        poison_apply=effects["poison_apply"],
+        burn_apply=effects["burn_apply"],
+        curse_apply=effects["curse_apply"],
+        bleed_apply=effects["bleed_apply"],
+        lifesteal_gain=effects["lifesteal_gain"],
+    )
+
+
 def load_full_catalog(
     items_path: Path | None = None,
     recipes_path: Path | None = None,
     unlocked_path: Path | None = None,
+    enrichment_path: Path | None = None,
+    wikigg_items_path: Path | None = None,
+    wikigg_recipes_path: Path | None = None,
 ) -> Catalog:
-    """Merge starter items & recipes with all 422 unlocked items and real crafting recipes."""
+    """Merge starter items & recipes with unlocked OCR data and wiki.gg catalog/recipes."""
     repo_root = Path(__file__).resolve().parents[3]
     resolved_items = items_path or (repo_root / "data" / "items_starter.json")
     resolved_recipes = recipes_path or (repo_root / "data" / "recipes_starter.json")
     resolved_unlocked = unlocked_path or (repo_root / "data" / "unlocked_catalog.json")
+    resolved_enrichment = enrichment_path or (repo_root / "data" / "wiki_catalog_enrichment.json")
+    resolved_wikigg_items = wikigg_items_path or (repo_root / "data" / "wikigg_items.json")
+    resolved_wikigg_recipes = wikigg_recipes_path or (repo_root / "data" / "wikigg_recipes.json")
 
     items_raw = json.loads(resolved_items.read_text(encoding="utf-8"))
     recipes_raw = json.loads(resolved_recipes.read_text(encoding="utf-8"))
@@ -1054,6 +1196,76 @@ def load_full_catalog(
         items[item_id] = _build_item_from_unlocked(entry, item_id)
         seen_unlocked_ids.add(item_id)
 
+    # When caller explicitly disables enrichment_path without overriding wikigg_items_path,
+    # still register missing wiki.gg items but defer exact wiki cell/star geometry so baseline
+    # vs. enriched placeholder comparisons remain valid.
+    apply_wiki_geometry = resolved_enrichment.exists() or wikigg_items_path is not None
+
+    if resolved_wikigg_items.exists():
+        wikigg_items = load_wikigg_items(resolved_wikigg_items)
+        for wiki_id, wiki_item in wikigg_items.items():
+            if wiki_id not in items:
+                items[wiki_id] = _build_item_from_wikigg(
+                    wiki_item, apply_wiki_geometry=apply_wiki_geometry
+                )
+                continue
+
+            existing_item = items[wiki_id]
+            wiki_update: dict[str, Any] = {}
+            if apply_wiki_geometry:
+                if wiki_item.cells and len(existing_item.cells) <= 1:
+                    wiki_update["cells"] = tuple(Coord(row=r, col=c) for r, c in wiki_item.cells)
+                if wiki_item.stars and not existing_item.stars:
+                    wiki_update["stars"] = tuple(
+                        StarOffset(row=r, col=c, tag_filter=(), bonus=2.0)
+                        for r, c in wiki_item.stars
+                    )
+            if wiki_item.cooldown is not None and existing_item.cooldown == 0.0:
+                wiki_update["cooldown"] = float(wiki_item.cooldown)
+            if wiki_item.damage_max is not None and existing_item.damage_max == 0.0:
+                wiki_update["damage_min"] = float(wiki_item.damage_min or 0.0)
+                wiki_update["damage_max"] = float(wiki_item.damage_max)
+            if (
+                wiki_item.stamina_cost is not None
+                and existing_item.stamina_cost == 0.0
+                and existing_item.damage_max == 0.0
+            ):
+                wiki_update["stamina_cost"] = float(wiki_item.stamina_cost)
+            wiki_tags = _extract_wikigg_tags(wiki_item)
+            merged_tags = tuple(dict.fromkeys((*existing_item.tags, *wiki_tags)))
+            if merged_tags != existing_item.tags:
+                wiki_update["tags"] = merged_tags
+            if wiki_update:
+                items[wiki_id] = existing_item.model_copy(update=wiki_update)
+
+    enrichment_recipes: list[dict[str, Any]] = []
+    if resolved_enrichment.exists():
+        enrichment_raw = json.loads(resolved_enrichment.read_text(encoding="utf-8"))
+        enrichment_items: dict[str, dict[str, Any]] = enrichment_raw.get("items") or {}
+        enrichment_recipes = enrichment_raw.get("recipes") or []
+        for item_id, existing_item in list(items.items()):
+            wiki = enrichment_items.get(item_id) or enrichment_items.get(
+                slugify_name(existing_item.name)
+            )
+            if not wiki:
+                continue
+            wiki_update = {}
+            wiki_cells = wiki.get("cells") or []
+            if wiki_cells and len(existing_item.cells) <= 1:
+                wiki_update["cells"] = tuple(Coord(row=r, col=c) for r, c in wiki_cells)
+            wiki_stars = wiki.get("stars") or []
+            if wiki_stars and not existing_item.stars:
+                star_tags = tuple(wiki.get("star_tags") or ())
+                star_bonus = float(wiki.get("star_bonus", 2.0))
+                wiki_update["stars"] = tuple(
+                    StarOffset(row=r, col=c, tag_filter=star_tags, bonus=star_bonus)
+                    for r, c in wiki_stars
+                )
+            if wiki.get("cooldown") is not None and existing_item.cooldown == 0.0:
+                wiki_update["cooldown"] = float(wiki["cooldown"])
+            if wiki_update:
+                items[item_id] = existing_item.model_copy(update=wiki_update)
+
     for override_id, override_fields in _CURATED_ITEM_OVERRIDES.items():
         if override_id not in items:
             continue
@@ -1068,13 +1280,14 @@ def load_full_catalog(
         entry["id"]: RecipeDef.model_validate(entry)
         for entry in recipes_raw["recipes"]
     }
-    existing_pairs: set[frozenset[str]] = {
-        frozenset(r.ingredients) for r in recipes.values()
+    existing_pairs: set[tuple[str, str]] = {
+        tuple(sorted(r.ingredients))  # type: ignore[misc]
+        for r in recipes.values()
     }
 
     for ing_a, ing_b, result_id, bonus in _KNOWN_RECIPES:
         if ing_a in items and ing_b in items and result_id in items:
-            pair = frozenset((ing_a, ing_b))
+            pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
             if pair not in existing_pairs and result_id not in recipes:
                 recipes[result_id] = RecipeDef(
                     id=result_id,
@@ -1082,6 +1295,41 @@ def load_full_catalog(
                     result_id=result_id,
                     craft_bonus=bonus,
                     requires_adjacency=True,
+                )
+                existing_pairs.add(pair)
+
+    if resolved_wikigg_recipes.exists():
+        for wiki_rec in load_wikigg_recipes(resolved_wikigg_recipes):
+            if len(wiki_rec.ingredients) != 2:
+                continue
+            ing_a, ing_b = wiki_rec.ingredients
+            if ing_a in items and ing_b in items and wiki_rec.result_id in items:
+                pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
+                if pair not in existing_pairs and wiki_rec.id not in recipes:
+                    recipes[wiki_rec.id] = RecipeDef(
+                        id=wiki_rec.id,
+                        ingredients=(ing_a, ing_b),
+                        result_id=wiki_rec.result_id,
+                        craft_bonus=12.0,
+                        requires_adjacency=True,
+                    )
+                    existing_pairs.add(pair)
+
+    for rec in enrichment_recipes:
+        ings = rec.get("ingredients") or []
+        result_id = str(rec.get("result_id") or "")
+        if len(ings) != 2:
+            continue
+        ing_a, ing_b = str(ings[0]), str(ings[1])
+        if ing_a in items and ing_b in items and result_id in items:
+            pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
+            if pair not in existing_pairs and result_id not in recipes:
+                recipes[result_id] = RecipeDef(
+                    id=result_id,
+                    ingredients=(ing_a, ing_b),
+                    result_id=result_id,
+                    craft_bonus=float(rec.get("craft_bonus", 12.0)),
+                    requires_adjacency=bool(rec.get("requires_adjacency", True)),
                 )
                 existing_pairs.add(pair)
 
