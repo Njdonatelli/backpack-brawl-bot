@@ -226,12 +226,15 @@ def _find_storage_item_blobs(
         red_brown_frac = float(
             np.mean(((comp_h <= 20) | (comp_h >= 165)) & (comp_v < 115) & (comp_s >= 50))
         )
+        green_bag_frac = float(
+            np.mean((comp_h >= 38) & (comp_h <= 85) & (comp_v < 115) & (comp_s >= 35))
+        )
         is_likely_bag = (
             area >= int(cell_h * cell_h * 1.4)
             and p90_v < 120.0
             and mean_v < 90.0
             and fill >= 0.55
-            and red_brown_frac >= 0.70
+            and (red_brown_frac >= 0.70 or green_bag_frac >= 0.55)
         )
         est_width_cells = 1 if bw < 1.35 * cell_w else 2
         est_height_cells = 1 if bh < 1.35 * cell_h else 2
@@ -424,10 +427,10 @@ def _bag_candidate_targets(
     """Return up to 4 candidate locked targets (2x2 outward blocks first, then 1x2/2x1, then 1x1)."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
-    # Never place a new bag over the hero's permanent center starting bag (rows 2..3, cols 3..5).
+    # Never place a new bag over Ronan's permanent center Champion's Bag (rows 2..3, cols 4..6).
     safe_mask = [list(row) for row in unlocked_mask]
     for sr in (2, 3):
-        for sc in (3, 4, 5):
+        for sc in (4, 5, 6):
             if sr < rows and sc < cols:
                 safe_mask[sr][sc] = True
     scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
@@ -1351,10 +1354,12 @@ class BackpackShopTurnAction(CustomAction):
                 )
 
         # 2. If items are still stranded in Storage and moving an empty bag opens a larger pocket,
-        # use the Storage ▲ Backpack Layer toggle to reconfigure the bag, then rescue Storage!
+        # use the Storage ▲ Backpack Layer toggle in dry-run/offline tests only (disabled on live
+        # runs to prevent unseating Ronan's starting Green Champion's Bag into Storage).
         bag_reconfigs_applied = 0
         if (
-            assessment.bag_reconfig is not None
+            self._settle_delay_s <= 0
+            and assessment.bag_reconfig is not None
             and bool(non_bag_storage)
             and (deadline_ts is None or time.monotonic() < deadline_ts)
         ):
@@ -2967,7 +2972,9 @@ class BackpackShopTurnAction(CustomAction):
                     )
                     min_gold = 4 if (current_state.round_num or 1) <= 2 else 6
                     should_reroll = gold >= min_gold and rerolls < max_rr
-                if should_reroll:
+                if should_reroll and (
+                    self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 10.0
+                ):
                     btn = _button_center(cal, "reroll")
                     if btn is None:
                         break
