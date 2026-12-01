@@ -2546,8 +2546,8 @@ class BackpackShopTurnAction(CustomAction):
                             # empty bag via Storage -> Backpack Layer toggle opens space for it!
                             if (
                                 not fit_targets
+                                and initial_frame is None
                                 and last_frame is not None
-                                and len(occupied) <= 10
                                 and len(empty_cells) >= len(cat_item.cells)
                                 and _sc >= 8.0
                                 and time.monotonic() < turn_deadline - 10.0
