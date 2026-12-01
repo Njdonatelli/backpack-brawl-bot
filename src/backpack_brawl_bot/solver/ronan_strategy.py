@@ -316,10 +316,10 @@ def score_ronan_offer(
     if round_num >= 10 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
         score -= 12.0
         reasons.append("late_econ_trap(-12)")
-    # Avoid low-tier stamina-hog starter weapons past R6 unless upgrading a craft recipe.
+    # Avoid low-tier stamina-hog starter weapons past R6.
     if round_num >= 6 and any(k in low for k in ("training blade", "wooden sword", "wooden club")):
-        score -= 14.0
-        reasons.append("late_starter_weapon(-14)")
+        score -= 20.0
+        reasons.append("late_starter_weapon(-20)")
 
     # Stamina guardrail: prioritize 2 real stamina weapons first; boost Epic/Legendary/Mythic carry weapons.
     weapon_cap = 2 if round_num <= 4 else 3

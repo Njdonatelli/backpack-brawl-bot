@@ -1157,11 +1157,12 @@ class BackpackShopTurnAction(CustomAction):
         offer_rarity: str,
         executed_ops: list[dict[str, Any]],
         reason_label: str,
+        preferred_cell: Coord | None = None,
     ) -> tuple[bool, Any]:
-        """Inspect up to 4 visually occupied untracked board cells via tooltip and sell weak junk/common filler.
+        """Inspect up to 3 visually occupied board cells via tooltip and sell weak junk/common filler.
 
-        Clears spawned clutter (e.g. Rats, Torch, Skull, Rocks) that is absent from PersistentBoardTracker
-        while strictly protecting bags, Shields, Armor, and Epic/Legendary/Mythic/Unique gear.
+        Always verifies live tooltip OCR before dragging so stale tracker coordinates can never
+        pick up an empty bag or sell Shields, Armor, or Epic/Legendary/Mythic/Unique gear.
         """
         if last_frame is None or self._settle_delay_s <= 0 or not occupied:
             return False, last_frame
@@ -1177,12 +1178,14 @@ class BackpackShopTurnAction(CustomAction):
                 else:
                     tracked_occ.add(ti.origin)
 
-        # Prefer outer cells (outside Champion's Bag 2..3, 4..6) where Rats/Torch/Skull sit.
+        # Prefer caller-nominated weak cell first, then outer untracked cells (outside Champion's Bag).
         untracked = sorted(
             occupied - tracked_occ,
             key=lambda c: (1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0, c.row, c.col),
         )
         sampled: list[Coord] = []
+        if preferred_cell is not None and preferred_cell in occupied:
+            sampled.append(preferred_cell)
         for cell in untracked:
             if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= 2 for s in sampled):
                 sampled.append(cell)
@@ -1481,8 +1484,9 @@ class BackpackShopTurnAction(CustomAction):
         )
 
         star_opts_applied = 0
-        # 1. Reposition / rotate up to 2 sub-optimally placed star items into higher-star poses.
-        for sm in assessment.star_moves[:2]:
+        # 1. Reposition / rotate up to 2 sub-optimally placed star items in offline/dry-run tests only.
+        # Disabled on live runs because stale tracker coordinates can drag an empty bag cell and unseat bags.
+        for sm in (assessment.star_moves[:2] if self._settle_delay_s <= 0 else ()):
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
                 break
             item_def = self._catalog.items.get(sm.item_id)
@@ -2871,8 +2875,16 @@ class BackpackShopTurnAction(CustomAction):
                     ):
                         chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)
+                        is_late_starter = round_num >= 8 and chk_res_any in (
+                            "wooden_sword",
+                            "wooden_club",
+                            "training_blade",
+                            "wooden_stick",
+                            "rock",
+                            "broom",
+                        )
                         board_ids_now = {ti.item_id for ti in self._tracker.placed_items}
-                        if any(
+                        if not is_late_starter and any(
                             (chk_res_any == rec.ingredients[0] and rec.ingredients[1] in board_ids_now)
                             or (chk_res_any == rec.ingredients[1] and rec.ingredients[0] in board_ids_now)
                             for rec in self._catalog.recipes.values()
@@ -3008,7 +3020,11 @@ class BackpackShopTurnAction(CustomAction):
                                     and offer_rarity in ("epic", "legendary", "mythic")
                                 ),
                             )
-                            if victim is not None and victim.origin in occupied:
+                            if (
+                                self._settle_delay_s <= 0
+                                and victim is not None
+                                and victim.origin in occupied
+                            ):
                                 sell_op = MoveOp(
                                     kind="sell",
                                     item_id=victim.item_id,
@@ -3035,8 +3051,6 @@ class BackpackShopTurnAction(CustomAction):
                                 )
                                 weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
                                 gold = current_state.gold if current_state.gold is not None else gold
-                                if self._settle_delay_s > 0:
-                                    time.sleep(0.35)
                             elif (
                                 last_frame is not None
                                 and self._settle_delay_s > 0
@@ -3058,6 +3072,11 @@ class BackpackShopTurnAction(CustomAction):
                                     offer_rarity=offer_rarity,
                                     executed_ops=executed_ops,
                                     reason_label=f"make_room_for:{resolved_id}",
+                                    preferred_cell=(
+                                        victim.origin
+                                        if victim is not None and victim.origin in occupied
+                                        else None
+                                    ),
                                 )
                                 if sold_vis:
                                     sells += 1
