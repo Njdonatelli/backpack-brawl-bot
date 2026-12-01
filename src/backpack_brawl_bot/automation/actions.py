@@ -407,12 +407,21 @@ def _board_candidate_targets(
                 seen.add(xy)
                 scored.append(((_adj_score((c0, c_b)), 2), xy))
     for c0 in empty_cells:
+        c_r = Coord(row=c0.row, col=c0.col + 1)
+        if c0.col + 1 < cols and c_r in empty_set:
+            p1 = _cell_center(cal, c0)
+            p2 = _cell_center(cal, c_r)
+            xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
+            if xy not in seen:
+                seen.add(xy)
+                scored.append(((_adj_score((c0, c_r)), 2), xy))
+    for c0 in empty_cells:
         xy = _cell_center(cal, c0)
         if xy not in seen:
             seen.add(xy)
             scored.append(((_adj_score((c0,)), 1), xy))
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [xy for _, xy in scored[:3]]
+    return [xy for _, xy in scored[:5]]
 
 
 class BackpackStateRecognition(CustomRecognition):
@@ -603,7 +612,8 @@ class BackpackShopTurnAction(CustomAction):
         self._tracker.reconcile_observation(
             observed.grid,
             occupied_cells=occ,
-            round_num=observed.round_num,
+            # On live frames, never overwrite exact match_turns with HUD rank-shield OCR (e.g. Silver 14/32).
+            round_num=observed.round_num if self._settle_delay_s <= 0 else None,
             gold=observed.gold,
             lives=observed.lives,
             trophies=observed.trophies,
@@ -804,7 +814,8 @@ class BackpackShopTurnAction(CustomAction):
             )
             if not cands:
                 break
-            dx, dy = cands[0]
+            # Cycle across distinct empty pockets so one blocked gap never stalls all 7 storage slots.
+            dx, dy = cands[s_idx % len(cands)]
             before_occ = len(occ_now)
             self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=250)
             executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
@@ -921,7 +932,7 @@ class BackpackShopTurnAction(CustomAction):
                     empty_r = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_r)
                     if empty_r:
                         dx_r, dy_r = _board_candidate_targets(
-                            cal, current_state.grid.unlocked_mask, empty_r
+                            cal, current_state.grid.unlocked_mask, empty_r, is_2x2=True
                         )[0]
                         drop_x, drop_y = dx_r, dy_r + dy_off
                     else:
@@ -1177,7 +1188,11 @@ class BackpackShopTurnAction(CustomAction):
                     did_shop_op = True
 
             if not did_shop_op and allow_unknown_buys:
-                unlocked_cnt = sum(sum(r) for r in current_state.grid.unlocked_mask)
+                if last_frame is not None and hasattr(self._recognizer, "detect_unlocked_mask"):
+                    live_mask_now = self._recognizer.detect_unlocked_mask(last_frame)
+                    unlocked_cnt = sum(sum(r) for r in live_mask_now)
+                else:
+                    unlocked_cnt = sum(sum(r) for r in current_state.grid.unlocked_mask)
                 round_num = current_state.round_num if current_state.round_num is not None else 1
                 scored_offers: list[tuple[float, Any, ItemTooltip | None, str]] = []
                 for o in current_state.shop_offers:
@@ -1630,7 +1645,11 @@ class BackpackShopTurnAction(CustomAction):
                     else (
                         3
                         if (self._hero == "enoch" and gold >= 4)
-                        else (ENOCH_MAX_REROLLS_PER_ROUND if self._hero == "enoch" else 3)
+                        else (
+                            ENOCH_MAX_REROLLS_PER_ROUND
+                            if self._hero == "enoch"
+                            else (5 if gold >= 10 else 3)
+                        )
                     )
                 )
                 min_gold = 3 if self._hero == "enoch" else 4
