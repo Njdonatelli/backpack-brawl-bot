@@ -2870,6 +2870,7 @@ class BackpackShopTurnAction(CustomAction):
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.
         solve_grid = current_state.grid
+        unknown_occ: set[Coord] = set()
         if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells"):
             live_occ = self._recognizer.detect_occupied_cells(
                 last_frame, current_state.grid.unlocked_mask
@@ -2933,11 +2934,13 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        # Live CP-SAT repacking: trigger on ready crafts OR meaningful star-synergy gains (+2 stars).
+        # Live CP-SAT repacking: only when all occupied cells are known (no unknown_occ collisions)
+        # and ready crafts or meaningful star-synergy gains (+2 stars) exist.
         should_repack = (
             (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0))
             or (
                 initial_frame is not None
+                and not unknown_occ
                 and (
                     bool(solution.craft_pairs)
                     or solution.active_star_hits >= before_star_hits + 2
