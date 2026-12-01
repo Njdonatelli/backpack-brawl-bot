@@ -448,6 +448,7 @@ class BotRunner:
         poll_delay_s: float = 2.0,
         milestone_sms_to: str | None = None,
         every_round_sms: bool = False,
+        round_email_to: str | None = None,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
@@ -693,6 +694,7 @@ class BotRunner:
                     tracker.round_num = match_turns
                     state.round_num = match_turns
                     idle_polls = 0
+                    round_dest = round_email_to or (milestone_sms_to if every_round_sms else None)
                     shop_trophies = _read_shop_trophies(frame, self._recognizer)
                     hit_milestone: int | None = None
                     if shop_trophies is not None and shop_trophies <= match_turns + 1:
@@ -701,7 +703,12 @@ class BotRunner:
                             if shop_trophies >= ms and ms not in sent_milestones:
                                 sent_milestones.add(ms)
                                 hit_milestone = ms
-                                if not every_round_sms:
+                                # Reserve SMS texts strictly for 10 and 15 trophy milestones.
+                                if (
+                                    ms in (10, 15)
+                                    and milestone_sms_to
+                                    and milestone_sms_to != round_dest
+                                ):
                                     _send_trophy_milestone_sms(
                                         frame,
                                         ms,
@@ -727,7 +734,7 @@ class BotRunner:
                         log_path,
                         {"turn": turns, "mode": "live", "conf": round(conf, 3), **summary},
                     )
-                    if every_round_sms and milestone_sms_to:
+                    if round_dest:
                         pre_frame = (
                             shop_action.last_prefight_frame
                             if shop_action.last_prefight_frame is not None
@@ -759,7 +766,7 @@ class BotRunner:
                             jpg_path=jpg_r,
                             subject=subj_r,
                             body=body_r,
-                            sms_to=milestone_sms_to,
+                            sms_to=round_dest,
                             log_path=log_path,
                             append_fn=self._append_jsonl,
                             event_name="round_prefight_sms",
@@ -924,7 +931,10 @@ class BotRunner:
                                     frame,
                                     save_previews_dir / f"{hero.lower()}_m{match_idx}_summary.jpg",
                                 )
-                            if every_round_sms and milestone_sms_to and match_outcome != "WIN":
+                            end_dest = round_email_to or (
+                                milestone_sms_to if every_round_sms else None
+                            )
+                            if end_dest and (match_outcome != "WIN" or end_dest != milestone_sms_to):
                                 out_dir_e = save_previews_dir or log_path.parent
                                 jpg_e = out_dir_e / f"{hero.lower()}_m{match_idx}_summary.jpg"
                                 _send_screencap_sms(
@@ -932,7 +942,7 @@ class BotRunner:
                                     jpg_path=jpg_e,
                                     subject=f"{hero.title()} M{match_idx} End ({match_outcome})",
                                     body=f"{hero.title()} Match {match_idx} finished after {match_turns} rounds ({match_outcome}).",
-                                    sms_to=milestone_sms_to,
+                                    sms_to=end_dest,
                                     log_path=log_path,
                                     append_fn=self._append_jsonl,
                                     event_name="match_end_sms",
