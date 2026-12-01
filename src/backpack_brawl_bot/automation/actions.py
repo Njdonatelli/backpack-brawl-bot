@@ -424,6 +424,12 @@ def _bag_candidate_targets(
     """Return up to 4 candidate locked targets (2x2 outward blocks first, then 1x2/2x1, then 1x1)."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
+    # Never place a new bag over the hero's permanent center starting bag (rows 2..3, cols 3..5).
+    safe_mask = [list(row) for row in unlocked_mask]
+    for sr in (2, 3):
+        for sc in (3, 4, 5):
+            if sr < rows and sc < cols:
+                safe_mask[sr][sc] = True
     scored_2x2: list[tuple[int, tuple[int, int]]] = []
     cands_1x2: list[tuple[int, int]] = []
     cands_1x1: list[tuple[int, int]] = []
@@ -431,10 +437,10 @@ def _bag_candidate_targets(
     for r in range(min(rows - 1, 5)):
         for c in range(cols - 1):
             block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
-            if any(unlocked_mask[rr][cc] for rr, cc in block):
+            if any(safe_mask[rr][cc] for rr, cc in block):
                 continue
             adj = any(
-                0 <= rr + dr < rows and 0 <= cc + dc < cols and unlocked_mask[rr + dr][cc + dc]
+                0 <= rr + dr < rows and 0 <= cc + dc < cols and safe_mask[rr + dr][cc + dc]
                 for rr, cc in block
                 for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
             )
@@ -459,19 +465,19 @@ def _bag_candidate_targets(
 
     for r in range(rows):
         for c in range(cols):
-            if unlocked_mask[r][c]:
+            if safe_mask[r][c]:
                 continue
             adj = any(
-                0 <= r + dr < rows and 0 <= c + dc < cols and unlocked_mask[r + dr][c + dc]
+                0 <= r + dr < rows and 0 <= c + dc < cols and safe_mask[r + dr][c + dc]
                 for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
             )
             if not adj:
                 continue
-            if r + 1 < rows and not unlocked_mask[r + 1][c]:
+            if r + 1 < rows and not safe_mask[r + 1][c]:
                 p1 = _cell_center(cal, Coord(row=r, col=c))
                 p2 = _cell_center(cal, Coord(row=r + 1, col=c))
                 cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
-            elif c + 1 < cols and not unlocked_mask[r][c + 1]:
+            elif c + 1 < cols and not safe_mask[r][c + 1]:
                 p1 = _cell_center(cal, Coord(row=r, col=c))
                 p2 = _cell_center(cal, Coord(row=r, col=c + 1))
                 cands_1x2.append(((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2))
