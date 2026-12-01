@@ -82,13 +82,21 @@ def _footprint_center(
     item_def: ItemDef | None,
     rotation: Rotation = 0,
 ) -> tuple[int, int]:
-    """Return the geometric pixel center of an item's occupied cells."""
+    """Return the geometric pixel center of an item's occupied cells (clamped to grid bounds)."""
+    rows, cols = calibration.board_grid.rows, calibration.board_grid.cols
+    clamped_origin = Coord(
+        row=max(0, min(rows - 1, origin.row)),
+        col=max(0, min(cols - 1, origin.col)),
+    )
     if item_def is None:
-        return _cell_center(calibration, origin)
+        return _cell_center(calibration, clamped_origin)
     cells = PlacedItem(
         instance_id="_tmp", item_id=item_def.id, origin=origin, rotation=rotation
     ).occupied_cells(item_def)
-    pts = [_cell_center(calibration, c) for c in cells]
+    valid = [c for c in cells if 0 <= c.row < rows and 0 <= c.col < cols]
+    if not valid:
+        return _cell_center(calibration, clamped_origin)
+    pts = [_cell_center(calibration, c) for c in valid]
     return round(sum(p[0] for p in pts) / len(pts)), round(sum(p[1] for p in pts) / len(pts))
 
 
