@@ -523,6 +523,8 @@ class BotRunner:
                         break
 
                 if screen == ScreenState.HOME:
+                    if match_turns == 0:
+                        round_start_ts = time.monotonic()
                     if match_turns > 0:
                         # Distinguish Play (new match -> previous finished) vs Continue (resume).
                         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
