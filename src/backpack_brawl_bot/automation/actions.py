@@ -781,19 +781,26 @@ class BackpackShopTurnAction(CustomAction):
         dy_off: int,
         executed_ops: list[dict[str, Any]],
     ) -> tuple[Any, GameState]:
-        """Sweep 7 horizontal slots in Storage and move items onto empty board cells (no OCR)."""
+        """Sweep upper + lower Storage rows and move items onto empty board cells (no OCR)."""
         if last_frame is None:
             return last_frame, current_state
         fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
-        sy = int(2210 * fh / 2400)
         half_w = max(20, int(65 * fw / 1080))
-        half_h = max(20, int(65 * fh / 2400))
-        strip = last_frame[max(0, sy - half_h) : min(fh, sy + half_h), :]
+        half_h = max(20, int(60 * fh / 2400))
+        y_top = int(2085 * fh / 2400)
+        y_bot = int(2235 * fh / 2400)
+        strip = last_frame[max(0, y_top - half_h) : min(fh, y_bot + half_h), :]
         if strip.size == 0 or float(strip.std()) < 16.0:
             return last_frame, current_state
+        probe_pts: list[tuple[int, int]] = [
+            (int(fw * xf), y_top) for xf in (0.22, 0.44, 0.62, 0.78, 0.90)
+        ] + [
+            (int(fw * xf), y_bot) for xf in (0.12, 0.32, 0.50, 0.70, 0.88)
+        ]
         moved = 0
-        for s_idx, xf in enumerate((0.09, 0.23, 0.37, 0.50, 0.63, 0.77, 0.91)):
-            if moved >= 3:
+        attempts = 0
+        for s_idx, (sx, sy) in enumerate(probe_pts):
+            if moved >= 4 or attempts >= 7:
                 break
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now = self._recognizer.detect_occupied_cells(
@@ -804,7 +811,6 @@ class BackpackShopTurnAction(CustomAction):
             empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
             if not empty_now:
                 break
-            sx = int(fw * xf)
             scrop = last_frame[
                 max(0, sy - half_h) : min(fh, sy + half_h),
                 max(0, sx - half_w) : min(fw, sx + half_w),
@@ -816,8 +822,9 @@ class BackpackShopTurnAction(CustomAction):
             )
             if not cands:
                 break
-            # Cycle across distinct empty pockets so one blocked gap never stalls all 7 storage slots.
-            dx, dy = cands[s_idx % len(cands)]
+            # Cycle across distinct empty pockets so one blocked gap never stalls Storage rescue.
+            dx, dy = cands[attempts % len(cands)]
+            attempts += 1
             before_occ = len(occ_now)
             self._controller.drag(sx, sy, dx, dy + dy_off, duration_ms=250)
             executed_ops.append({"kind": "rescue_storage", "slot_index": s_idx})
@@ -832,7 +839,7 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 if after_occ < before_occ:
                     # Guard: dragging a Storage bag onto an unlocked cell unseats items! Pull it back & stop.
-                    self._controller.drag(dx, dy, int(fw * 0.50), sy, duration_ms=260)
+                    self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
                     executed_ops.append({"kind": "revert_storage_bag", "slot_index": s_idx})
                     if self._settle_delay_s > 0:
                         time.sleep(0.22)
