@@ -3629,10 +3629,27 @@ class BackpackShopTurnAction(CustomAction):
                     p_screen == ScreenState.SHOP
                     and self._recognizer.parse_hud_int(post_fight, "gold") is None
                 ):
-                    p_cal = self._calibration.scale_to(
-                        int(post_fight.shape[0]), int(post_fight.shape[1])
-                    )
+                    pfh, pfw = int(post_fight.shape[0]), int(post_fight.shape[1])
+                    p_cal = self._calibration.scale_to(pfh, pfw)
                     pbtn = _button_center(p_cal, "popup_fight")
+                    p_detect = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                    if p_detect is not None:
+                        p_boxes = p_detect(post_fight)
+                        p_joined = " ".join(b.text.lower() for b in p_boxes)
+                        if "don't show" in p_joined or "gold unspent" in p_joined:
+                            self._controller.click(int(pfw * 0.854), int(pfh * 0.538))
+                            time.sleep(0.22)
+                        fight_b = next(
+                            (
+                                b
+                                for b in p_boxes
+                                if "fight" in b.text.lower()
+                                and int(pfh * 0.35) <= b.cy <= int(pfh * 0.65)
+                            ),
+                            None,
+                        )
+                        if fight_b is not None:
+                            pbtn = (int(fight_b.cx), int(fight_b.cy))
                     if pbtn is not None:
                         self._controller.click(*pbtn)
                         executed_ops.append({"kind": "popup_fight"})
