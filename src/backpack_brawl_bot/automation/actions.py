@@ -768,7 +768,12 @@ class BackpackShopTurnAction(CustomAction):
         before_occ = len(before_occ_set)
         cur_sx, cur_sy = sx, sy
         for idx, (dx, dy) in enumerate(cands):
-            self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=250)
+            if idx == 1 and hasattr(self._controller, "drag_and_rotate"):
+                self._controller.drag_and_rotate(
+                    cur_sx, cur_sy, dx, dy + dy_off, rotation_steps=1, duration_ms=260
+                )
+            else:
+                self._controller.drag(cur_sx, cur_sy, dx, dy + dy_off, duration_ms=250)
             if self._settle_delay_s > 0:
                 time.sleep(0.22)
             frame = self._controller.screencap()
@@ -808,13 +813,14 @@ class BackpackShopTurnAction(CustomAction):
         fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
         half_w = max(20, int(65 * fw / 1080))
         half_h = max(20, int(60 * fh / 2400))
-        y_top = int(2085 * fh / 2400)
-        y_bot = int(2235 * fh / 2400)
+        y_top = int(2135 * fh / 2400)
+        y_bot = int(2245 * fh / 2400)
         strip = last_frame[max(0, y_top - half_h) : min(fh, y_bot + half_h), :]
         if strip.size == 0 or float(strip.std()) < 16.0:
             return last_frame, current_state
+        # Keep upper row strictly below Storage ▲ button (y~2055) and outside center x=0.38..0.62.
         probe_pts: list[tuple[int, int]] = [
-            (int(fw * xf), y_top) for xf in (0.22, 0.44, 0.62, 0.78, 0.90)
+            (int(fw * xf), y_top) for xf in (0.14, 0.28, 0.72, 0.86)
         ] + [
             (int(fw * xf), y_bot) for xf in (0.12, 0.32, 0.50, 0.70, 0.88)
         ]
@@ -1481,10 +1487,19 @@ class BackpackShopTurnAction(CustomAction):
                                 "wooden_sword": 2,
                                 "training_blade": 1,
                                 "fanged_axe": 2,
+                                "jagged_blade": 2,
+                                "tournament_lance": 1,
+                                "woodsmans_axe": 1,
+                                "woodsman_s_axe": 1,
                                 "iron_bar": 2,
                                 "bronze_bar": 1,
                                 "whetstone": 1,
                                 "armor_kit": 2,
+                                "leather_boots": 1,
+                                "leather_armor": 1,
+                                "leather_cloak": 1,
+                                "gloves_of_power": 1,
+                                "berserker_helmet": 1,
                                 "wooden_buckler": 2,
                                 "tusk": 1,
                                 "torch": 1,
