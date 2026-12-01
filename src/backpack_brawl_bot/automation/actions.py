@@ -339,47 +339,80 @@ def _bag_candidate_targets(
     return (cands_1x2 + cands_1x1)[:4]
 
 
+_RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
+    "iron_bar": ("wooden_sword", "training_blade", "wooden_buckler", "armor_kit", "leather_armor", "iron_bar"),
+    "whetstone": ("wooden_sword", "training_blade", "dagger", "jagged_blade", "fanged_axe"),
+    "wooden_sword": ("whetstone", "iron_bar", "steel_bar"),
+    "training_blade": ("iron_bar", "whetstone"),
+    "wooden_buckler": ("cactus", "iron_bar"),
+    "cactus": ("wooden_buckler", "leather_armor", "armor_kit"),
+    "armor_kit": ("iron_bar", "cactus", "leather_armor"),
+    "dagger": ("whetstone", "poison_apple"),
+    "poison_apple": ("dagger",),
+    "steel_bar": ("hero_sword", "knight_sword", "wooden_sword"),
+}
+
+
 def _board_candidate_targets(
     cal: CalibrationConfig,
     unlocked_mask: list[list[bool]],
     empty_cells: list[Coord],
     is_2x2: bool = False,
+    partner_cells: set[Coord] | None = None,
 ) -> list[tuple[int, int]]:
     """Return up to 3 distinct candidate board targets for placing an item."""
     empty_set = set(empty_cells)
     rows = len(unlocked_mask)
     cols = len(unlocked_mask[0]) if rows else 0
-    targets: list[tuple[int, int]] = []
+
+    def _adj_score(cells: tuple[Coord, ...]) -> int:
+        if not partner_cells:
+            return 0
+        return sum(
+            1
+            for cell in cells
+            if any(
+                Coord(row=cell.row + dr, col=cell.col + dc) in partner_cells
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            )
+        )
+
+    scored: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    seen: set[tuple[int, int]] = set()
     if is_2x2:
         for c0 in empty_cells:
+            c_b = Coord(row=c0.row + 1, col=c0.col)
+            c_r = Coord(row=c0.row, col=c0.col + 1)
+            c_br = Coord(row=c0.row + 1, col=c0.col + 1)
             if (
                 c0.row + 1 < rows
                 and c0.col + 1 < cols
-                and Coord(row=c0.row + 1, col=c0.col) in empty_set
-                and Coord(row=c0.row, col=c0.col + 1) in empty_set
-                and Coord(row=c0.row + 1, col=c0.col + 1) in empty_set
+                and c_b in empty_set
+                and c_r in empty_set
+                and c_br in empty_set
             ):
-                pts = [
-                    _cell_center(cal, c0),
-                    _cell_center(cal, Coord(row=c0.row + 1, col=c0.col)),
-                    _cell_center(cal, Coord(row=c0.row, col=c0.col + 1)),
-                    _cell_center(cal, Coord(row=c0.row + 1, col=c0.col + 1)),
-                ]
-                targets.append(
-                    (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
-                )
+                block = (c0, c_b, c_r, c_br)
+                pts = [_cell_center(cal, c) for c in block]
+                xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
+                if xy not in seen:
+                    seen.add(xy)
+                    scored.append(((_adj_score(block), 3), xy))
     for c0 in empty_cells:
-        if c0.row + 1 < rows and Coord(row=c0.row + 1, col=c0.col) in empty_set:
+        c_b = Coord(row=c0.row + 1, col=c0.col)
+        if c0.row + 1 < rows and c_b in empty_set:
             p1 = _cell_center(cal, c0)
-            p2 = _cell_center(cal, Coord(row=c0.row + 1, col=c0.col))
+            p2 = _cell_center(cal, c_b)
             xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
-            if xy not in targets:
-                targets.append(xy)
+            if xy not in seen:
+                seen.add(xy)
+                scored.append(((_adj_score((c0, c_b)), 2), xy))
     for c0 in empty_cells:
         xy = _cell_center(cal, c0)
-        if xy not in targets:
-            targets.append(xy)
-    return targets[:3]
+        if xy not in seen:
+            seen.add(xy)
+            scored.append(((_adj_score((c0,)), 1), xy))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [xy for _, xy in scored[:3]]
 
 
 class BackpackStateRecognition(CustomRecognition):
@@ -681,12 +714,15 @@ class BackpackShopTurnAction(CustomAction):
         before_frame: Any = None,
         is_2x2: bool = False,
         preferred_targets: list[tuple[int, int]] | None = None,
+        partner_cells: set[Coord] | None = None,
     ) -> tuple[bool, Any, Coord | None]:
         """Drag an item onto candidate board cells, verify occupied count increases, and return landing origin."""
         cands = (
             preferred_targets
             if preferred_targets is not None
-            else _board_candidate_targets(cal, unlocked_mask, empty_cells, is_2x2=is_2x2)
+            else _board_candidate_targets(
+                cal, unlocked_mask, empty_cells, is_2x2=is_2x2, partner_cells=partner_cells
+            )
         )
         if not cands:
             return False, None, None
@@ -1317,12 +1353,18 @@ class BackpackShopTurnAction(CustomAction):
                                 "wooden_sword": 1,
                                 "training_blade": 1,
                                 "fanged_axe": 2,
+                                "iron_bar": 2,
+                                "bronze_bar": 1,
+                                "whetstone": 1,
+                                "armor_kit": 1,
                                 "wooden_buckler": 1,
                                 "torch": 1,
                                 "water_potion": 1,
                                 "cactus": 2,
                                 "banana": 1,
                                 "apple": 1,
+                                "poison_apple": 1,
+                                "travelers_hat": 1,
                                 "lucky_clover": 2,
                             }
                             chk_lbl_r = (tip.name if tip is not None else None) or o.item_id or ""
@@ -1362,18 +1404,17 @@ class BackpackShopTurnAction(CustomAction):
                         scored_offers.append((sc, o, tip, reason))
                 def _offer_sort_key(
                     entry: tuple[float, Any, ItemTooltip | None, str],
-                    _wb: int = weapons_bought,
                     _uc: int = unlocked_cnt,
-                ) -> tuple[int, int, float]:
+                    _ec: int = len(empty_cells),
+                ) -> tuple[int, float]:
                     sc_val, offer_obj, tip_obj, _ = entry
                     lbl = (tip_obj.name if tip_obj is not None else None) or offer_obj.item_id or ""
                     rid = self._resolve_catalog_item_id(offer_obj.item_id, lbl)
                     c_it = self._catalog.items.get(rid)
                     is_bg = 1 if ((tip_obj is not None and tip_obj.is_bag) or (c_it is not None and c_it.is_bag)) else 0
-                    # Only force bags ahead of weapons once we have 2 stamina weapons or still <24 cells.
-                    bag_prio = is_bg if (_wb >= 2 or _uc < 24) else 0
-                    n_cells = len(c_it.cells) if c_it is not None else 1
-                    return (bag_prio, n_cells if sc_val >= 8.0 else 0, sc_val)
+                    # Only force bags ahead of high-scoring weapons/armor when board is still cramped.
+                    bag_prio = is_bg if (_uc < 26 and _ec < 6) else 0
+                    return (bag_prio, sc_val)
 
                 scored_offers.sort(key=_offer_sort_key, reverse=True)
                 for _sc, go, tip, reason in scored_offers:
@@ -1392,25 +1433,26 @@ class BackpackShopTurnAction(CustomAction):
                     )
 
                     fit_targets: list[tuple[int, int]] | None = None
-                    if not is_bag_offer and cat_item is not None:
-                        partner_ids: set[str] = set()
+                    p_cells: set[Coord] = set()
+                    if not is_bag_offer:
+                        partner_ids: set[str] = set(_RONAN_CRAFT_PARTNERS.get(resolved_id, ()))
                         for rec_def in self._catalog.recipes.values():
                             if resolved_id == rec_def.ingredients[0]:
                                 partner_ids.add(rec_def.ingredients[1])
                             elif resolved_id == rec_def.ingredients[1]:
                                 partner_ids.add(rec_def.ingredients[0])
-                        p_cells: set[Coord] = set()
                         if partner_ids and self._tracker is not None:
                             for ti in self._tracker.placed_items:
                                 if ti.item_id in partner_ids:
                                     p_cells.update(ti.occupied_cells(self._catalog))
-                        fit_targets = self._find_fitting_targets_for_item(
-                            cal,
-                            current_state.grid.unlocked_mask,
-                            empty_cells,
-                            cat_item,
-                            partner_cells=p_cells or None,
-                        )
+                        if cat_item is not None:
+                            fit_targets = self._find_fitting_targets_for_item(
+                                cal,
+                                current_state.grid.unlocked_mask,
+                                empty_cells,
+                                cat_item,
+                                partner_cells=p_cells or None,
+                            )
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
                     if (
@@ -1511,6 +1553,7 @@ class BackpackShopTurnAction(CustomAction):
                             before_frame=last_frame,
                             is_2x2=is_2x2_offer or (cat_item is None),
                             preferred_targets=fit_targets,
+                            partner_cells=p_cells or None,
                         )
                     else:
                         ok, after_frame = False, None

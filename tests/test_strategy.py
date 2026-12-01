@@ -105,6 +105,28 @@ def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
     assert broom_sc < 0
     assert ok_sc > bag_sc
 
+    # Hooked Blade must NOT be rejected by fisherman's hook junk filter.
+    hooked_tip = ItemTooltip(
+        name="Hooked Blade",
+        category="weapon",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=1.0,
+        has_craft=False,
+    )
+    hooked_sc, _ = score_ronan_offer(
+        hooked_tip, None, cost=4, on_sale=False, round_num=6,
+        unlocked_cells=30, weapons_count=2, empty_cells=6,
+    )
+    assert hooked_sc > 20.0
+
+    # Stop buying bags once board already has 36+ cells or 8+ empty cells.
+    late_bag_sc, _ = score_ronan_offer(
+        bag_tip, "leather_bag", cost=4, on_sale=False, round_num=8,
+        unlocked_cells=38, weapons_count=2, empty_cells=10,
+    )
+    assert late_bag_sc < 0
+
 
 def test_score_ronan_boon_and_survival_never_clicked(tmp_path: Path) -> None:
     import numpy as np

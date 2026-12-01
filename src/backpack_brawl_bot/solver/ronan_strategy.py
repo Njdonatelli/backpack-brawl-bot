@@ -71,6 +71,8 @@ _AVOID_ALWAYS = (
     "wand",
     "staff",
     "spellbook",
+    "dusty book",
+    "book",
     "mana orb",
     "broom",
     "essence",
@@ -78,6 +80,9 @@ _AVOID_ALWAYS = (
     "cave bat",
     "werewolf",
     "skull cap",
+    "water potion",
+    "water potlon",
+    "water fotlon",
 )
 _AVOID_LATE = ("wooden stick", "torch")
 _JUNK_ITEMS = (
@@ -85,7 +90,7 @@ _JUNK_ITEMS = (
     "pebble",
     "coal",
     "fisherman",
-    "hook",
+    "fisherman's hook",
     "ginseng",
     "coconut",
     "night dahlia",
@@ -168,8 +173,10 @@ def score_ronan_offer(
     score = 2.0
     reasons: list[str] = []
 
-    if is_bag and unlocked_cells < 38:
-        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < 30) else 6.0
+    if is_bag:
+        if unlocked_cells >= 36 or empty_cells >= 8:
+            return -15.0, f"{label} ({cost}g): enough_bag_space(-15)"
+        bag_bonus = 24.0 if (empty_cells < 6 or unlocked_cells < 28) else 8.0
         score += bag_bonus
         reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
@@ -182,9 +189,9 @@ def score_ronan_offer(
         score += 6.0
         reasons.append("tier_a(+6)")
 
-    is_off_class = any(k in low for k in _AVOID_ALWAYS) or (
-        round_num >= 3 and any(k in low for k in _AVOID_LATE)
-    )
+    if any(k in low for k in _AVOID_ALWAYS):
+        return -25.0, f"{label} ({cost}g): hard_reject_off_class(-25)"
+    is_off_class = round_num >= 3 and any(k in low for k in _AVOID_LATE)
     if is_off_class:
         score -= 12.0
         reasons.append("off_class(-12)")
@@ -219,18 +226,15 @@ def score_ronan_offer(
         score += 10.0
         reasons.append("craft(+10)")
 
-    # Stamina guardrail: prioritize 2 real stamina weapons first, scale to 3-4 high-tier weapons mid/late.
+    # Stamina guardrail: prioritize 2 real stamina weapons first, always welcome high-tier upgrades.
     weapon_cap = 2 if round_num <= 3 else (3 if round_num <= 6 else 4)
     is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
-    elif is_stamina_weapon and is_high_tier and weapons_count < 4:
-        score += 18.0
-        reasons.append("high_tier_weapon(+18)")
-    elif is_stamina_weapon and is_high_tier and weapons_count == 4 and rarity in ("epic", "legendary", "mythic"):
-        score += 10.0
-        reasons.append("mythic_weapon_upgrade(+10)")
+    elif is_stamina_weapon and is_high_tier and weapons_count < 6:
+        score += 20.0
+        reasons.append("high_tier_weapon(+20)")
     elif is_stamina_weapon and weapons_count < weapon_cap and round_num >= 4:
         score += 10.0
         reasons.append("scale_weapon(+10)")
