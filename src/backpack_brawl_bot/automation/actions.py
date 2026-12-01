@@ -32,11 +32,15 @@ from backpack_brawl_bot.models import (
 )
 from backpack_brawl_bot.models.guide_rules import load_optimized_strategy, reroll_cost
 from backpack_brawl_bot.solver import (
+    BagReconfigMove,
     PlacementSolver,
     ShopAction,
     ShopPolicy,
+    assess_board_configuration,
     build_move_plan,
     compute_board_stats,
+    plan_bag_reconfiguration,
+    rank_star_optimal_targets,
 )
 from backpack_brawl_bot.solver.enoch_strategy import (
     ENOCH_ENABLE_SELL_WEAK,
@@ -1012,51 +1016,268 @@ class BackpackShopTurnAction(CustomAction):
         empty_cells: list[Coord],
         item_def: ItemDef,
         partner_cells: set[Coord] | None = None,
+        placed_items: list[PlacedItem] | None = None,
+        occupied_cells: set[Coord] | None = None,
+        bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] | None = None,
     ) -> list[tuple[tuple[int, int], Rotation]]:
-        """Return up to 3 optimal `((x, y), rotation)` footprints across all valid 4-way rotations."""
-        from backpack_brawl_bot.models.schemas import rotate_cells, unique_rotations
-
-        empty_set = set(empty_cells)
-        rows = len(unlocked_mask)
-        cols = len(unlocked_mask[0]) if rows else 0
-        scored: list[tuple[tuple[int, int, int], tuple[int, int], Rotation]] = []
+        """Return up to 3 star- & craft-optimal `((x, y), rotation)` footprints across 4-way rotations."""
+        ranked = rank_star_optimal_targets(
+            unlocked_mask,
+            empty_cells,
+            item_def,
+            catalog=self._catalog,
+            placed_items=placed_items,
+            occupied_cells=occupied_cells,
+            bag_bonuses=bag_bonuses,
+            partner_cells=partner_cells,
+            limit=6,
+        )
+        out: list[tuple[tuple[int, int], Rotation]] = []
         seen: set[tuple[tuple[int, int], Rotation]] = set()
-        for rot in unique_rotations(item_def.cells, item_def.stars):
-            rcells = rotate_cells(item_def.cells, rot)
-            if not rcells:
+        for cand in ranked:
+            pts = [_cell_center(cal, cell) for cell in cand.cells]
+            xy = (
+                round(sum(p[0] for p in pts) / len(pts)),
+                round(sum(p[1] for p in pts) / len(pts)),
+            )
+            key = (xy, cand.rotation)
+            if key not in seen:
+                seen.add(key)
+                out.append(key)
+                if len(out) >= 3:
+                    break
+        return out
+
+    def _execute_bag_reconfig(
+        self,
+        move: BagReconfigMove,
+        last_frame: Any,
+        current_state: GameState,
+        cal: CalibrationConfig,
+        executed_ops: list[dict[str, Any]],
+    ) -> tuple[bool, Any, GameState]:
+        """Move an empty bag via Storage ▲ -> Backpack Layer toggle without displacing items."""
+        if last_frame is None:
+            return False, last_frame, current_state
+        fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
+        open_btn = _button_center(cal, "storage_open") or (int(fw * 0.50), int(fh * 0.853))
+        close_btn = _button_center(cal, "storage_close") or (int(fw * 0.50), int(fh * 0.553))
+        toggle_btn = _button_center(cal, "bag_layer_toggle") or (int(fw * 0.835), int(fh * 0.575))
+
+        # When Storage is open, the Inventory grid shifts upward by exact 720px on 2400px height.
+        y_shift = round(720 * fh / 2400)
+        src_pts = [_cell_center(cal, c) for c in move.src_cells]
+        dst_pts = [_cell_center(cal, c) for c in move.dst_cells]
+        src_x = round(sum(p[0] for p in src_pts) / len(src_pts))
+        src_y = round(sum(p[1] for p in src_pts) / len(src_pts)) - y_shift
+        dst_x = round(sum(p[0] for p in dst_pts) / len(dst_pts))
+        dst_h = max(1, len({c.row for c in move.dst_cells}))
+        dst_y_raw = round(sum(p[1] for p in dst_pts) / len(dst_pts)) - y_shift
+        dst_y = min(fh - max(60, round(110 * fh / 2400)), dst_y_raw + _drag_offset_y(cal, dst_h))
+
+        before_occ = (
+            len(self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask))
+            if hasattr(self._recognizer, "detect_occupied_cells")
+            else 0
+        )
+        toggled = False
+        opened = False
+        try:
+            # 1. Open Storage drawer
+            self._controller.click(*open_btn)
+            opened = True
+            if self._settle_delay_s > 0:
+                time.sleep(0.65)
+            # 2. Enable Backpack Layer toggle
+            self._controller.click(*toggle_btn)
+            toggled = True
+            if self._settle_delay_s > 0:
+                time.sleep(0.45)
+            # 3. Drag (and optionally rotate) the empty bag in the shifted open-Storage board
+            if move.rotation_steps % 4 != 0 and hasattr(self._controller, "drag_and_rotate"):
+                tap_x, tap_y = _rotate_tap_xy(cal)
+                self._controller.drag_and_rotate(
+                    src_x,
+                    src_y,
+                    dst_x,
+                    dst_y,
+                    rotation_steps=move.rotation_steps,
+                    tap_x=tap_x,
+                    tap_y=tap_y,
+                    duration_ms=340,
+                )
+            else:
+                self._controller.drag(src_x, src_y, dst_x, dst_y, duration_ms=340)
+            if self._settle_delay_s > 0:
+                time.sleep(0.45)
+        finally:
+            if toggled:
+                self._controller.click(*toggle_btn)
+                if self._settle_delay_s > 0:
+                    time.sleep(0.35)
+            if opened:
+                self._controller.click(*close_btn)
+                if self._settle_delay_s > 0:
+                    time.sleep(0.55)
+
+        after_frame = self._controller.screencap()
+        new_mask = self._recognizer.detect_unlocked_mask(after_frame)
+        new_cnt = sum(sum(r) for r in new_mask)
+        old_cnt = sum(sum(r) for r in current_state.grid.unlocked_mask)
+        dst_unlocked = all(
+            0 <= c.row < len(new_mask) and 0 <= c.col < len(new_mask[0]) and new_mask[c.row][c.col]
+            for c in move.dst_cells
+        )
+        after_occ = (
+            len(self._recognizer.detect_occupied_cells(after_frame, new_mask))
+            if hasattr(self._recognizer, "detect_occupied_cells")
+            else before_occ
+        )
+        ok = dst_unlocked and 10 <= new_cnt <= 48 and new_cnt >= old_cnt - 1 and after_occ >= before_occ - 1
+        executed_ops.append(
+            {
+                "kind": "reconfig_bag",
+                "reason": move.reason,
+                "rotated": bool(move.rotation_steps % 4),
+                "ok": ok,
+            }
+        )
+        if ok:
+            if self._tracker is not None:
+                self._tracker.unlocked_mask = [list(r) for r in new_mask]
+                current_state = self._tracker.to_game_state(
+                    screen=current_state.screen,
+                    shop_offers=current_state.shop_offers,
+                )
+            else:
+                current_state.grid.unlocked_mask = new_mask
+            return True, after_frame, current_state
+        return False, after_frame, current_state
+
+    def _confirm_and_optimize_board_config(
+        self,
+        last_frame: Any,
+        current_state: GameState,
+        cal: CalibrationConfig,
+        dy_off: int,
+        executed_ops: list[dict[str, Any]],
+        *,
+        deadline_ts: float | None = None,
+    ) -> tuple[Any, GameState, dict[str, Any]]:
+        """Confirm optimal star positions/orientations and rearrange empty bags if Storage items remain."""
+        if last_frame is None:
+            return last_frame, current_state, {}
+
+        live_occ = (
+            self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+            if hasattr(self._recognizer, "detect_occupied_cells")
+            else None
+        )
+        storage_blobs = _find_storage_item_blobs(last_frame, cal)
+        non_bag_storage = [b for b in storage_blobs if not b["is_likely_bag"]]
+        assessment = assess_board_configuration(
+            current_state.grid,
+            self._catalog,
+            occupied_cells=live_occ,
+            has_unplaced_storage_items=bool(non_bag_storage),
+        )
+
+        star_opts_applied = 0
+        # 1. Reposition / rotate up to 2 sub-optimally placed star items into higher-star poses.
+        for sm in assessment.star_moves[:2]:
+            if deadline_ts is not None and time.monotonic() >= deadline_ts:
+                break
+            item_def = self._catalog.items.get(sm.item_id)
+            if item_def is None:
                 continue
-            max_r = max(c.row for c in rcells)
-            max_c = max(c.col for c in rcells)
-            for r in range(rows - max_r):
-                for c in range(cols - max_c):
-                    abs_cells = [Coord(row=r + dc.row, col=c + dc.col) for dc in rcells]
-                    if all(
-                        unlocked_mask[cell.row][cell.col] and cell in empty_set
-                        for cell in abs_cells
-                    ):
-                        pts = [_cell_center(cal, cell) for cell in abs_cells]
-                        xy = (
-                            round(sum(p[0] for p in pts) / len(pts)),
-                            round(sum(p[1] for p in pts) / len(pts)),
-                        )
-                        key = (xy, rot)
-                        if key not in seen:
-                            seen.add(key)
-                            adj_hits = 0
-                            if partner_cells:
-                                for cell in abs_cells:
-                                    if any(
-                                        Coord(row=cell.row + dr, col=cell.col + dc) in partner_cells
-                                        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
-                                    ):
-                                        adj_hits += 1
-                            bonus_hits = sum(
-                                1 for cell in abs_cells if cell.row in (2, 3) and cell.col in (4, 5, 6)
-                            )
-                            upright_pref = 1 if rot == 0 else 0
-                            scored.append(((adj_hits, bonus_hits, upright_pref), xy, rot))
-        scored.sort(key=lambda entry: entry[0], reverse=True)
-        return [(xy, rot) for _, xy, rot in scored[:3]]
+            occ_now = (
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set()
+            )
+            src_fp = set(
+                PlacedItem(
+                    instance_id="_s", item_id=sm.item_id, origin=sm.src_origin, rotation=sm.src_rotation
+                ).occupied_cells(item_def)
+            )
+            dst_fp = set(
+                PlacedItem(
+                    instance_id="_d", item_id=sm.item_id, origin=sm.dst_origin, rotation=sm.dst_rotation
+                ).occupied_cells(item_def)
+            )
+            if not (src_fp & occ_now) or ((dst_fp - src_fp) & occ_now):
+                continue
+            rot_steps = ((sm.dst_rotation - sm.src_rotation) % 360) // 90
+            mv_op = MoveOp(
+                kind="move_on_board",
+                item_id=sm.item_id,
+                src_cell=sm.src_origin,
+                dst_cell=sm.dst_origin,
+                rotation_steps=rot_steps,
+            )
+            pre_cnt = len(occ_now)
+            self._execute_move_op(mv_op, cal, src_rotation=sm.src_rotation)
+            executed_ops.append(
+                {
+                    "kind": "optimize_star_item",
+                    "item_id": sm.item_id,
+                    "star_gain": sm.star_gain,
+                    "rotation_steps": rot_steps,
+                }
+            )
+            if self._settle_delay_s > 0:
+                time.sleep(0.22)
+            post_f = self._controller.screencap()
+            post_cnt = (
+                len(self._recognizer.detect_occupied_cells(post_f, current_state.grid.unlocked_mask))
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else pre_cnt
+            )
+            last_frame = post_f
+            if post_cnt < pre_cnt:
+                break
+            star_opts_applied += 1
+            if self._tracker is not None:
+                self._tracker.record_move(sm.instance_id, sm.dst_origin, dst_rotation=sm.dst_rotation)
+                current_state = self._tracker.to_game_state(
+                    screen=current_state.screen,
+                    shop_offers=current_state.shop_offers,
+                )
+
+        # 2. If items are still stranded in Storage and moving an empty bag opens a larger pocket,
+        # use the Storage ▲ Backpack Layer toggle to reconfigure the bag, then rescue Storage!
+        bag_reconfigs_applied = 0
+        if (
+            assessment.bag_reconfig is not None
+            and bool(non_bag_storage)
+            and (deadline_ts is None or time.monotonic() < deadline_ts)
+        ):
+            ok_bg, last_frame, current_state = self._execute_bag_reconfig(
+                assessment.bag_reconfig, last_frame, current_state, cal, executed_ops
+            )
+            if ok_bg:
+                bag_reconfigs_applied += 1
+                last_frame, current_state = self._rescue_storage_sweep(
+                    last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=deadline_ts
+                )
+
+        final_occ = (
+            self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+            if hasattr(self._recognizer, "detect_occupied_cells")
+            else live_occ
+        )
+        final_assess = assess_board_configuration(
+            current_state.grid,
+            self._catalog,
+            occupied_cells=final_occ,
+            has_unplaced_storage_items=bool(
+                [b for b in _find_storage_item_blobs(last_frame, cal) if not b["is_likely_bag"]]
+            ),
+        )
+        report = final_assess.to_dict()
+        report["star_optimizations_applied"] = star_opts_applied
+        report["bag_reconfigs_applied"] = bag_reconfigs_applied
+        return last_frame, current_state, report
 
     def _try_place_item(
         self,
@@ -1178,11 +1399,24 @@ class BackpackShopTurnAction(CustomAction):
             return False, 0
         self._controller.click(*btn)
         if self._settle_delay_s > 0:
-            time.sleep(0.18)
+            time.sleep(0.22)
         sx, sy = offer.drag_xy
-        self._controller.click(int(sx), int(sy))
+        vx = int(cal.resolution.width * 0.50)
+        vy = int(cal.resolution.height * 0.66)
+        self._controller.drag(int(sx), int(sy), vx, vy, duration_ms=300)
         if self._settle_delay_s > 0:
-            time.sleep(0.28)
+            time.sleep(0.32)
+            # Verify banish closed the overlay (gold dropped); if not, toggle Banish button off.
+            chk_frame = self._controller.screencap()
+            after_g = (
+                self._recognizer.parse_hud_int(chk_frame, "gold")
+                if hasattr(self._recognizer, "parse_hud_int")
+                else None
+            )
+            if after_g is not None and after_g >= gold:
+                self._controller.click(*btn)
+                time.sleep(0.20)
+                return False, 0
         self._banish_uses += 1
         executed_ops.append(
             {"kind": "banish", "slot_index": offer.slot_index, "cost": banish_cost}
@@ -2304,7 +2538,46 @@ class BackpackShopTurnAction(CustomAction):
                                 empty_cells,
                                 cat_item,
                                 partner_cells=p_cells or None,
+                                placed_items=current_state.grid.placed_items,
+                                occupied_cells=occupied,
+                                bag_bonuses=current_state.grid.bag_bonuses,
                             )
+                            # If a high-value item cannot fit in current pockets, check if moving an
+                            # empty bag via Storage -> Backpack Layer toggle opens space for it!
+                            if (
+                                not fit_targets
+                                and last_frame is not None
+                                and len(empty_cells) >= len(cat_item.cells)
+                                and _sc >= 8.0
+                                and time.monotonic() < turn_deadline - 10.0
+                            ):
+                                reconfig_mv = plan_bag_reconfiguration(
+                                    current_state.grid.unlocked_mask,
+                                    occupied,
+                                    target_shape=cat_item.cells,
+                                )
+                                if reconfig_mv is not None:
+                                    ok_rc, last_frame, current_state = self._execute_bag_reconfig(
+                                        reconfig_mv, last_frame, current_state, cal, executed_ops
+                                    )
+                                    if ok_rc:
+                                        if hasattr(self._recognizer, "detect_occupied_cells"):
+                                            occupied = self._recognizer.detect_occupied_cells(
+                                                last_frame, current_state.grid.unlocked_mask
+                                            )
+                                        empty_cells = _find_empty_unlocked_cells(
+                                            current_state.grid.unlocked_mask, occupied
+                                        )
+                                        fit_targets = self._find_fitting_targets_for_item(
+                                            cal,
+                                            current_state.grid.unlocked_mask,
+                                            empty_cells,
+                                            cat_item,
+                                            partner_cells=p_cells or None,
+                                            placed_items=current_state.grid.placed_items,
+                                            occupied_cells=occupied,
+                                            bag_bonuses=current_state.grid.bag_bonuses,
+                                        )
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
                     if (
@@ -2771,6 +3044,14 @@ class BackpackShopTurnAction(CustomAction):
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
 
+        # Board configuration confirmation check: optimize star-bearing items & rearrange empty bags if needed.
+        board_config_report: dict[str, Any] = {}
+        if initial_frame is not None and last_frame is not None:
+            confirm_dl = time.monotonic() + 10.0 if self._settle_delay_s > 0 else None
+            last_frame, current_state, board_config_report = self._confirm_and_optimize_board_config(
+                last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=confirm_dl
+            )
+
         # Crafting Hammer: instantly forge ready high-impact crafts before Fight! when lit & affordable.
         if initial_frame is not None:
             hammer_gold = current_state.gold if current_state.gold is not None else 0
@@ -2850,6 +3131,7 @@ class BackpackShopTurnAction(CustomAction):
             "craft_pairs": solution.craft_pairs,
             "solve_ms": solution.solve_ms,
             "ops_count": len(executed_ops),
+            "board_config_assessment": board_config_report,
             "cpstat": cpstat.model_dump(),
         }
         self.last_turn_summary = summary
