@@ -626,7 +626,9 @@ class BotRunner:
                         else max(max_avg_round_s, 60.0)
                     )
                     limit_s = max(115.0, 2.0 * baseline_avg)
-                    if elapsed_s > limit_s or consecutive_shop_turns >= 3:
+                    if elapsed_s > limit_s or (
+                        consecutive_shop_turns >= 3 and screen != ScreenState.BATTLE
+                    ):
                         wd_dir = save_previews_dir or log_path.parent
                         wd_path = wd_dir / f"watchdog_m{match_idx}_r{match_turns}.jpg"
                         _save_preview(frame, wd_path)
