@@ -1,0 +1,190 @@
+{
+  "metadata": {
+    "ingested_at": "2026-11-30T21:15:00-08:00",
+    "sources": [
+      {
+        "title": "Basic Guide",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Basic_Guide",
+        "oldid": 9564,
+        "patch": "3.1.2",
+        "status": "ingested"
+      },
+      {
+        "title": "Advanced Guide",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Advanced_Guide",
+        "oldid": 8846,
+        "status": "under_construction_stub"
+      },
+      {
+        "title": "Community's Guide",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Community%27s_Guide",
+        "oldid": 9455,
+        "status": "index_ingested"
+      },
+      {
+        "title": "Heroes' Overview And Playstyle",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Heroes%27_Overview_And_Playstyle",
+        "oldid": 9026,
+        "patch": "4.0.0",
+        "status": "ingested_from_community_index"
+      },
+      {
+        "title": "Buffs and Debuffs",
+        "url": "https://backpackbrawl.wiki.gg/wiki/Buffs_and_Debuffs",
+        "patch": "4.0.0",
+        "status": "ingested_from_community_index"
+      }
+    ]
+  },
+  "mechanics": {
+    "inventory_grid": {
+      "rows": 6,
+      "cols": 9,
+      "max_cells": 54,
+      "bag_rule": "Bags can only be placed in empty inventory spaces; items can only be placed inside bags."
+    },
+    "crafting": {
+      "adjacency": "orthogonal_vertical_or_horizontal",
+      "crafts_per_round_limit": null,
+      "indicator": "line_of_light_between_items",
+      "multi_item_hub_rule": "For recipes with 3+ items, the first ingredient must connect orthogonally to every other ingredient."
+    },
+    "shop": {
+      "slots_per_roll": 5,
+      "sell_refund_formula": "ceil(original_cost / 2)",
+      "buyback_latest_sold": true,
+      "sale_discount_pct": 33,
+      "sale_price_formula": "ceil(original_cost * 2 / 3)",
+      "reserved_can_go_on_sale": false,
+      "reroll_cost_tiers": [
+        {"min_reroll": 1, "max_reroll": 5, "cost": 1},
+        {"min_reroll": 6, "max_reroll": 10, "cost": 2},
+        {"min_reroll": 11, "max_reroll": null, "cost": 3}
+      ],
+      "banishing_stone": {
+        "unlock_player_level": 12,
+        "base_cost": 1,
+        "cost_increment": 1,
+        "effect": "Removes item from run shop pool and replaces it."
+      },
+      "crafting_hammer": {
+        "unlock_player_level": 18,
+        "base_cost": 5,
+        "cost_increment": 5,
+        "effect": "Instantly crafts connected craftable items in shop."
+      }
+    },
+    "round_milestones": {
+      "relic_round": 5,
+      "relic_choices": 4,
+      "relic_size": [1, 1],
+      "relic_reroll_cost": 6,
+      "unique_round": 9,
+      "unique_choices_base": 2,
+      "unique_choices_lv15": 3,
+      "unique_reroll_cost": 10,
+      "bonus_rounds_unlock_level": 20,
+      "bonus_rounds_trigger": "after_15_trophies"
+    },
+    "opponent_preview": {
+      "unlock_player_level": 14,
+      "gem_reroll_costs": [1, 2, 5, 10, 20, 20, 80]
+    },
+    "buffs": [
+      "empower",
+      "haste",
+      "lifesteal",
+      "luck",
+      "mana",
+      "regeneration",
+      "thorns"
+    ],
+    "debuffs": [
+      "poison",
+      "bleed",
+      "burn",
+      "chill",
+      "blind",
+      "curse",
+      "insanity",
+      "stun"
+    ]
+  },
+  "hero_playstyles": {
+    "ronan": {
+      "archetype": "tank",
+      "focus": ["defense", "armor", "thorns"],
+      "summary": "Plays very tanky, reflects damage back to enemies, wins by outlasting and punishing attackers."
+    },
+    "enoch": {
+      "archetype": "sustain",
+      "focus": ["curse", "sustain", "lifesteal"],
+      "summary": "Weakens enemies over time, heals and survives long fights via attrition and drain."
+    },
+    "chana": {
+      "archetype": "dot",
+      "focus": ["burn", "chill"],
+      "summary": "Applies burn DoT and chill/slow control."
+    },
+    "nymphedora": {
+      "archetype": "speed",
+      "focus": ["haste", "burst"],
+      "summary": "Fast glass-cannon speed attacks."
+    },
+    "buzz": {
+      "archetype": "swarm",
+      "focus": ["bees", "pets", "multi_hit"],
+      "summary": "Overwhelms enemies with many small hits."
+    },
+    "harkon": {
+      "archetype": "berserker",
+      "focus": ["empower", "lifesteal", "regeneration"],
+      "summary": "Low-HP power spikes and all-in fights."
+    },
+    "sage": {
+      "archetype": "dot_counter",
+      "focus": ["poison", "bleed", "crit"],
+      "summary": "Applies bleed and poison while punishing multi-hit enemies."
+    },
+    "tink": {
+      "archetype": "builder",
+      "focus": ["crafting", "combos"],
+      "summary": "Engine-builder relying on complex item chains."
+    },
+    "celeste": {
+      "archetype": "scaling",
+      "focus": ["lightning", "energy", "late_scaling"],
+      "summary": "Slow build with high late-game payoff."
+    },
+    "morrow": {
+      "archetype": "rng",
+      "focus": ["fishing", "rng"],
+      "summary": "Chaotic toolbox pulling random items and effects."
+    },
+    "dorf": {
+      "archetype": "builder",
+      "focus": ["mining", "resource_scaling", "crafting"],
+      "summary": "Generates materials and crafts upgraded gear."
+    },
+    "pepper": {
+      "archetype": "sustain",
+      "focus": ["food", "healing", "sustain"],
+      "summary": "Uses food mechanics to outheal enemies in long fights."
+    },
+    "hob_gang": {
+      "archetype": "trickster",
+      "focus": ["stealing", "potions", "economy"],
+      "summary": "Manipulates items and economy with thief utility."
+    },
+    "kragg": {
+      "archetype": "tank",
+      "focus": ["block", "multi_hit", "on_hit"],
+      "summary": "Gains value from blocking and repeated on-hit procs."
+    },
+    "fern": {
+      "archetype": "scaling_sustain",
+      "focus": ["plants", "healing", "buffs"],
+      "summary": "Nature items grow stronger over fight duration."
+    }
+  }
+}

@@ -28,6 +28,7 @@ from backpack_brawl_bot.models import (
     load_heroes,
     slugify_name,
 )
+from backpack_brawl_bot.models.guide_rules import reroll_cost
 from backpack_brawl_bot.solver import (
     PlacementSolver,
     ShopAction,
@@ -339,17 +340,37 @@ def _bag_candidate_targets(
     return (cands_1x2 + cands_1x1)[:4]
 
 
+# Verified Ronan crafting adjacency pairs from wiki.gg guides & wikigg_recipes.json.
+# Note: For 3+ item recipes (Basic_Guide), the first (hub) item must connect to all other ingredients.
 _RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
-    "iron_bar": ("wooden_sword", "training_blade", "wooden_buckler", "armor_kit", "leather_armor", "iron_bar"),
-    "whetstone": ("wooden_sword", "training_blade", "dagger", "jagged_blade", "fanged_axe"),
-    "wooden_sword": ("whetstone", "iron_bar", "steel_bar"),
-    "training_blade": ("iron_bar", "whetstone"),
-    "wooden_buckler": ("cactus", "iron_bar"),
-    "cactus": ("wooden_buckler", "leather_armor", "armor_kit"),
-    "armor_kit": ("iron_bar", "cactus", "leather_armor"),
-    "dagger": ("whetstone", "poison_apple"),
-    "poison_apple": ("dagger",),
-    "steel_bar": ("hero_sword", "knight_sword", "wooden_sword"),
+    "wooden_sword": ("wooden_sword", "cactus", "whetstone"),
+    "iron_sword": ("whetstone",),
+    "whetstone": ("iron_sword", "wooden_sword", "fine_sword", "dagger"),
+    "cactus": ("wooden_sword", "cactus", "spiked_shield"),
+    "cactrio": ("spiked_shield",),
+    "jagged_blade": ("training_blade", "fanged_axe"),
+    "training_blade": ("jagged_blade",),
+    "fanged_axe": ("jagged_blade", "double_ender"),
+    "fanged_blade": ("tournament_lance", "fanged_blade"),
+    "tournament_lance": ("fanged_blade",),
+    "knight_s_razor": ("hooked_blade",),
+    "hooked_blade": ("knight_s_razor",),
+    "champion_s_ripper": ("knight_s_sigil",),
+    "errant_lance": ("knight_s_sigil",),
+    "knight_s_sigil": ("champion_s_ripper", "errant_lance"),
+    "wooden_buckler": ("wooden_buckler", "tusk"),
+    "tusk": ("wooden_buckler",),
+    "spiked_shield": ("cactrio",),
+    "defender_s_shield": ("knight_s_aegis",),
+    "knight_s_aegis": ("defender_s_shield",),
+    "armor_kit": ("leather_armor", "chainmail", "platemail", "scalemail", "thornwall", "skull_cap", "leather_belt"),
+    "leather_armor": ("armor_kit",),
+    "chainmail": ("armor_kit",),
+    "platemail": ("armor_kit", "thornwall"),
+    "scalemail": ("armor_kit", "thornwall"),
+    "thornwall": ("armor_kit", "platemail", "scalemail"),
+    "skull_cap": ("armor_kit",),
+    "leather_belt": ("armor_kit",),
 }
 
 
@@ -1383,17 +1404,19 @@ class BackpackShopTurnAction(CustomAction):
                     else:
                         if self._tracker is not None:
                             _ronan_caps = {
-                                "wooden_sword": 1,
+                                # Allow pairs/triples for verified wiki.gg Ronan crafts (Iron Sword, Heater Shield, Cactrio).
+                                "wooden_sword": 2,
                                 "training_blade": 1,
                                 "fanged_axe": 2,
                                 "iron_bar": 2,
                                 "bronze_bar": 1,
                                 "whetstone": 1,
-                                "armor_kit": 1,
-                                "wooden_buckler": 1,
+                                "armor_kit": 2,
+                                "wooden_buckler": 2,
+                                "tusk": 1,
                                 "torch": 1,
                                 "water_potion": 1,
-                                "cactus": 2,
+                                "cactus": 3,
                                 "banana": 2,
                                 "apple": 1,
                                 "red_apple": 1,
@@ -1683,15 +1706,18 @@ class BackpackShopTurnAction(CustomAction):
                     btn = _button_center(cal, "reroll")
                     if btn is None:
                         break
+                    rr_cost = reroll_cost(rerolls + 1)
+                    if gold < rr_cost:
+                        break
                     self._controller.click(*btn)
-                    executed_ops.append({"kind": "reroll"})
+                    executed_ops.append({"kind": "reroll", "cost": rr_cost})
                     rerolls += 1
                     tried_slots.clear()
                     slot_tooltips.clear()
                     if self._tracker is not None:
-                        self._tracker.gold = max(0, self._tracker.gold - 1)
+                        self._tracker.gold = max(0, self._tracker.gold - rr_cost)
                     if current_state.gold is not None:
-                        current_state.gold = max(0, current_state.gold - 1)
+                        current_state.gold = max(0, current_state.gold - rr_cost)
                 else:
                     break
 
