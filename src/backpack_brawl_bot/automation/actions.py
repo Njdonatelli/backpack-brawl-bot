@@ -1271,6 +1271,7 @@ class BackpackShopTurnAction(CustomAction):
         cal: CalibrationConfig,
         dy_off: int,
         executed_ops: list[dict[str, Any]],
+        deadline_ts: float | None = None,
     ) -> tuple[Any, GameState]:
         """Rescue Storage bags (onto locked stone) and items (onto empty cells with 90° retry)."""
         if last_frame is None:
@@ -1285,7 +1286,9 @@ class BackpackShopTurnAction(CustomAction):
 
         # Phase 1: Rescue likely Leather Bags / Fanny Packs from Storage onto adjacent LOCKED stone cells first.
         skipped_bags: list[tuple[int, int]] = []
-        for b_idx in range(3):
+        for b_idx in range(2):
+            if deadline_ts is not None and time.monotonic() >= deadline_ts:
+                break
             if not _bag_candidate_targets(cal, current_state.grid.unlocked_mask):
                 break
             blobs = _find_storage_item_blobs(last_frame, cal)
@@ -1322,10 +1325,12 @@ class BackpackShopTurnAction(CustomAction):
         moved = 0
         attempts = 0
         skipped_items: list[tuple[int, int]] = []
-        max_moves = 8
-        max_attempts = 12
+        max_moves = 5
+        max_attempts = 6
 
         while moved < max_moves and attempts < max_attempts:
+            if deadline_ts is not None and time.monotonic() >= deadline_ts:
+                break
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now = self._recognizer.detect_occupied_cells(
                     last_frame, current_state.grid.unlocked_mask
@@ -1377,10 +1382,12 @@ class BackpackShopTurnAction(CustomAction):
                     trial_plan.append((2, 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0))
 
             for c_idx, rot_steps, eff_dy in trial_plan:
-                if attempts >= max_attempts:
+                if attempts >= max_attempts or (
+                    deadline_ts is not None and time.monotonic() >= deadline_ts
+                ):
                     break
                 dx, dy = cands[c_idx]
-                dst_y = min(fh - 40, dy + eff_dy)
+                dst_y = min(fh - 110, dy + eff_dy)
                 attempts += 1
                 if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                     self._controller.drag_and_rotate(
@@ -1675,9 +1682,14 @@ class BackpackShopTurnAction(CustomAction):
                         else:
                             current_state = refreshed
 
-        # Rescue items and bags sitting in Storage before shopping.
+        turn_deadline = time.monotonic() + 60.0 if self._settle_delay_s > 0 else float("inf")
+
+        # Rescue items and bags sitting in Storage before shopping (capped at 14s).
+        pre_rescue_dl = (
+            min(turn_deadline, time.monotonic() + 14.0) if self._settle_delay_s > 0 else None
+        )
         last_frame, current_state = self._rescue_storage_sweep(
-            last_frame, current_state, cal, dy_off, executed_ops
+            last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=pre_rescue_dl
         )
 
         # Sell leftover Storage items ONLY when the board is nearly full (<= 2 empty cells)
@@ -1698,7 +1710,6 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 sells += storage_sells
 
-        turn_deadline = time.monotonic() + 65.0 if self._settle_delay_s > 0 else float("inf")
         for _ in range(self._max_shop_steps):
             if time.monotonic() >= turn_deadline:
                 break
@@ -2192,6 +2203,15 @@ class BackpackShopTurnAction(CustomAction):
                         )
                         chk_lbl_s = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res_s = self._resolve_catalog_item_id(o.item_id, chk_lbl_s)
+                        cat_chk_s = self._catalog.items.get(chk_res_s)
+                        is_bag_s = (tip is not None and tip.is_bag) or (
+                            cat_chk_s is not None and cat_chk_s.is_bag
+                        )
+                        if is_bag_s and (
+                            unlocked_cnt >= 42
+                            or not _bag_candidate_targets(cal, current_state.grid.unlocked_mask)
+                        ):
+                            continue
                         sc, reason = score_ronan_offer(
                             tooltip=tip,
                             item_id=chk_res_s,
@@ -2738,8 +2758,9 @@ class BackpackShopTurnAction(CustomAction):
         # Final storage sweep before Fight! only if shopping/repacking changed the board
         # (avoids repeating the exact same pre-shop sweep when no buys or moves happened).
         if buys > 0 or sells > 0 or repacked_any or self._settle_delay_s <= 0:
+            post_rescue_dl = time.monotonic() + 12.0 if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
-                last_frame, current_state, cal, dy_off, executed_ops
+                last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
 
         # Crafting Hammer: instantly forge ready high-impact crafts before Fight! when lit & affordable.
