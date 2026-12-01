@@ -1916,11 +1916,11 @@ class BackpackShopTurnAction(CustomAction):
                         else:
                             current_state = refreshed
 
-        turn_deadline = time.monotonic() + 60.0 if self._settle_delay_s > 0 else float("inf")
+        turn_deadline = time.monotonic() + 50.0 if self._settle_delay_s > 0 else float("inf")
 
-        # Rescue items and bags sitting in Storage before shopping (capped at 14s).
+        # Rescue items and bags sitting in Storage before shopping (capped at 10s).
         pre_rescue_dl = (
-            min(turn_deadline, time.monotonic() + 14.0) if self._settle_delay_s > 0 else None
+            min(turn_deadline, time.monotonic() + 10.0) if self._settle_delay_s > 0 else None
         )
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=pre_rescue_dl
@@ -3043,7 +3043,7 @@ class BackpackShopTurnAction(CustomAction):
         # Final storage sweep before Fight! only if shopping/repacking changed the board
         # (avoids repeating the exact same pre-shop sweep when no buys or moves happened).
         if buys > 0 or sells > 0 or repacked_any or self._settle_delay_s <= 0:
-            post_rescue_dl = time.monotonic() + 12.0 if self._settle_delay_s > 0 else None
+            post_rescue_dl = time.monotonic() + 8.0 if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
