@@ -326,7 +326,7 @@ def _handle_unknown_screen(
                 return f"ocr_tap:{b.text}", False, texts
 
     # 3. Launcher / Off-app / Play Games Sidekick recovery
-    if any(
+    if "progress saved" not in joined and any(
         kw in joined
         for kw in ("sidekick", "play games", "achievements", "see quest", "streaks", "prodigy")
     ):
@@ -335,14 +335,23 @@ def _handle_unknown_screen(
         return "dismiss_sidekick", False, texts
     if any(
         kw in joined
-        for kw in ("play store", "google play", "uninstall", "why this one stands out", "meet gleam")
+        for kw in (
+            "play store",
+            "google play",
+            "uninstall",
+            "why this one stands out",
+            "meet gleam",
+            "tv apps",
+            "mobile apps",
+            "system tracing",
+            "projectivy",
+        )
     ):
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         return "relaunch_app", False, texts
     if idle_polls >= 4 and any(
         kw in joined
         for kw in (
-            "projectivy",
             "settings",
             "search apps",
             "delivering to",
@@ -1161,7 +1170,12 @@ class BotRunner:
                         if poll_delay_s > 0:
                             time.sleep(1.0)
                         continue
-                    if act == "loading_wait":
+                    if act == "relaunch_app":
+                        # Reset round watchdog timer across cold app relaunch (~20s Unity boot).
+                        round_start_ts = time.monotonic()
+                        consecutive_shop_turns = 0
+                        idle_polls = 0
+                    elif act == "loading_wait":
                         idle_polls = min(idle_polls + 1, 2)
                     else:
                         idle_polls += 1

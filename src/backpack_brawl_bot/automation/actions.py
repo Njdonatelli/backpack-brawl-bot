@@ -2247,7 +2247,7 @@ class BackpackShopTurnAction(CustomAction):
                         drop_x = dx_r
                         drop_y = min(fh_f - 110, dy_r + _drag_offset_y(cal, 1))
                     else:
-                        drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 0.92)
+                        drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 0.90)
                     self._controller.drag(
                         int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=300
                     )
