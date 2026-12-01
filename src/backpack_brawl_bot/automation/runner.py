@@ -26,7 +26,12 @@ from backpack_brawl_bot.automation.controller import (
 )
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
 from backpack_brawl_bot.state import PersistentBoardTracker
-from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
+from backpack_brawl_bot.vision import (
+    BoardRecognizer,
+    CalibrationConfig,
+    capture_and_assess_battle_log,
+    detect_extra_heart_offer,
+)
 
 
 @dataclass
@@ -209,8 +214,9 @@ def _handle_unknown_screen(
     ctrl: DeviceController,
     idle_polls: int,
     hero: str = "ronan",
+    allow_extra_heart: bool = True,
 ) -> tuple[str, bool, list[str]]:
-    """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Relic picks, and modals.
+    """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Extra Hearts, Relic picks, and modals.
 
     Returns `(action_taken, is_match_end_signal, ocr_texts)`.
     """
@@ -228,7 +234,27 @@ def _handle_unknown_screen(
         return "no_ocr_text", False, texts
 
     joined = " ".join(b.text.lower() for b in boxes)
-    is_match_end = "next fight" not in joined and any(
+
+    # 0. Safety exit if left on the Fight Statistics screen.
+    if "fight statistics" in joined:
+        h, w = frame.shape[:2]
+        ctrl.click(int(w * 0.083), int(h * 0.046))
+        return "battle_log_back", False, texts
+
+    # 0b. Extra Heart ('Get 1 ❤️', Uses: 1/2 or 2/2) on post-battle Victory!/Defeat! screens.
+    # Always revive before tapping Finish (0 hearts left), and refill once per battle when allowed.
+    heart_box, heart_uses = detect_extra_heart_offer(boxes)
+    can_use_heart = (
+        heart_box is not None
+        and heart_uses > 0
+        and any(k in joined for k in ("defeat", "victory"))
+        and (allow_extra_heart or "finish" in joined)
+    )
+    if can_use_heart and heart_box is not None:
+        ctrl.click(heart_box.cx, heart_box.cy)
+        return f"extra_heart:uses_{heart_uses}", False, texts
+
+    is_match_end = "next fight" not in joined and not can_use_heart and any(
         kw in joined
         for kw in (
             "trophies",
@@ -547,6 +573,9 @@ class BotRunner:
         max_avg_round_s = 0.0
         consecutive_shop_turns = 0
         saw_battle_this_round = False
+        assessed_battle_this_round = False
+        used_extra_heart_this_battle = False
+        last_battle_summary: str | None = None
         sent_milestones: set[int] = set()
 
         try:
@@ -646,6 +675,9 @@ class BotRunner:
                             match_end_seen = False
                             consecutive_shop_turns = 0
                             saw_battle_this_round = False
+                            assessed_battle_this_round = False
+                            used_extra_heart_this_battle = False
+                            last_battle_summary = None
                             round_start_ts = time.monotonic()
                             sent_milestones.clear()
                             tracker = self._new_tracker(hero, live_start=True)
@@ -737,6 +769,8 @@ class BotRunner:
                         round_start_ts = time.monotonic()
                         consecutive_shop_turns = 0
                         saw_battle_this_round = False
+                        assessed_battle_this_round = False
+                        used_extra_heart_this_battle = False
                     elif match_turns == 0:
                         round_start_ts = time.monotonic()
                     consecutive_shop_turns += 1
@@ -813,6 +847,8 @@ class BotRunner:
                             f"Cells: {summary.get('occupied_cells')}/{summary.get('unlocked_cells')} | "
                             f"Gold: {summary.get('gold')}"
                         )
+                        if last_battle_summary:
+                            body_r = f"{body_r}\nLast fight: {last_battle_summary}"
                         _send_screencap_sms(
                             frame=pre_frame,
                             jpg_path=jpg_r,
@@ -887,6 +923,8 @@ class BotRunner:
                 elif screen == ScreenState.BATTLE:
                     idle_polls = 0
                     saw_battle_this_round = True
+                    assessed_battle_this_round = False
+                    used_extra_heart_this_battle = False
                     consecutive_shop_turns = 0
                     if save_previews_dir is not None:
                         _save_preview(
@@ -897,6 +935,61 @@ class BotRunner:
                         time.sleep(max(1.2, poll_delay_s * 0.6))
 
                 elif screen == ScreenState.POST_BATTLE:
+                    if not assessed_battle_this_round:
+                        assessment, log_g = capture_and_assess_battle_log(
+                            ctrl,
+                            self._recognizer,
+                            frame,
+                            self._calibration,
+                            outcome="UNKNOWN",
+                            capture_opponent=True,
+                            settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
+                            save_dir=save_previews_dir,
+                            prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                        )
+                        assessed_battle_this_round = True
+                        gestures += log_g
+                        if assessment is not None:
+                            last_battle_summary = assessment.summary_line
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "battle_log_assessment",
+                                    "match_idx": match_idx,
+                                    "round_num": match_turns,
+                                    **assessment.to_dict(),
+                                },
+                            )
+                            frame = ctrl.screencap()
+                    detect_pb = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                    pb_boxes = detect_pb(frame) if detect_pb is not None else []
+                    pb_joined = " ".join(b.text.lower() for b in pb_boxes)
+                    hb_pb, h_uses_pb = detect_extra_heart_offer(pb_boxes)
+                    if (
+                        hb_pb is not None
+                        and h_uses_pb > 0
+                        and any(k in pb_joined for k in ("defeat", "victory"))
+                        and (not used_extra_heart_this_battle or "finish" in pb_joined)
+                    ):
+                        ctrl.click(hb_pb.cx, hb_pb.cy)
+                        gestures += 1
+                        used_extra_heart_this_battle = True
+                        tracker.lives = min(5, tracker.lives + 1)
+                        idle_polls = 0
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "extra_heart_used",
+                                "screen": "POST_BATTLE",
+                                "match_idx": match_idx,
+                                "round_num": match_turns,
+                                "uses_before": h_uses_pb,
+                            },
+                        )
+                        round_start_ts = time.monotonic()
+                        if poll_delay_s > 0:
+                            time.sleep(1.0)
+                        continue
                     btn = _button_center(cal, "next_round")
                     if btn is not None:
                         ctrl.click(*btn)
@@ -938,9 +1031,76 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 else:
+                    # Capture post-battle Fight Statistics once per battle before dismissing overlay.
+                    if not assessed_battle_this_round:
+                        detect_unk = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        pre_boxes = detect_unk(frame) if detect_unk is not None else []
+                        pre_joined = " ".join(b.text.lower() for b in pre_boxes)
+                        is_pb_overlay = (
+                            "fight statistics" not in pre_joined
+                            and any(k in pre_joined for k in ("victory!", "defeat!"))
+                            and any(k in pre_joined for k in ("next fight", "finish", "get1", "get 1"))
+                        )
+                        if is_pb_overlay:
+                            pb_out = (
+                                "WIN"
+                                if ("victory!" in pre_joined and "defeat!" not in pre_joined)
+                                else "LOSS"
+                            )
+                            assessment, log_g = capture_and_assess_battle_log(
+                                ctrl,
+                                self._recognizer,
+                                frame,
+                                self._calibration,
+                                outcome=pb_out,
+                                capture_opponent=True,
+                                settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
+                                save_dir=save_previews_dir,
+                                prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                            )
+                            assessed_battle_this_round = True
+                            gestures += log_g
+                            if assessment is not None:
+                                last_battle_summary = assessment.summary_line
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "battle_log_assessment",
+                                        "match_idx": match_idx,
+                                        "round_num": match_turns,
+                                        **assessment.to_dict(),
+                                    },
+                                )
+                                frame = ctrl.screencap()
+
                     act, is_end, ocr_texts = _handle_unknown_screen(
-                        frame, self._recognizer, ctrl, idle_polls + 1, hero=hero
+                        frame,
+                        self._recognizer,
+                        ctrl,
+                        idle_polls + 1,
+                        hero=hero,
+                        allow_extra_heart=(not used_extra_heart_this_battle),
                     )
+                    if act.startswith("extra_heart:"):
+                        gestures += 1
+                        idle_polls = 0
+                        used_extra_heart_this_battle = True
+                        tracker.lives = min(5, tracker.lives + 1)
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "extra_heart_used",
+                                "screen": "UNKNOWN",
+                                "match_idx": match_idx,
+                                "round_num": match_turns,
+                                "action": act,
+                                "ocr_texts": ocr_texts,
+                            },
+                        )
+                        round_start_ts = time.monotonic()
+                        if poll_delay_s > 0:
+                            time.sleep(1.0)
+                        continue
                     if act == "loading_wait":
                         idle_polls = min(idle_polls + 1, 2)
                     else:
@@ -949,7 +1109,9 @@ class BotRunner:
                         ctrl.start_app(
                             "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
                         )
-                    if act.startswith(("ocr_tap", "relic", "tap_neutral", "cloud_sync", "select_hero")):
+                    if act.startswith(
+                        ("ocr_tap", "relic", "tap_neutral", "cloud_sync", "select_hero", "battle_log")
+                    ):
                         gestures += 1
                     if act.startswith("relic") and save_previews_dir is not None:
                         _save_preview(
@@ -994,11 +1156,17 @@ class BotRunner:
                             if end_dest and (match_outcome != "WIN" or end_dest != milestone_sms_to):
                                 out_dir_e = save_previews_dir or log_path.parent
                                 jpg_e = out_dir_e / f"{hero.lower()}_m{match_idx}_summary.jpg"
+                                end_body = (
+                                    f"{hero.title()} Match {match_idx} finished after "
+                                    f"{match_turns} rounds ({match_outcome})."
+                                )
+                                if last_battle_summary:
+                                    end_body = f"{end_body}\nLast fight: {last_battle_summary}"
                                 _send_screencap_sms(
                                     frame=frame,
                                     jpg_path=jpg_e,
                                     subject=f"{hero.title()} M{match_idx} End ({match_outcome})",
-                                    body=f"{hero.title()} Match {match_idx} finished after {match_turns} rounds ({match_outcome}).",
+                                    body=end_body,
                                     sms_to=end_dest,
                                     log_path=log_path,
                                     append_fn=self._append_jsonl,
