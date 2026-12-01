@@ -1998,7 +1998,49 @@ class BackpackShopTurnAction(CustomAction):
         attempts = 0
         has_locked_bag_room = bool(_bag_candidate_targets(cal, current_state.grid.unlocked_mask))
 
-        while sold < max_sells and attempts < max_sells + 3:
+        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+        dismiss_xy = (
+            int(cal.resolution.width * 0.46),
+            int(cal.resolution.height * 0.48),
+        )
+        _STORAGE_PROTECTED_WORDS = (
+            "sword",
+            "axe",
+            "blade",
+            "lance",
+            "shield",
+            "buckler",
+            "aegis",
+            "thornwall",
+            "armor",
+            "platemail",
+            "scalemail",
+            "chainmail",
+            "helmet",
+            "helm",
+            "sigil",
+            "cactrio",
+            "boots",
+            "belt",
+            "clover",
+            "banana",
+            "harp",
+            "hammer",
+            "mace",
+            "spear",
+            "tusk",
+            "whetstone",
+            "iron bar",
+            "steel bar",
+            "bag",
+            "sack",
+            "pack",
+            "pouch",
+            "satchel",
+            "quiver",
+        )
+
+        while sold < max_sells and attempts < max_sells + 5:
             blobs = _find_storage_item_blobs(last_frame, cal)
             # Prefer selling non-bag items; never sell a Storage bag while locked cells remain.
             sell_blobs = [
@@ -2018,6 +2060,27 @@ class BackpackShopTurnAction(CustomAction):
             )
             b0 = sell_blobs[0]
             sx, sy = int(b0["x"]), int(b0["y"])
+
+            # Tooltip guard on live runs: never blindly sell Rare+/Epic+/Unique gear, weapons, shields, or bags!
+            if self._settle_delay_s > 0 and detect_boxes is not None:
+                self._controller.click(sx, sy)
+                time.sleep(0.14)
+                tip_frame = self._controller.screencap()
+                th, tw = tip_frame.shape[:2]
+                overlay = tip_frame[int(th * 0.14) : int(th * 0.84), int(tw * 0.04) : int(tw * 0.96)]
+                tip = parse_tooltip_texts([b.text for b in detect_boxes(overlay)])
+                self._controller.click(*dismiss_xy)
+                time.sleep(0.08)
+                low_name = tip.name.lower()
+                low_rar = tip.rarity.lower()
+                is_protected_bag = tip.is_bag and has_locked_bag_room
+                is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique")
+                is_protected_gear = any(pw in low_name for pw in _STORAGE_PROTECTED_WORDS)
+                if is_protected_bag or is_protected_tier or is_protected_gear:
+                    skipped.append((sx, sy))
+                    attempts += 1
+                    continue
+
             before_count = len(blobs)
             before_gold = (
                 self._recognizer.parse_hud_int(last_frame, "gold")
@@ -2147,7 +2210,7 @@ class BackpackShopTurnAction(CustomAction):
                     if "unique" in top_joined
                     else (0.76, 0.41, 0.24, 0.59, 0.50, 0.67, 0.33)
                 )
-                for x_frac in x_fracs:
+                for r_try, x_frac in enumerate(x_fracs):
                     occ_r = (
                         self._recognizer.detect_occupied_cells(
                             last_frame, current_state.grid.unlocked_mask
@@ -2156,13 +2219,20 @@ class BackpackShopTurnAction(CustomAction):
                         else set()
                     )
                     empty_r = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_r)
-                    if empty_r:
+                    # Relics are 1x1; use 1-row drag offset on first 2 tries, then fall back directly
+                    # to Storage so the Choose-a-Relic overlay always closes and reveals the normal shop.
+                    if empty_r and r_try < 2:
                         dx_r, dy_r = _board_candidate_targets(
-                            cal, current_state.grid.unlocked_mask, empty_r, is_2x2=True
+                            cal,
+                            current_state.grid.unlocked_mask,
+                            empty_r,
+                            is_2x2=False,
+                            is_1x1=True,
                         )[0]
-                        drop_x, drop_y = dx_r, dy_r + dy_off
+                        drop_x = dx_r
+                        drop_y = min(fh_f - 110, dy_r + _drag_offset_y(cal, 1))
                     else:
-                        drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 2220 / 2400)
+                        drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 0.92)
                     self._controller.drag(
                         int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=300
                     )
@@ -3407,8 +3477,8 @@ class BackpackShopTurnAction(CustomAction):
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
 
-        # Post-shop Storage overflow cleanup: if 4+ non-bag items remain stranded in Storage
-        # after final rescue, sell up to 2 smallest items so Storage never overflows.
+        # Post-shop Storage overflow cleanup: if 6+ non-bag items remain stranded in Storage
+        # after final rescue, sell up to 2 verified clutter items so Storage never overflows.
         if (
             self._settle_delay_s > 0
             and last_frame is not None
@@ -3417,7 +3487,7 @@ class BackpackShopTurnAction(CustomAction):
                 for b in _find_storage_item_blobs(last_frame, cal)
                 if not b["is_likely_bag"]
             )
-            >= 4
+            >= 6
         ):
             last_frame, current_state, post_storage_sells = self._sell_storage_sweep(
                 last_frame, current_state, cal, executed_ops, max_sells=2

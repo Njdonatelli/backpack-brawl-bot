@@ -283,3 +283,66 @@ def test_late_carry_weapon_outscores_econ_chest_and_helmet_even_without_ocr_stam
     assert sc_axe > 35.0
     assert sc_chest < 0.0
     assert sc_axe > sc_chest + 30.0
+
+
+def test_sell_storage_sweep_tooltip_guard_protects_rare_weapons_and_sells_clutter(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.automation.controller import DryRunController
+    from backpack_brawl_bot.models import GameState, GridState, ScreenState, load_catalog
+    from backpack_brawl_bot.vision import BoardRecognizer, TemplateLibrary
+
+    monkeypatch.setattr("backpack_brawl_bot.automation.actions.time.sleep", lambda _s: None)
+    cal = _make_cal().scale_to(1600, 720)
+    catalog = load_catalog()
+
+    # Two Storage blobs: left = Knight's Sigil (Epic, protected!), right = Bow Tie (Common clutter -> SOLD!)
+    frame_both = np.full((1600, 720, 3), (30, 26, 22), dtype=np.uint8)
+    frame_both[1430:1510, 90:170] = (60, 210, 210)    # left 1x1
+    frame_both[1430:1510, 480:560] = (210, 180, 70)   # right 1x1
+
+    frame_after = np.full((1600, 720, 3), (30, 26, 22), dtype=np.uint8)
+    frame_after[1430:1510, 90:170] = (60, 210, 210)   # left remains, right sold!
+
+    ocr_seq = [
+        [SimpleNamespace(text="Knight's Sigil"), SimpleNamespace(text="Epic Accessory")],
+        [SimpleNamespace(text="Bow Tie"), SimpleNamespace(text="Common Accessory")],
+    ]
+    ocr_idx = {"i": 0}
+
+    class _FakeOCR:
+        def detect_boxes(self, _img: np.ndarray) -> list[SimpleNamespace]:
+            idx = min(ocr_idx["i"], len(ocr_seq) - 1)
+            ocr_idx["i"] += 1
+            return ocr_seq[idx]
+
+    class _FakeRec(BoardRecognizer):
+        def __init__(self) -> None:
+            super().__init__(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_FakeOCR())
+
+        def parse_hud_int(self, _img: np.ndarray, _field: str) -> int | None:
+            return 10
+
+    ctrl = DryRunController(frames=[frame_both, frame_both, frame_after, frame_after], resolution=(720, 1600))
+    action = BackpackShopTurnAction(
+        recognizer=_FakeRec(),
+        catalog=catalog,
+        calibration=cal,
+        controller=ctrl,
+        settle_delay_s=0.01,
+        hero="ronan",
+    )
+    mask = [[False] * 9 for _ in range(6)]
+    state = GameState(
+        screen=ScreenState.SHOP,
+        round_num=10,
+        gold=10,
+        grid=GridState(rows=6, cols=9, unlocked_mask=mask),
+    )
+    ops: list[dict[str, object]] = []
+    _, _, sold = action._sell_storage_sweep(frame_both, state, cal, ops, max_sells=2)
+    assert sold == 1
+    drags = [g for g in ctrl.gesture_log if g["op"] == "drag"]
+    assert len(drags) == 1
+    assert drags[0]["x1"] > 400  # Sold right blob (Bow Tie), NEVER touched left blob (Knight's Sigil)!
