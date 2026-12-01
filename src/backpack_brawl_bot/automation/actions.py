@@ -1682,7 +1682,7 @@ class BackpackShopTurnAction(CustomAction):
         current_state: GameState,
         cal: CalibrationConfig,
         executed_ops: list[dict[str, Any]],
-        max_sells: int = 4,
+        max_sells: int = 2,
     ) -> tuple[Any, GameState, int]:
         """Sell leftover Storage items into the calibrated Sell Box to earn gold."""
         if last_frame is None:

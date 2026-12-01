@@ -612,7 +612,8 @@ class BotRunner:
                         if len(round_durations) >= 3
                         else max(max_avg_round_s, 60.0)
                     )
-                    limit_s = max(90.0, 2.0 * baseline_avg)
+                    min_floor = 110.0 if screen == ScreenState.BATTLE else 95.0
+                    limit_s = max(min_floor, 2.0 * baseline_avg)
                     if elapsed_s > limit_s or consecutive_shop_turns >= 3:
                         wd_dir = save_previews_dir or log_path.parent
                         wd_path = wd_dir / f"watchdog_m{match_idx}_r{match_turns}.jpg"
