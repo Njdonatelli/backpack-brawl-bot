@@ -59,6 +59,7 @@ from backpack_brawl_bot.vision.tooltip import (
     ItemTooltip,
     inspect_shop_offer_tooltip,
     load_tooltip_cache,
+    parse_tooltip_texts,
 )
 
 
@@ -1080,28 +1081,45 @@ class BackpackShopTurnAction(CustomAction):
         )
         return merged, self._tracker.stamina_weapon_count(self._catalog)
 
-    def _find_weakest_common_filler(self) -> TrackedItem | None:
-        """Find the weakest Common filler item on the tracked board safe to sell for an upgrade."""
+    def _find_weakest_common_filler(
+        self,
+        *,
+        round_num: int = 1,
+        allow_uncommon: bool = False,
+    ) -> TrackedItem | None:
+        """Find the weakest filler item on the tracked board safe to sell for an upgrade."""
         if self._tracker is None or not self._tracker.placed_items:
             return None
         weapon_cnt = self._tracker.weapon_count(self._catalog)
         board_ids = {ti.item_id for ti in self._tracker.placed_items}
-        protected_ingredients: set[str] = set()
+        # Protect at most 1 instance per active recipe ingredient (never lock duplicate copies).
+        protected_instance_ids: set[str] = set()
+        protected_item_ids: set[str] = set()
         for recipe in self._catalog.recipes.values():
             ing_a, ing_b = recipe.ingredients
             if ing_a in board_ids and ing_b in board_ids:
-                protected_ingredients.add(ing_a)
-                protected_ingredients.add(ing_b)
+                protected_item_ids.add(ing_a)
+                protected_item_ids.add(ing_b)
+        if round_num < 10:
+            seen_prot: set[str] = set()
+            for ti in self._tracker.placed_items:
+                if ti.item_id in protected_item_ids and ti.item_id not in seen_prot:
+                    protected_instance_ids.add(ti.instance_id)
+                    seen_prot.add(ti.item_id)
 
-        candidates: list[tuple[tuple[int, float, int], TrackedItem]] = []
+        allowed_rarities = ("common", "uncommon") if allow_uncommon else ("common",)
+        candidates: list[tuple[tuple[int, int, float, int], TrackedItem]] = []
         for ti in self._tracker.placed_items:
             item_def = self._catalog.items.get(ti.item_id)
             rarity = item_def.rarity.lower() if item_def is not None else "common"
-            if rarity != "common":
+            if rarity not in allowed_rarities:
                 continue
             if item_def is not None and item_def.is_bag:
                 continue
-            if ti.item_id in protected_ingredients:
+            if ti.instance_id in protected_instance_ids:
+                continue
+            low_id = ti.item_id.lower()
+            if any(k in low_id for k in ("shield", "buckler", "aegis", "armor", "belt", "banana", "clover")):
                 continue
             is_wpn = ti.is_weapon(self._catalog)
             if is_wpn and weapon_cnt <= 1:
@@ -1109,14 +1127,166 @@ class BackpackShopTurnAction(CustomAction):
             base_power = float(item_def.base_power) if item_def is not None else 1.0
             sell_val = int(item_def.sell_value) if item_def is not None else 1
             is_junk = any(
-                k in ti.item_id.lower()
-                for k in ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage")
+                k in low_id
+                for k in ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage", "torch", "skull")
             )
-            candidates.append(((0 if is_junk else 1, 1 if is_wpn else 0, base_power, sell_val), ti))
+            candidates.append(
+                ((0 if is_junk else 1, 0 if rarity == "common" else 1, base_power, sell_val), ti)
+            )
         if not candidates:
             return None
         candidates.sort(key=lambda pair: pair[0])
         return candidates[0][1]
+
+    def _sell_untracked_weak_board_cell(
+        self,
+        last_frame: Any,
+        cal: CalibrationConfig,
+        occupied: set[Coord],
+        *,
+        round_num: int,
+        offer_rarity: str,
+        executed_ops: list[dict[str, Any]],
+        reason_label: str,
+    ) -> tuple[bool, Any]:
+        """Inspect up to 4 visually occupied untracked board cells via tooltip and sell weak junk/common filler.
+
+        Clears spawned clutter (e.g. Rats, Torch, Skull, Rocks) that is absent from PersistentBoardTracker
+        while strictly protecting bags, Shields, Armor, and Epic/Legendary/Mythic/Unique gear.
+        """
+        if last_frame is None or self._settle_delay_s <= 0 or not occupied:
+            return False, last_frame
+        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+        if detect_boxes is None:
+            return False, last_frame
+
+        tracked_occ: set[Coord] = set()
+        if self._tracker is not None:
+            for ti in self._tracker.placed_items:
+                if ti.item_id in self._catalog.items:
+                    tracked_occ.update(ti.occupied_cells(self._catalog))
+                else:
+                    tracked_occ.add(ti.origin)
+
+        # Prefer outer cells (outside Champion's Bag 2..3, 4..6) where Rats/Torch/Skull sit.
+        untracked = sorted(
+            occupied - tracked_occ,
+            key=lambda c: (1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0, c.row, c.col),
+        )
+        sampled: list[Coord] = []
+        for cell in untracked:
+            if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= 2 for s in sampled):
+                sampled.append(cell)
+                if len(sampled) >= 4:
+                    break
+
+        _PROTECTED_WORDS = (
+            "shield",
+            "buckler",
+            "aegis",
+            "thornwall",
+            "armor",
+            "platemail",
+            "scalemail",
+            "chainmail",
+            "helmet",
+            "helm",
+            "sigil",
+            "cactrio",
+            "excalibur",
+            "champion",
+            "knight",
+            "fanged",
+            "axe",
+            "lance",
+            "banner",
+            "clover",
+            "banana",
+            "belt",
+            "crown",
+            "vanguard",
+            "quiver",
+        )
+        _JUNK_BOARD_WORDS = (
+            "rat",
+            "sausage",
+            "rock",
+            "pebble",
+            "coal",
+            "torch",
+            "wooden stick",
+            "broom",
+            "skull",
+            "fish",
+            "carp",
+            "cheese",
+            "garlic",
+            "apple",
+            "flytrap",
+            "nightshade",
+        )
+        dismiss_xy = (
+            int(cal.resolution.width * 0.46),
+            int(cal.resolution.height * 0.48),
+        )
+        sell_x, sell_y = _sell_drop_xy(cal)
+
+        for cell in sampled:
+            cx, cy = _cell_center(cal, cell)
+            self._controller.click(cx, cy)
+            time.sleep(0.15)
+            tip_frame = self._controller.screencap()
+            th, tw = tip_frame.shape[:2]
+            overlay = tip_frame[int(th * 0.06) : int(th * 0.56), int(tw * 0.04) : int(tw * 0.96)]
+            boxes = detect_boxes(overlay)
+            tip = parse_tooltip_texts([b.text for b in boxes])
+            self._controller.click(*dismiss_xy)
+            time.sleep(0.08)
+
+            low_name = tip.name.lower()
+            if tip.is_bag or low_name in ("unknown", ""):
+                continue
+            if tip.rarity.lower() in ("epic", "legendary", "mythic", "unique"):
+                continue
+            if any(pw in low_name for pw in _PROTECTED_WORDS):
+                continue
+
+            is_known_junk = any(jw in low_name for jw in _JUNK_BOARD_WORDS) or (
+                round_num >= 9 and any(w in low_name for w in ("wooden sword", "dagger", "cactus", "whetstone"))
+            )
+            is_sellable_tier = tip.rarity.lower() == "common" or (
+                round_num >= 9
+                and tip.rarity.lower() == "uncommon"
+                and offer_rarity in ("rare", "epic", "legendary", "mythic")
+            )
+            if not (is_known_junk or is_sellable_tier):
+                continue
+
+            before_occ_cnt = len(occupied)
+            self._controller.drag(cx, cy, sell_x, sell_y, duration_ms=280)
+            time.sleep(0.28)
+            after_frame = self._controller.screencap()
+            last_frame = after_frame
+            executed_ops.append(
+                {
+                    "kind": "sell_visual_weak",
+                    "name": tip.name,
+                    "rarity": tip.rarity,
+                    "cell": (cell.row, cell.col),
+                    "reason": reason_label,
+                }
+            )
+            if hasattr(self._recognizer, "detect_occupied_cells"):
+                after_occ_cnt = len(
+                    self._recognizer.detect_occupied_cells(
+                        after_frame, self._tracker.unlocked_mask if self._tracker is not None else []
+                    )
+                )
+                if after_occ_cnt < before_occ_cnt:
+                    return True, after_frame
+            else:
+                return True, after_frame
+        return False, last_frame
 
     def _find_fitting_targets_for_item(
         self,
@@ -2581,8 +2751,12 @@ class BackpackShopTurnAction(CustomAction):
                         is_bag_s = (tip is not None and tip.is_bag) or (
                             cat_chk_s is not None and cat_chk_s.is_bag
                         )
+                        # Allow bag expansion up to 52 cells whenever the board is cramped (<4 empty cells),
+                        # preventing 42/42 full-board deadlocks with 50-100g unspent.
+                        eff_bag_cap = 52 if len(empty_cells) < 4 else max(42, opt_bag_cells)
                         if is_bag_s and (
-                            unlocked_cnt >= 42
+                            unlocked_cnt >= 52
+                            or (unlocked_cnt >= 42 and len(empty_cells) >= 4)
                             or not _bag_candidate_targets(cal, current_state.grid.unlocked_mask)
                         ):
                             continue
@@ -2598,7 +2772,7 @@ class BackpackShopTurnAction(CustomAction):
                             board_item_ids=board_ids_ctx if self._tracker is not None else None,
                             catalog=self._catalog,
                             hero_stamina_regen=hero_regen_r,
-                            target_bag_cells=min(42, opt_bag_cells),
+                            target_bag_cells=eff_bag_cap,
                             bag_priority_until_round=min(10, opt_bag_round),
                             max_stamina_ratio=opt_stam_ratio,
                             stamina_overdraft_penalty=opt_stam_pen,
@@ -2721,7 +2895,7 @@ class BackpackShopTurnAction(CustomAction):
                                         )
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
-                    sell_weak_cap = 3 if gold >= 10 else 2
+                    sell_weak_cap = 4 if gold >= 20 else (3 if gold >= 10 else 2)
                     if (
                         ENOCH_ENABLE_SELL_WEAK
                         and round_num >= 3
@@ -2739,7 +2913,14 @@ class BackpackShopTurnAction(CustomAction):
                             resolved_id in r.ingredients for r in self._catalog.recipes.values()
                         )
                         if offer_rarity in ("rare", "epic", "legendary", "mythic") or offer_has_craft or _sc >= 10.0:
-                            victim = self._find_weakest_common_filler()
+                            sold_room = False
+                            victim = self._find_weakest_common_filler(
+                                round_num=round_num,
+                                allow_uncommon=(
+                                    round_num >= 8
+                                    and offer_rarity in ("epic", "legendary", "mythic")
+                                ),
+                            )
                             if victim is not None and victim.origin in occupied:
                                 sell_op = MoveOp(
                                     kind="sell",
@@ -2757,6 +2938,7 @@ class BackpackShopTurnAction(CustomAction):
                                     }
                                 )
                                 sells += 1
+                                sold_room = True
                                 self._tracker.record_sell(
                                     instance_id=victim.instance_id, catalog=self._catalog
                                 )
@@ -2768,6 +2950,26 @@ class BackpackShopTurnAction(CustomAction):
                                 gold = current_state.gold if current_state.gold is not None else gold
                                 if self._settle_delay_s > 0:
                                     time.sleep(0.35)
+                            elif (
+                                last_frame is not None
+                                and self._settle_delay_s > 0
+                                and len(empty_cells) <= 2
+                                and time.monotonic() < turn_deadline - 12.0
+                            ):
+                                sold_vis, last_frame = self._sell_untracked_weak_board_cell(
+                                    last_frame,
+                                    cal,
+                                    occupied,
+                                    round_num=round_num,
+                                    offer_rarity=offer_rarity,
+                                    executed_ops=executed_ops,
+                                    reason_label=f"make_room_for:{resolved_id}",
+                                )
+                                if sold_vis:
+                                    sells += 1
+                                    sold_room = True
+
+                            if sold_room:
                                 if last_frame is not None:
                                     last_frame = self._controller.screencap()
                                     if hasattr(self._recognizer, "detect_occupied_cells"):

@@ -144,3 +144,97 @@ def test_rank_star_optimal_targets_packs_1x1_into_alcove_preserving_2x2() -> Non
     )
     assert ranked
     assert ranked[0].origin == Coord(row=0, col=0)
+
+
+def test_ronan_buys_bag_at_42_cells_when_board_cramped() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    bag_tip = ItemTooltip(
+        name="Leather Bag",
+        category="bag",
+        rarity="common",
+        is_bag=True,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc, reason = score_ronan_offer(
+        tooltip=bag_tip,
+        item_id="leather_bag",
+        cost=3,
+        on_sale=False,
+        round_num=16,
+        unlocked_cells=42,
+        weapons_count=2,
+        empty_cells=0,
+        target_bag_cells=52,
+        bag_priority_until_round=10,
+    )
+    assert sc > 15.0, f"Expected bag expansion at 42/42 full board, got {sc} ({reason})"
+
+
+def test_sell_untracked_weak_board_cell_sells_rat_but_protects_shield_and_epic(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.automation.controller import DryRunController
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.state import PersistentBoardTracker
+    from backpack_brawl_bot.vision import BoardRecognizer, TemplateLibrary
+
+    monkeypatch.setattr("backpack_brawl_bot.automation.actions.time.sleep", lambda _s: None)
+    cal = _make_cal().scale_to(1600, 720)
+    catalog = load_catalog()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    ctrl = DryRunController(frames=[frame] * 10, resolution=(720, 1600))
+
+    # First cell inspected = Spiked Shield (Rare, protected), second = Knight's Sigil (Epic, protected),
+    # third = Rat (Common junk -> SOLD!).
+    ocr_responses = [
+        [SimpleNamespace(text="Spiked Shield"), SimpleNamespace(text="Rare Armor")],
+        [SimpleNamespace(text="Knight's Sigil"), SimpleNamespace(text="Epic Accessory")],
+        [SimpleNamespace(text="Rat"), SimpleNamespace(text="Common Pet")],
+    ]
+    call_idx = {"i": 0}
+
+    class _FakeOCR:
+        def detect_boxes(self, _img: np.ndarray) -> list[SimpleNamespace]:
+            idx = min(call_idx["i"], len(ocr_responses) - 1)
+            call_idx["i"] += 1
+            return ocr_responses[idx]
+
+    class _FakeRec(BoardRecognizer):
+        def __init__(self) -> None:
+            super().__init__(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_FakeOCR())
+            self.occ_calls = 0
+
+        def detect_occupied_cells(self, _img: np.ndarray, _mask: list[list[bool]]) -> set[Coord]:
+            self.occ_calls += 1
+            # Simulate cell disappearing after drag to Sell Box
+            return {Coord(row=0, col=1), Coord(row=0, col=3)}
+
+    tracker = PersistentBoardTracker.for_hero("ronan", catalog, rows=6, cols=9, live_start=True)
+    action = BackpackShopTurnAction(
+        recognizer=_FakeRec(),
+        catalog=catalog,
+        calibration=cal,
+        controller=ctrl,
+        tracker=tracker,
+        settle_delay_s=0.01,
+        hero="ronan",
+    )
+    occupied = {Coord(row=0, col=1), Coord(row=0, col=3), Coord(row=4, col=1)}
+    ops: list[dict[str, object]] = []
+    sold, _ = action._sell_untracked_weak_board_cell(
+        frame,
+        cal,
+        occupied,
+        round_num=16,
+        offer_rarity="epic",
+        executed_ops=ops,
+        reason_label="make_room_for:fanged_axe",
+    )
+    assert sold is True
+    assert len(ops) == 1
+    assert ops[0]["kind"] == "sell_visual_weak"
+    assert ops[0]["name"] == "Rat"
