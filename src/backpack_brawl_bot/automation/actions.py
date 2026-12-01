@@ -1698,7 +1698,7 @@ class BackpackShopTurnAction(CustomAction):
                 )
                 sells += storage_sells
 
-        turn_deadline = time.monotonic() + 80.0 if self._settle_delay_s > 0 else float("inf")
+        turn_deadline = time.monotonic() + 65.0 if self._settle_delay_s > 0 else float("inf")
         for _ in range(self._max_shop_steps):
             if time.monotonic() >= turn_deadline:
                 break

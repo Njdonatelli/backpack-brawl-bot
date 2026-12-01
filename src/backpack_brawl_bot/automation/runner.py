@@ -567,7 +567,11 @@ class BotRunner:
 
                 if poll_delay_s > 0 and (match_turns > 0 or consecutive_shop_turns >= 3):
                     elapsed_s = time.monotonic() - round_start_ts
-                    baseline_avg = max_avg_round_s if round_durations else 60.0
+                    baseline_avg = (
+                        max_avg_round_s
+                        if len(round_durations) >= 3
+                        else max(max_avg_round_s, 60.0)
+                    )
                     limit_s = max(90.0, 2.0 * baseline_avg)
                     if elapsed_s > limit_s or consecutive_shop_turns >= 3:
                         wd_dir = save_previews_dir or log_path.parent
