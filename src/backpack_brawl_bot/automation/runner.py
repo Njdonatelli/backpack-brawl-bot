@@ -310,12 +310,18 @@ def _handle_unknown_screen(
                 ctrl.click(b.cx, b.cy)
                 return f"ocr_tap:{b.text}", False, texts
 
-    # 3. Launcher / Off-app recovery
+    # 3. Launcher / Off-app / Play Games Sidekick recovery
+    if "sidekick" in joined or "play games" in joined:
+        h_sk, w_sk = frame.shape[:2]
+        ctrl.click(int(w_sk * 0.93), int(h_sk * 0.032))
+        return "dismiss_sidekick", False, texts
     if idle_polls >= 4 and any(
         kw in joined
         for kw in (
             "projectivy",
             "play store",
+            "google play",
+            "uninstall",
             "settings",
             "search apps",
             "delivering to",
