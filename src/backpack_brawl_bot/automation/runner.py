@@ -77,6 +77,9 @@ def _read_shop_trophies(frame: np.ndarray, recognizer: BoardRecognizer) -> int |
     return val if 0 <= val <= 15 else None
 
 
+_GMAIL_ROUND_COOLDOWN_UNTIL: float = 0.0
+
+
 def _send_screencap_sms(
     frame: np.ndarray,
     jpg_path: Path,
@@ -92,9 +95,13 @@ def _send_screencap_sms(
     """Save a <150 KB screencap JPEG and text/email it via Gmail CLI if configured."""
     jpg_path.parent.mkdir(parents=True, exist_ok=True)
     _save_preview(frame, jpg_path)
+    global _GMAIL_ROUND_COOLDOWN_UNTIL
     sms_ok = False
     err_msg = ""
-    if sms_to:
+    is_milestone_evt = event_name == "trophy_milestone"
+    if sms_to and not is_milestone_evt and time.monotonic() < _GMAIL_ROUND_COOLDOWN_UNTIL:
+        err_msg = "gmail_429_cooldown_active"
+    elif sms_to:
         safe_subject = (
             subject.replace("\r", " ").replace("\n", " ").replace("|", ";").replace("&", "and")
         )
@@ -131,6 +138,8 @@ def _send_screencap_sms(
             sms_ok = proc.returncode == 0
             if not sms_ok:
                 err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
+                if "429" in err_msg or "rateLimitExceeded" in err_msg:
+                    _GMAIL_ROUND_COOLDOWN_UNTIL = time.monotonic() + 1800.0
             elif move_to_label_id:
                 # Self-sent emails arrive in INBOX ~1s after send; search INBOX directly so all copies move cleanly.
                 time.sleep(1.0)
@@ -318,13 +327,16 @@ def _handle_unknown_screen(
         h_sk, w_sk = frame.shape[:2]
         ctrl.click(int(w_sk * 0.93), int(h_sk * 0.032))
         return "dismiss_sidekick", False, texts
+    if any(
+        kw in joined
+        for kw in ("play store", "google play", "uninstall", "why this one stands out", "meet gleam")
+    ):
+        ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+        return "relaunch_app", False, texts
     if idle_polls >= 4 and any(
         kw in joined
         for kw in (
             "projectivy",
-            "play store",
-            "google play",
-            "uninstall",
             "settings",
             "search apps",
             "delivering to",
