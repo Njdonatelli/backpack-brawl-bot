@@ -3643,13 +3643,15 @@ class BackpackShopTurnAction(CustomAction):
                             (
                                 b
                                 for b in p_boxes
-                                if "fight" in b.text.lower()
+                                if b.text.strip().lower() in ("fight!", "fight")
                                 and int(pfh * 0.35) <= b.cy <= int(pfh * 0.65)
                             ),
                             None,
                         )
                         if fight_b is not None:
                             pbtn = (int(fight_b.cx), int(fight_b.cy))
+                        elif "gold unspent" in p_joined:
+                            pbtn = (int(pfw * 0.67), int(pfh * 0.465))
                     if pbtn is not None:
                         self._controller.click(*pbtn)
                         executed_ops.append({"kind": "popup_fight"})
