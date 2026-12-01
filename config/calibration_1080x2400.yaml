@@ -55,3 +55,6 @@ buttons:
   battle_log_player_tab: {x: 40, y: 235, width: 480, height: 110}
   battle_log_opp_tab: {x: 560, y: 235, width: 480, height: 110}
   extra_heart: {x: 115, y: 1960, width: 400, height: 145}
+  storage_open: {x: 430, y: 2008, width: 220, height: 80}
+  storage_close: {x: 430, y: 1286, width: 220, height: 80}
+  bag_layer_toggle: {x: 848, y: 1325, width: 108, height: 110}
