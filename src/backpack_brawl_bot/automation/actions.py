@@ -2546,7 +2546,15 @@ class BackpackShopTurnAction(CustomAction):
                 else:
                     # Economy discipline for Ronan informed by optimized_strategies.json.
                     opt_rr = int(self._opt_strategy.get("max_rerolls_per_round", 1))
-                    max_rr = max(opt_rr, 3) if gold >= 12 else (max(opt_rr, 2) if gold >= 8 else max(1, opt_rr))
+                    max_rr = (
+                        max(opt_rr, 5)
+                        if gold >= 18
+                        else (
+                            max(opt_rr, 3)
+                            if gold >= 12
+                            else (max(opt_rr, 2) if gold >= 8 else max(1, opt_rr))
+                        )
+                    )
                     min_gold = 4 if (current_state.round_num or 1) <= 2 else 6
                     should_reroll = gold >= min_gold and rerolls < max_rr
                 if should_reroll:

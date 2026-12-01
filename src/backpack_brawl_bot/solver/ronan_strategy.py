@@ -222,11 +222,11 @@ def score_ronan_offer(
     reasons: list[str] = []
 
     if is_bag:
-        # Stop buying bags past target_bag_cells or bag_priority_until_round to prevent Storage-bag explosions.
+        # Stop buying bags past target_bag_cells, or past bag_priority_until_round when board isn't cramped.
         soft_bag_cap = max(28, target_bag_cells - 6)
         if (
-            round_num >= bag_priority_until_round
-            or unlocked_cells >= target_bag_cells
+            unlocked_cells >= target_bag_cells
+            or (round_num >= bag_priority_until_round and empty_cells >= 4)
             or (unlocked_cells >= soft_bag_cap and empty_cells >= 8)
         ):
             return -15.0, f"{label} ({cost}g): enough_bag_space(-15)"
