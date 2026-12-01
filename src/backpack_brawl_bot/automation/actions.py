@@ -1544,8 +1544,8 @@ class BackpackShopTurnAction(CustomAction):
                             or (chk_res_any == rec.ingredients[1] and rec.ingredients[0] in board_ids_now)
                             for rec in self._catalog.recipes.values()
                         ):
-                            sc += 18.0
-                            reason = f"{reason} +completes_recipe(+18)"
+                            sc += 24.0
+                            reason = f"{reason} +completes_recipe(+24)"
                     min_buy_score = 4.0 if self._hero == "enoch" else 2.5
                     if sc > min_buy_score or (
                         sc > 0
@@ -1776,21 +1776,16 @@ class BackpackShopTurnAction(CustomAction):
                         break
 
             if not did_shop_op:
-                max_rr = (
-                    4
-                    if (self._hero == "enoch" and gold >= 5)
-                    else (
-                        3
-                        if (self._hero == "enoch" and gold >= 4)
-                        else (
-                            ENOCH_MAX_REROLLS_PER_ROUND
-                            if self._hero == "enoch"
-                            else (5 if gold >= 10 else 3)
-                        )
-                    )
-                )
-                min_gold = 3 if self._hero == "enoch" else 4
-                if (gold >= min_gold or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < max_rr:
+                if self._hero == "enoch":
+                    max_rr = 4 if gold >= 5 else (3 if gold >= 4 else ENOCH_MAX_REROLLS_PER_ROUND)
+                    min_gold = 3
+                    should_reroll = (gold >= min_gold or (gold >= 3 and len(empty_cells) >= 3)) and rerolls < max_rr
+                else:
+                    # Economy discipline for Ronan: carry leftover gold (<6g) into next round instead of burning it on rerolls.
+                    max_rr = 3 if gold >= 12 else (2 if gold >= 8 else 1)
+                    min_gold = 4 if (current_state.round_num or 1) <= 2 else 6
+                    should_reroll = gold >= min_gold and rerolls < max_rr
+                if should_reroll:
                     btn = _button_center(cal, "reroll")
                     if btn is None:
                         break

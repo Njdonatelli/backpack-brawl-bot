@@ -133,6 +133,13 @@ _JUNK_ITEMS = (
     "fly agaric",
     "weathered skull",
     "lava rock",
+    "traveler's hat",
+    "cauldron",
+    "golden tail",
+    "donut",
+    "golden egg",
+    "present",
+    "frost emblem",
 )
 
 _RARITY_BONUS = {
