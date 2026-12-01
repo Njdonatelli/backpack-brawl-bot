@@ -116,22 +116,39 @@ def _send_screencap_sms(
             if not sms_ok:
                 err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
             elif move_to_label_id:
-                msg_id = ""
-                try:
-                    parsed = json.loads(proc.stdout or "{}")
-                    if isinstance(parsed, dict):
-                        msg_id = str(parsed.get("id") or "")
-                except json.JSONDecodeError:
-                    m_id = re.search(r"\b[0-9a-f]{16}\b", proc.stdout or "")
-                    if m_id:
-                        msg_id = m_id.group(0)
-                if msg_id:
+                # Self-sent emails arrive in INBOX ~1s after send; search INBOX directly so all copies move cleanly.
+                time.sleep(1.0)
+                srch = subprocess.run(
+                    [
+                        "gmail",
+                        "readonly",
+                        "search",
+                        "in:inbox from:me (subject:Pre-Fight OR subject:Ronan OR subject:Enoch)",
+                        "--max",
+                        "20",
+                        "--json",
+                    ],
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                msg_ids: list[str] = []
+                if srch.returncode == 0 and srch.stdout:
+                    try:
+                        items = json.loads(srch.stdout)
+                        if isinstance(items, list):
+                            msg_ids = [str(it["id"]) for it in items if isinstance(it, dict) and it.get("id")]
+                    except json.JSONDecodeError:
+                        pass
+                if msg_ids:
                     subprocess.run(
                         [
                             "gmail",
                             "mutate",
                             "batch-modify",
-                            msg_id,
+                            ",".join(msg_ids),
                             "--add-labels",
                             move_to_label_id,
                             "--remove-labels",
