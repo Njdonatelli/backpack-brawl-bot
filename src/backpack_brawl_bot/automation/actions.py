@@ -287,7 +287,7 @@ def _bag_candidate_targets(
     cands_1x2: list[tuple[int, int]] = []
     cands_1x1: list[tuple[int, int]] = []
 
-    for r in range(rows - 1):
+    for r in range(min(rows - 1, 5)):
         for c in range(cols - 1):
             block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
             if any(unlocked_mask[rr][cc] for rr, cc in block):
@@ -301,13 +301,13 @@ def _bag_candidate_targets(
                 continue
             pts = [_cell_center(cal, Coord(row=rr, col=cc)) for rr, cc in block]
             xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
-            # Prefer outward safe slots: cols 7..8 (right), cols 0..1 (left), rows 4..5 (below), rows 0..1 (above).
-            if c >= 7:
+            # Prefer safe upper/side rows (r<=3) over bottom edge (r==4) so 2x2 bags never slip into Storage.
+            if r <= 3 and c >= 7:
+                prio = 5
+            elif r <= 3 and c <= 1:
                 prio = 4
-            elif c <= 1:
+            elif r <= 3:
                 prio = 3
-            elif r >= 4:
-                prio = 2
             else:
                 prio = 1
             scored_2x2.append((prio, xy))
@@ -508,6 +508,7 @@ class BackpackShopTurnAction(CustomAction):
         )
         self.last_turn_summary: dict[str, Any] | None = None
         self.last_prefight_frame: Any = None
+        self._match_buy_counts: dict[str, int] = {}
 
     @property
     def tracker(self) -> PersistentBoardTracker | None:
@@ -517,6 +518,7 @@ class BackpackShopTurnAction(CustomAction):
     def set_tracker(self, tracker: PersistentBoardTracker | None) -> None:
         """Attach or reset the persistent board tracker (called at new match start)."""
         self._tracker = tracker
+        self._match_buy_counts.clear()
 
     def _free_storage_or_board_xy(
         self,
@@ -828,6 +830,14 @@ class BackpackShopTurnAction(CustomAction):
                         after_frame, current_state.grid.unlocked_mask
                     )
                 )
+                if after_occ < before_occ:
+                    # Guard: dragging a Storage bag onto an unlocked cell unseats items! Pull it back & stop.
+                    self._controller.drag(dx, dy, int(fw * 0.50), sy, duration_ms=260)
+                    executed_ops.append({"kind": "revert_storage_bag", "slot_index": s_idx})
+                    if self._settle_delay_s > 0:
+                        time.sleep(0.22)
+                    last_frame = self._controller.screencap()
+                    break
                 if after_occ > before_occ:
                     moved += 1
             else:
@@ -1377,8 +1387,9 @@ class BackpackShopTurnAction(CustomAction):
                                 "torch": 1,
                                 "water_potion": 1,
                                 "cactus": 2,
-                                "banana": 1,
+                                "banana": 2,
                                 "apple": 1,
+                                "red_apple": 1,
                                 "poison_apple": 1,
                                 "travelers_hat": 1,
                                 "lucky_clover": 2,
@@ -1386,8 +1397,13 @@ class BackpackShopTurnAction(CustomAction):
                             chk_lbl_r = (tip.name if tip is not None else None) or o.item_id or ""
                             chk_res_r = self._resolve_catalog_item_id(o.item_id, chk_lbl_r)
                             if chk_res_r in _ronan_caps:
-                                _rcnt = sum(
-                                    1 for ti in self._tracker.placed_items if ti.item_id == chk_res_r
+                                _rcnt = max(
+                                    sum(
+                                        1
+                                        for ti in self._tracker.placed_items
+                                        if ti.item_id == chk_res_r
+                                    ),
+                                    self._match_buy_counts.get(chk_res_r, 0),
                                 )
                                 if _rcnt >= _ronan_caps[chk_res_r]:
                                     continue
@@ -1584,6 +1600,9 @@ class BackpackShopTurnAction(CustomAction):
                             }
                         )
                         bought_names.append(label)
+                        self._match_buy_counts[resolved_id] = (
+                            self._match_buy_counts.get(resolved_id, 0) + 1
+                        )
                         if tip is not None and tip.category == "weapon" and tip.stamina_cost > 0:
                             weapons_bought += 1
                         buys += 1

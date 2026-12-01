@@ -174,9 +174,10 @@ def score_ronan_offer(
     reasons: list[str] = []
 
     if is_bag:
-        if unlocked_cells >= 40 or (unlocked_cells >= 34 and empty_cells >= 10):
+        # Stop buying bags by R8 or 38+ cells: avoids late Storage-bag board explosions and saves gold for weapons.
+        if round_num >= 8 or unlocked_cells >= 38 or (unlocked_cells >= 32 and empty_cells >= 8):
             return -15.0, f"{label} ({cost}g): enough_bag_space(-15)"
-        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < 32) else 12.0
+        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < 30) else 12.0
         score += bag_bonus
         reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
