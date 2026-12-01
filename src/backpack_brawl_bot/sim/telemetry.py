@@ -66,6 +66,13 @@ def calibrate_from_live_runs(
     planned_craft_turns = 0
     cell_utils: list[float] = []
     stamina_utils: list[float] = []
+    log_player_dps: list[float] = []
+    log_opp_dps: list[float] = []
+    log_oos: list[int] = []
+    log_val_deltas: list[int] = []
+    log_miss_rates: list[float] = []
+    bottleneck_counts: dict[str, int] = defaultdict(int)
+    extra_hearts_used = 0
 
     item_wins: dict[str, int] = defaultdict(int)
     item_total: dict[str, int] = defaultdict(int)
@@ -99,6 +106,27 @@ def calibrate_from_live_runs(
                 match_bought.clear()
                 prev_occ = 0
                 pending_battle_outcome = False
+                continue
+            if ev == "extra_heart_used":
+                extra_hearts_used += 1
+                continue
+            if ev == "battle_log_assessment":
+                pb = rec.get("primary_bottleneck")
+                if isinstance(pb, str) and pb:
+                    bottleneck_counts[pb] += 1
+                p_obj = rec.get("player")
+                if isinstance(p_obj, dict):
+                    if p_obj.get("dps") is not None:
+                        log_player_dps.append(float(p_obj["dps"]))
+                    if p_obj.get("out_of_stamina") is not None:
+                        log_oos.append(int(p_obj["out_of_stamina"]))
+                    if p_obj.get("items_value_delta") is not None:
+                        log_val_deltas.append(int(p_obj["items_value_delta"]))
+                    if p_obj.get("miss_rate") is not None:
+                        log_miss_rates.append(float(p_obj["miss_rate"]))
+                o_obj = rec.get("opponent")
+                if isinstance(o_obj, dict) and o_obj.get("dps") is not None:
+                    log_opp_dps.append(float(o_obj["dps"]))
                 continue
 
             screen = rec.get("screen")
@@ -188,6 +216,26 @@ def calibrate_from_live_runs(
         ),
         "item_score_deltas": item_score_deltas,
         "item_stats": item_stats,
+        "extra_hearts_used": extra_hearts_used,
+        "battle_log_telemetry": {
+            "battle_logs_assessed": len(log_player_dps),
+            "avg_player_dps": (
+                round(sum(log_player_dps) / len(log_player_dps), 2) if log_player_dps else 0.0
+            ),
+            "avg_opponent_dps": (
+                round(sum(log_opp_dps) / len(log_opp_dps), 2) if log_opp_dps else 0.0
+            ),
+            "avg_out_of_stamina": (
+                round(sum(log_oos) / len(log_oos), 2) if log_oos else 0.0
+            ),
+            "avg_items_value_delta": (
+                round(sum(log_val_deltas) / len(log_val_deltas), 1) if log_val_deltas else 0.0
+            ),
+            "avg_miss_rate": (
+                round(sum(log_miss_rates) / len(log_miss_rates), 3) if log_miss_rates else 0.0
+            ),
+            "bottleneck_counts": dict(sorted(bottleneck_counts.items())),
+        },
     }
 
     if output_path is not None:

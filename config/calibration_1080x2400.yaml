@@ -50,3 +50,8 @@ buttons:
   hero_play: {x: 378, y: 2225, width: 324, height: 115}
   hero_ronan: {x: 315, y: 1410, width: 215, height: 265}
   hero_enoch: {x: 315, y: 855, width: 215, height: 265}
+  battle_log_open: {x: 936, y: 65, width: 105, height: 100}
+  battle_log_back: {x: 38, y: 65, width: 105, height: 100}
+  battle_log_player_tab: {x: 40, y: 235, width: 480, height: 110}
+  battle_log_opp_tab: {x: 560, y: 235, width: 480, height: 110}
+  extra_heart: {x: 115, y: 1960, width: 400, height: 145}
