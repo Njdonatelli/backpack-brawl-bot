@@ -188,10 +188,10 @@ def _find_storage_item_blobs(
     s_ch = hsv[:, :, 1]
     fg = ((v_ch > 62) | ((s_ch > 100) & (v_ch > 42))).astype(np.uint8) * 255
 
-    # Mask out only the compact "Storage ▲" toggle pill (x=39%..61%, y<=86.8%) so items
-    # resting just below the pill (e.g. Fanged Axe) remain visible to blob detection.
-    pill_y1 = max(0, int(fh * 0.868) - y0)
-    fg[:pill_y1, int(fw * 0.39) : int(fw * 0.61)] = 0
+    # Mask out the "Storage ▲" toggle pill (x=36%..64%, y<=88.0%) so Storage rescue and
+    # tooltip clicks can never accidentally tap open the Storage drawer.
+    pill_y1 = max(0, int(fh * 0.880) - y0)
+    fg[:pill_y1, int(fw * 0.36) : int(fw * 0.64)] = 0
 
     k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -264,6 +264,25 @@ def _find_storage_item_blobs(
         )
     blobs.sort(key=lambda b: (b["x"], b["y"]))
     return blobs
+
+
+def _is_storage_drawer_open(frame: Any) -> bool:
+    """Return True if the expandable Storage drawer is open (shifting the Inventory grid upward).
+
+    When Storage is expanded, y=64%..79%, x=20%..80% is the uniform dark-brown Storage canvas
+    (std ~8.5, mean ~49), versus the textured board grid (std ~30) when Storage is closed.
+    """
+    if frame is None or not hasattr(frame, "shape") or frame.ndim < 3:
+        return False
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 200 or fw < 200:
+        return False
+    roi = frame[int(fh * 0.64) : int(fh * 0.79), int(fw * 0.20) : int(fw * 0.80)]
+    if roi.size == 0:
+        return False
+    mean_val = float(roi.mean())
+    std_val = float(roi.std())
+    return 10.0 < mean_val < 72.0 and std_val < 15.0
 
 
 def _diff_newly_unlocked(
@@ -2082,6 +2101,12 @@ class BackpackShopTurnAction(CustomAction):
 
             # Tooltip guard on live runs: never blindly sell Rare+/Epic+/Unique gear, weapons, shields, or bags!
             if self._settle_delay_s > 0 and detect_boxes is not None:
+                fh_s = int(last_frame.shape[0])
+                # Never click inside the "Storage ▲" toggle pill zone (would expand Storage drawer).
+                if int(fw * 0.35) <= sx <= int(fw * 0.65) and sy <= int(fh_s * 0.885):
+                    skipped.append((sx, sy))
+                    attempts += 1
+                    continue
                 self._controller.click(sx, sy)
                 time.sleep(0.14)
                 tip_frame = self._controller.screencap()
@@ -2143,6 +2168,22 @@ class BackpackShopTurnAction(CustomAction):
                     self._tracker.gold = new_gold
         return last_frame, current_state, sold
 
+    def _close_storage_drawer_if_open(
+        self,
+        last_frame: Any,
+        cal: CalibrationConfig,
+        executed_ops: list[dict[str, Any]],
+    ) -> Any:
+        """Close the expanded Storage drawer immediately if accidentally opened on a live run."""
+        if self._settle_delay_s <= 0 or not _is_storage_drawer_open(last_frame):
+            return last_frame
+        fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
+        close_btn = _button_center(cal, "storage_close") or (int(fw * 0.50), int(fh * 0.553))
+        self._controller.click(*close_btn)
+        executed_ops.append({"kind": "close_storage_drawer"})
+        time.sleep(0.45)
+        return self._controller.screencap()
+
     def execute_turn(
         self,
         state: GameState,
@@ -2166,6 +2207,13 @@ class BackpackShopTurnAction(CustomAction):
         bought_names: list[str] = []
         tried_slots: set[int] = set()
         slot_tooltips: dict[int, ItemTooltip | None] = {}
+
+        # Close expanded Storage drawer immediately if accidentally left open.
+        if last_frame is not None and _is_storage_drawer_open(last_frame):
+            last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
+            refreshed_st = _recognize_game_state(self._recognizer, last_frame)
+            if refreshed_st.screen == ScreenState.SHOP:
+                current_state = refreshed_st
 
         # Tooltip-open safety guard: if <6 unlocked cells detected, dismiss stray overlay.
         if last_frame is not None and sum(sum(r) for r in current_state.grid.unlocked_mask) < 6:
@@ -2323,6 +2371,7 @@ class BackpackShopTurnAction(CustomAction):
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=pre_rescue_dl
         )
+        last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
         # Sell leftover Storage clutter ONLY when Storage is actually crowded (>= 5 blobs),
         # capped at 5s so tooltip OCR never eats the shopping budget on rich turns.
@@ -2335,6 +2384,7 @@ class BackpackShopTurnAction(CustomAction):
                     last_frame, current_state, cal, executed_ops, deadline_ts=sell_st_dl
                 )
                 sells += storage_sells
+                last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
         for _ in range(self._max_shop_steps):
             if time.monotonic() >= turn_deadline:
@@ -3392,16 +3442,19 @@ class BackpackShopTurnAction(CustomAction):
             max_storage_slots=max(1, len(cal.storage_slots)),
         )
 
-        # Live CP-SAT repacking: only when all occupied cells are known (no unknown_occ collisions)
-        # and ready crafts or meaningful star-synergy gains (+2 stars) exist.
+        # Offline/dry-run CP-SAT repacking only: live runs place items star-optimally at buy time
+        # via rank_star_optimal_targets and avoid post-hoc blind tracker drags that can unseat bags.
         should_repack = (
-            (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0))
-            or (
-                initial_frame is not None
-                and not unknown_occ
-                and (
-                    bool(solution.craft_pairs)
-                    or solution.active_star_hits >= before_star_hits + 2
+            self._settle_delay_s <= 0
+            and (
+                (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0))
+                or (
+                    initial_frame is not None
+                    and not unknown_occ
+                    and (
+                        bool(solution.craft_pairs)
+                        or solution.active_star_hits >= before_star_hits + 2
+                    )
                 )
             )
         )
@@ -3527,6 +3580,9 @@ class BackpackShopTurnAction(CustomAction):
                 deadline_ts=time.monotonic() + 5.0,
             )
             sells += post_storage_sells
+
+        if last_frame is not None:
+            last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
         # Board configuration confirmation check: optimize star-bearing items & rearrange empty bags if needed.
         board_config_report: dict[str, Any] = {}

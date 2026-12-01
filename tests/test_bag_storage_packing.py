@@ -10,6 +10,7 @@ from backpack_brawl_bot.automation.actions import (
     _cell_center,
     _find_storage_item_blobs,
     _has_contiguous_pocket,
+    _is_storage_drawer_open,
 )
 from backpack_brawl_bot.models.schemas import Coord, ItemDef
 from backpack_brawl_bot.solver.board_optimizer import rank_star_optimal_targets
@@ -358,3 +359,17 @@ def test_find_storage_item_blobs_treats_curved_banana_as_1x2() -> None:
     assert blobs
     assert blobs[0]["est_width_cells"] == 1
     assert blobs[0]["est_height_cells"] == 2
+
+
+def test_is_storage_drawer_open_distinguishes_flat_storage_canvas_from_grid() -> None:
+    open_frame = np.full((1600, 720, 3), (45, 48, 52), dtype=np.uint8)
+    assert _is_storage_drawer_open(open_frame) is True
+
+    # Textured board grid has high std (> 25)
+    rng = np.random.default_rng(7)
+    closed_frame = rng.integers(15, 130, size=(1600, 720, 3), dtype=np.uint8)
+    assert _is_storage_drawer_open(closed_frame) is False
+
+    # Blank black test frame should NOT trigger
+    blank_frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    assert _is_storage_drawer_open(blank_frame) is False
