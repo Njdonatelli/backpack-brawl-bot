@@ -1,0 +1,5562 @@
+{
+  "metadata": {
+    "source": "https://backpackbrawl.wiki.gg/api.php",
+    "fetched_at": "2026-12-01T04:56:19.785404+00:00",
+    "total_heroes": 17,
+    "heroes_with_wiki_page": 16,
+    "has_shared": true,
+    "total_boons": 50,
+    "total_absorb_effects": 96,
+    "total_heists": 28
+  },
+  "heroes": {
+    "buzz": {
+      "id": "buzz",
+      "name": "Buzz",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-04-05T13:03:34Z",
+      "purchase_price": "450",
+      "release_date": "0.17.0",
+      "start_of_combat_stat": "Thorns",
+      "start_of_combat_value": 1,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Buzz01-skin01.png"
+        },
+        {
+          "name": "Arcanist",
+          "image": "Buzz01-skin02.png"
+        },
+        {
+          "name": "Scarlet",
+          "image": "Buzz01-skin03.png"
+        },
+        {
+          "name": "Lepidopterist",
+          "image": "Buzz01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Apiarist Extraordinaire",
+        "description": "Harnessing the power of his buzzing allies, Buzz excels at death of a thousand stings."
+      },
+      "level_unlocks": {
+        "2": [
+          "Arcanefly"
+        ],
+        "3": [
+          "Brambleheart"
+        ],
+        "4": [
+          "Razorvine"
+        ],
+        "5": [
+          "Caterpillar"
+        ],
+        "6": [
+          "Snapdragon"
+        ],
+        "7": [
+          "Buzzing Bungalow"
+        ],
+        "8": [
+          "Briarthorn"
+        ],
+        "9": [
+          "Fluttercatcher"
+        ],
+        "10": [
+          "Frostwing"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Bombus",
+        "gold": "Bag of Maggots",
+        "emerald": "Pet Trainer's Whistle"
+      }
+    },
+    "celeste": {
+      "id": "celeste",
+      "name": "Celeste",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-11-16T15:24:35Z",
+      "purchase_price": "900",
+      "release_date": "0.26.0",
+      "start_of_combat_stat": "Empower",
+      "start_of_combat_value": 1,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Celeste01-skin01.png"
+        },
+        {
+          "name": "Voidspark",
+          "image": "Celeste01-skin02.png"
+        },
+        {
+          "name": "Flux",
+          "image": "Celeste01-skin03.png"
+        },
+        {
+          "name": "Coldsnap",
+          "image": "Celeste01-skin04.png"
+        },
+        {
+          "name": "Voidflare",
+          "image": "Celeste01-skin05.png"
+        }
+      ],
+      "lore": {
+        "tagline": "The Storm Unleashed!",
+        "description": "Celeste harnesses the raw power of the storm, striking swift and merciless as lightning itself."
+      },
+      "level_unlocks": {
+        "2": [
+          "Lightning in a Bottle"
+        ],
+        "3": [
+          "Stormcloud Staff"
+        ],
+        "4": [
+          "Thunder Rat"
+        ],
+        "5": [
+          "Electrostatic Scroll"
+        ],
+        "6": [
+          "Elementium Ore"
+        ],
+        "7": [
+          "Thunderstrike Ring"
+        ],
+        "8": [
+          "Thunderbolt"
+        ],
+        "9": [
+          "Charged Tesseract"
+        ],
+        "10": [
+          "Liquid Electricity"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Glaring Bulb",
+        "gold": "Storm Lute",
+        "emerald": "Temporal Stone"
+      }
+    },
+    "chana": {
+      "id": "chana",
+      "name": "Chana",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-03-30T16:35:50Z",
+      "purchase_price": "Initially available",
+      "release_date": "0.0.1",
+      "start_of_combat_stat": "Chill",
+      "start_of_combat_value": 3,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Chana01-skin01.png"
+        },
+        {
+          "name": "Embersoul",
+          "image": "Chana01-skin02.png"
+        },
+        {
+          "name": "Iceheart",
+          "image": "Chana01-skin03.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Fire and Frost",
+        "description": "Chana is an elementalist and focuses on Burning and Chilling her opponent."
+      },
+      "level_unlocks": {
+        "2": [
+          "Blazing Rod"
+        ],
+        "3": [
+          "Frost Tome",
+          "Icicle Shard"
+        ],
+        "4": [
+          "Wizard Hat"
+        ],
+        "5": [
+          "Phoenix Feather"
+        ],
+        "6": [
+          "Spell Scroll"
+        ],
+        "7": [
+          "Fire Vortex"
+        ],
+        "8": [
+          "Frostflame Orb"
+        ],
+        "9": [
+          "Critical Focus"
+        ],
+        "10": [
+          "Mana Stew"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Kelvin's Tome",
+        "gold": "Sigil of Eternal Frost",
+        "emerald": "Fire Lord's Brand"
+      }
+    },
+    "dorf": {
+      "id": "dorf",
+      "name": "Dorf",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:22:02Z",
+      "purchase_price": "900",
+      "release_date": "0.35.0",
+      "start_of_combat_stat": "Luck",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Dorf01-skin01.png"
+        },
+        {
+          "name": "Posessed",
+          "image": "Dorf01-skin02.png"
+        },
+        {
+          "name": "Ruby Thane",
+          "image": "Dorf01-skin03.png"
+        },
+        {
+          "name": "Ol' Saint Nicki",
+          "image": "Dorf01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Ores, Gems, and Minerals",
+        "description": "Dorf excavates the deep chasms of the mountain and extracts the precious wealth within."
+      },
+      "level_unlocks": {
+        "2": [
+          "Wax Candle"
+        ],
+        "3": [
+          "Crystal Shard"
+        ],
+        "4": [
+          "Forgemaster's Tongs"
+        ],
+        "5": [
+          "Emerald"
+        ],
+        "6": [
+          "Ruby"
+        ],
+        "7": [
+          "Proto-Golem"
+        ],
+        "8": [
+          "Sapphire"
+        ],
+        "9": [
+          "Diamond"
+        ],
+        "10": [
+          "Grandma's Dusty Blast Box"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Rickety Mining Cart",
+        "gold": "Baby Core Creeper",
+        "emerald": "Five Leaf Cave Clover"
+      }
+    },
+    "enoch": {
+      "id": "enoch",
+      "name": "Enoch",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:25:39Z",
+      "purchase_price": "450",
+      "release_date": "0.24.0",
+      "start_of_combat_stat": "Curse",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Enoch01-skin01.png"
+        },
+        {
+          "name": "Hexhallow",
+          "image": "Enoch01-skin02.png"
+        },
+        {
+          "name": "Wraithglare",
+          "image": "Enoch01-skin03.png"
+        },
+        {
+          "name": "Rimefrost",
+          "image": "Enoch01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "The Harvestman",
+        "description": "Enoch reaps the crops of life, collecting your treats and souls alike."
+      },
+      "level_unlocks": {
+        "2": [
+          "Graveyard Soil"
+        ],
+        "3": [
+          "Black Cat"
+        ],
+        "4": [
+          "Purrfect Mask"
+        ],
+        "5": [
+          "Eyeball"
+        ],
+        "6": [
+          "Trick-or-Treat Bucket"
+        ],
+        "7": [
+          "Unblinking Overwatch"
+        ],
+        "8": [
+          "Spiderweb"
+        ],
+        "9": [
+          "Jelly Jar"
+        ],
+        "10": [
+          "Web-Slinger Cover"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Bloodsucker's Visage",
+        "gold": "Bat Visor",
+        "emerald": "Hag's Hatred"
+      }
+    },
+    "fern": {
+      "id": "fern",
+      "name": "Fern",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-11-21T11:16:54Z",
+      "purchase_price": "1350",
+      "release_date": "4.0.0",
+      "start_of_combat_stat": "Thorns",
+      "start_of_combat_value": 1,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Fern01-skin01.png"
+        },
+        {
+          "name": "Maple",
+          "image": "Fern01-skin02.png"
+        },
+        {
+          "name": "Birch",
+          "image": "Fern01-skin03.png"
+        },
+        {
+          "name": "Thistle",
+          "image": "Fern01-skin04.png"
+        },
+        {
+          "name": "Aiurwood",
+          "image": "Fern01-skin05.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Oakheart Guardian",
+        "description": "Young and endlessly curious, Fern sings her Oakheart from acorn to ancient. Whatever threatens its roots will have to go through her first."
+      },
+      "level_unlocks": {
+        "2": [
+          "Sapwood"
+        ],
+        "3": [
+          "Wooden Fife"
+        ],
+        "4": [
+          "Heartstring Lyre"
+        ],
+        "5": [
+          "Heartwood"
+        ],
+        "6": [
+          "Enchanter's Antlers"
+        ],
+        "7": [
+          "Perennial Recurve"
+        ],
+        "8": [
+          "Wood Sprite"
+        ],
+        "9": [
+          "Crownwood"
+        ],
+        "10": [
+          "Grovekeeper Crown"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Lanternbug",
+        "gold": "Ocarina Of Thyme",
+        "emerald": "Amberheart Amulet"
+      }
+    },
+    "harkon": {
+      "id": "harkon",
+      "name": "Harkon",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:32:03Z",
+      "purchase_price": "900",
+      "release_date": "0.9.0",
+      "start_of_combat_stat": "Empower",
+      "start_of_combat_value": 1,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Harkon01-skin01.png"
+        },
+        {
+          "name": "Stonehide",
+          "image": "Harkon01-skin02.png"
+        },
+        {
+          "name": "Northfang",
+          "image": "Harkon01-skin03.png"
+        },
+        {
+          "name": "Frostwolf",
+          "image": "Harkon01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Berserking",
+        "description": "Harkon takes the saying \"no pain, no gain\" very seriously."
+      },
+      "level_unlocks": {
+        "2": [
+          "Tomahawk"
+        ],
+        "3": [
+          "Bonesaw",
+          "Warhammer"
+        ],
+        "4": [
+          "Stonehide Mask"
+        ],
+        "5": [
+          "Skullsmasher",
+          "Shaman's Talisman"
+        ],
+        "6": [
+          "Fury Edge"
+        ],
+        "7": [
+          "Ancient Grog"
+        ],
+        "8": [
+          "Forest Spirit"
+        ],
+        "9": [
+          "Dark Omen"
+        ],
+        "10": [
+          "Corrupted Shroom"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Bloodrage Axe",
+        "gold": "Pet Rock",
+        "emerald": "Velocity Ring"
+      }
+    },
+    "hob_gang": {
+      "id": "hob_gang",
+      "name": "Hob Gang",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-05-01T16:33:52Z",
+      "purchase_price": "900",
+      "release_date": "2.0.0",
+      "start_of_combat_stat": "Poison",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Hob01-skin01.png"
+        },
+        {
+          "name": "Sir Hob",
+          "image": "Hob01-skin02.png"
+        },
+        {
+          "name": "Princess",
+          "image": "Hob01-skin03.png"
+        },
+        {
+          "name": "Heistmas",
+          "image": "Hob01-skin04.png"
+        },
+        {
+          "name": "Varanus Rubrum",
+          "image": "Hob01-skin05.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Three Goblins in a Trenchcoat",
+        "description": "Hob, Rob, and Nob are making a plan and checking it twice. They're gonna pull off the heist to end all heists!"
+      },
+      "level_unlocks": {
+        "2": [
+          "Ball of Thread"
+        ],
+        "3": [
+          "Finely Ground Gravel"
+        ],
+        "4": [
+          "EZ-Share Gas Mask"
+        ],
+        "5": [
+          "Pleasant Green Paste"
+        ],
+        "6": [
+          "Noxious Red Mush"
+        ],
+        "7": [
+          "Magnetronic Retrieval Rod"
+        ],
+        "8": [
+          "Brimstone Powder"
+        ],
+        "9": [
+          "Delicate Matter Converter"
+        ],
+        "10": [
+          "Durable Matter Converter"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Gobituary Dart",
+        "gold": "Concentrated Dilution Liquid",
+        "emerald": "Counterfeit Coin"
+      }
+    },
+    "kragg": {
+      "id": "kragg",
+      "name": "Kragg",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-03-31T13:55:15Z",
+      "purchase_price": "900",
+      "release_date": "3.1.0",
+      "start_of_combat_stat": "Armor",
+      "start_of_combat_value": 10,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Kragg01-skin01.png"
+        },
+        {
+          "name": "Mossback",
+          "image": "Kragg01-skin02.png"
+        },
+        {
+          "name": "Windsworn",
+          "image": "Kragg01-skin03.png"
+        },
+        {
+          "name": "Seventh Circle",
+          "image": "Kragg01-skin04.png"
+        },
+        {
+          "name": "Reefback",
+          "image": "Kragg01-skin05.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Snapping Monk",
+        "description": "Kragg the Snapping Monk hails from the swamplands of the south. He has natural blocking and snaps back hard."
+      },
+      "level_unlocks": {
+        "2": [
+          "Scroll of Earth"
+        ],
+        "3": [
+          "Aping Acolyte"
+        ],
+        "4": [
+          "Sewer-dwelling Sensei"
+        ],
+        "5": [
+          "Prayer Bell"
+        ],
+        "6": [
+          "Scroll of Water"
+        ],
+        "7": [
+          "Bellringer Beetle"
+        ],
+        "8": [
+          "Scroll of Fire"
+        ],
+        "9": [
+          "Scroll of Potential"
+        ],
+        "10": [
+          "Scroll of Awakening"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Eternity Essence",
+        "gold": "Mala Necklace",
+        "emerald": "Karmic Essence"
+      }
+    },
+    "morrow": {
+      "id": "morrow",
+      "name": "Morrow",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:40:25Z",
+      "purchase_price": "900",
+      "release_date": "0.30.0",
+      "start_of_combat_stat": "Chill",
+      "start_of_combat_value": 3,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Morrow01-skin01.png"
+        },
+        {
+          "name": "Dread",
+          "image": "Morrow01-skin02.png"
+        },
+        {
+          "name": "Octomorrow",
+          "image": "Morrow01-skin03.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Dredge the deep",
+        "description": "Morrow drags his net where light dies and catches things no one should see."
+      },
+      "level_unlocks": {
+        "2": [
+          "Flotsam"
+        ],
+        "3": [
+          "Length of Rope"
+        ],
+        "4": [
+          "Arcane Starcharter"
+        ],
+        "5": [
+          "Seafoam Pipe"
+        ],
+        "6": [
+          "Blasted Gull"
+        ],
+        "7": [
+          "Chum Bucket"
+        ],
+        "8": [
+          "Bosun's Monocular"
+        ],
+        "9": [
+          "Faulty Compass",
+          "Writhing Tentacle"
+        ],
+        "10": [
+          "Tiny Kraken Tooth"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Leaky Prototype",
+        "gold": "Worn-out Lifebuoy",
+        "emerald": "Merman's Delight"
+      }
+    },
+    "mycella": {
+      "id": "mycella",
+      "name": "Mycella",
+      "wiki_page_exists": false,
+      "revision_timestamp": null,
+      "purchase_price": null,
+      "release_date": null,
+      "start_of_combat_stat": null,
+      "start_of_combat_value": null,
+      "skins": [],
+      "lore": {
+        "tagline": null,
+        "description": null
+      },
+      "level_unlocks": {},
+      "rank_unlocks": {
+        "silver": null,
+        "gold": null,
+        "emerald": null
+      }
+    },
+    "nymphedora": {
+      "id": "nymphedora",
+      "name": "Nymphedora",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-04-05T12:08:23Z",
+      "purchase_price": "150",
+      "release_date": "0.4.1",
+      "start_of_combat_stat": "Haste",
+      "start_of_combat_value": 3,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Nymphedora01-skin01.png"
+        },
+        {
+          "name": "Autumn",
+          "image": "Nymphedora01-skin02.png"
+        },
+        {
+          "name": "Winterleaf",
+          "image": "Nymphedora01-skin03.png"
+        },
+        {
+          "name": "Springblossom",
+          "image": "Nymphedora01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Critically Swift hits",
+        "description": "Nym strikes from the shadows hard and fast. If you see her, you're already in trouble."
+      },
+      "level_unlocks": {
+        "2": [
+          "Corny Corn"
+        ],
+        "3": [
+          "Simple Quiver"
+        ],
+        "4": [
+          "Shadow Cloak"
+        ],
+        "5": [
+          "Truefire Bracers"
+        ],
+        "6": [
+          "Snake Oil"
+        ],
+        "7": [
+          "Poison Arrows"
+        ],
+        "8": [
+          "Dragonleaf Acorn"
+        ],
+        "9": [
+          "Sniper Scope"
+        ],
+        "10": [
+          "Dreadleaf"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Blazegaze",
+        "gold": "Fiery Quiver",
+        "emerald": "Sniper's Monocle"
+      }
+    },
+    "pepper": {
+      "id": "pepper",
+      "name": "Pepper",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:48:19Z",
+      "purchase_price": "900",
+      "release_date": "1.0.0",
+      "start_of_combat_stat": "Regeneration",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Pepper01-skin01.png"
+        },
+        {
+          "name": "Spice",
+          "image": "Pepper01-skin02.png"
+        },
+        {
+          "name": "Sugar",
+          "image": "Pepper01-skin03.png"
+        },
+        {
+          "name": "Rosemary",
+          "image": "Pepper01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "The Purrisian Chef",
+        "description": "Pepper tranforms any ingredient into culinary masterpieces that nourish both body and soul."
+      },
+      "level_unlocks": {
+        "2": [
+          "Wooden Spoon"
+        ],
+        "3": [
+          "Bag of Flour"
+        ],
+        "4": [
+          "Rolling Pin Nunchucks"
+        ],
+        "5": [
+          "Butter"
+        ],
+        "6": [
+          "Chef's Hat"
+        ],
+        "7": [
+          "Cheese Wheel of Fortune"
+        ],
+        "8": [
+          "Grapes"
+        ],
+        "9": [
+          "Dragonbreath Chili"
+        ],
+        "10": [
+          "Grape Juice Cask"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Nice Spice Rack",
+        "gold": "Grandpaw's Cookbook",
+        "emerald": "Grandpaw's Pepper Mill"
+      }
+    },
+    "ronan": {
+      "id": "ronan",
+      "name": "Ronan",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:52:22Z",
+      "purchase_price": "Initially available",
+      "release_date": "0.01",
+      "start_of_combat_stat": "Armor",
+      "start_of_combat_value": 5,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Ronan01-skin01.png"
+        },
+        {
+          "name": "Royal",
+          "image": "Ronan01-skin02.png"
+        },
+        {
+          "name": "Spinegrowth",
+          "image": "Ronan01-skin03.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Sword, Board, and Thorns",
+        "description": "Ronan feels the best offense is a good defense."
+      },
+      "level_unlocks": {
+        "2": [
+          "Armor Kit"
+        ],
+        "3": [
+          "Knight's Sigil"
+        ],
+        "4": [
+          "Winged Thorns"
+        ],
+        "5": [
+          "Fanged Axe"
+        ],
+        "6": [
+          "Steadfast Boots"
+        ],
+        "7": [
+          "Knight's Blessing"
+        ],
+        "8": [
+          "Tournament Lance"
+        ],
+        "9": [
+          "Defender's Shield"
+        ],
+        "10": [
+          "Shield Spikes"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Ironwill Banner",
+        "gold": "Hungering Ward",
+        "emerald": "Gladiator's Emblem"
+      }
+    },
+    "sage": {
+      "id": "sage",
+      "name": "Sage",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-02-04T19:54:50Z",
+      "purchase_price": "450",
+      "release_date": "0.21.0",
+      "start_of_combat_stat": "Bleed",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Sage01-skin01.png"
+        },
+        {
+          "name": "Kunoichi",
+          "image": "Sage01-skin02.png"
+        },
+        {
+          "name": "Onna-musha",
+          "image": "Sage01-skin03.png"
+        },
+        {
+          "name": "Kitsune",
+          "image": "Sage01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Poison and Blood",
+        "description": "Sage is a phantom, her blades precise, her ichor brings an agonizing end."
+      },
+      "level_unlocks": {
+        "2": [
+          "Oil"
+        ],
+        "3": [
+          "Gleaming Kunai"
+        ],
+        "4": [
+          "Noxious Lantern"
+        ],
+        "5": [
+          "Midori Toxin"
+        ],
+        "6": [
+          "Scroll of Replenishment"
+        ],
+        "7": [
+          "Scroll of Binding"
+        ],
+        "8": [
+          "Bolt Quiver"
+        ],
+        "9": [
+          "Jade Stone"
+        ],
+        "10": [
+          "Timeless Hourglass"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Serpent Deathbolt",
+        "gold": "Plague Ichor",
+        "emerald": "Plaguebringer's Pendant"
+      }
+    },
+    "tink": {
+      "id": "tink",
+      "name": "Tink",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-11-29T13:58:52Z",
+      "purchase_price": "900",
+      "release_date": "0.14.0",
+      "start_of_combat_stat": "Regeneration",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Tink01-skin01.png"
+        },
+        {
+          "name": "Steampunk",
+          "image": "Tink01-skin02.png"
+        },
+        {
+          "name": "Torchflame",
+          "image": "Tink01-skin03.png"
+        },
+        {
+          "name": "Toymaker",
+          "image": "Tink01-skin04.png"
+        }
+      ],
+      "lore": {
+        "tagline": "Inventions!",
+        "description": "Tink is a whirlwind of chaotic creativity and curiosity. She makes the impossible possible."
+      },
+      "level_unlocks": {
+        "2": [
+          "Bolts"
+        ],
+        "3": [
+          "Gear"
+        ],
+        "4": [
+          "Sprint Bot"
+        ],
+        "5": [
+          "Spring"
+        ],
+        "6": [
+          "Clockwork"
+        ],
+        "7": [
+          "Big Clockwork Bomb"
+        ],
+        "8": [
+          "Arcane Core"
+        ],
+        "9": [
+          "Elemental Core"
+        ],
+        "10": [
+          "Portable Siege Engine"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Mechanized Armor",
+        "gold": "Rustjaw Shredder",
+        "emerald": "Arctic Core"
+      }
+    },
+    "zahir": {
+      "id": "zahir",
+      "name": "Zahir",
+      "wiki_page_exists": true,
+      "revision_timestamp": "2026-08-05T07:46:20Z",
+      "purchase_price": "900",
+      "release_date": "5.0.0",
+      "start_of_combat_stat": "Regeneration",
+      "start_of_combat_value": 2,
+      "skins": [
+        {
+          "name": "Default",
+          "image": "Zahir01-skin01.png"
+        },
+        {
+          "name": "Gilded",
+          "image": "Zahir01-skin02.png"
+        },
+        {
+          "name": "Hollow",
+          "image": "Zahir01-skin03.png"
+        },
+        {
+          "name": "Eternal",
+          "image": "Zahir01-skin04.png"
+        },
+        {
+          "name": "Tarnished",
+          "image": null
+        }
+      ],
+      "lore": {
+        "tagline": "Desert Djinn",
+        "description": "Zahir is a silver-tongued desert djinn who's been making deals since the first dune! Turn the day, work your charms, and twist every bargain in your favour."
+      },
+      "level_unlocks": {
+        "2": [
+          "Glass Sphere"
+        ],
+        "3": [
+          "Bronze Beetle"
+        ],
+        "4": [
+          "Dustwind Turban"
+        ],
+        "5": [
+          "Engraved Was"
+        ],
+        "6": [
+          "Golden Gravel"
+        ],
+        "7": [
+          "Twilight Scarab"
+        ],
+        "8": [
+          "Sand Sprite"
+        ],
+        "9": [
+          "Diamond Dust"
+        ],
+        "10": [
+          "Sandbinder Shackles"
+        ]
+      },
+      "rank_unlocks": {
+        "silver": "Canopic Jar",
+        "gold": "Mysterious Lamp",
+        "emerald": "Arcane Astrolabe"
+      }
+    }
+  },
+  "shared": {
+    "id": "shared",
+    "name": "Shared",
+    "wiki_title": "Shared Items",
+    "wiki_page_exists": true,
+    "revision_timestamp": "2026-05-11T08:26:10Z",
+    "description": "Shared items are items that is available to every hero"
+  },
+  "boons": {
+    "a_hug_in_a_mug": {
+      "id": "a_hug_in_a_mug",
+      "name": "A Hug in a Mug",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T14:44:26Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Get 1 Hot Choconut"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 4 shops entered",
+          "effect": "Get 1 Filled Chocolate"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 3 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Every 2 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "animal_affinity": {
+      "id": "animal_affinity",
+      "name": "Animal Affinity",
+      "max_level": 1,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": null,
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T14:30:14Z",
+      "abilities": [
+        {
+          "trigger": "On shop entered",
+          "effects": [
+            "If your opponent had more Pet than you:\n* Get 1 of those Pet"
+          ]
+        },
+        {
+          "trigger": null,
+          "effects": [
+            "Excludes Unique and Relic rarity"
+          ]
+        }
+      ],
+      "level_up_abilities": []
+    },
+    "bargain_hunter": {
+      "id": "bargain_hunter",
+      "name": "Bargain Hunter",
+      "max_level": 3,
+      "type": "Season 1,Season 2,Season 3",
+      "seasons": [
+        "Season 1",
+        "Season 2",
+        "Season 3"
+      ],
+      "table": "3Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T08:52:14Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen",
+          "effect": "+4% chance to get items on sale"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "+6% chance to get items on sale"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "+8% chance to get items on sale"
+        }
+      ]
+    },
+    "blightbringer": {
+      "id": "blightbringer",
+      "name": "Blightbringer",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3NormalDouble",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T14:39:21Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "On opponent Plant activation",
+          "effect": "15% chance to inflict 2 Curse"
+        },
+        {
+          "level": 2,
+          "trigger": "On opponent Food activation",
+          "effect": "20% chance to inflict 2 Curse"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "25% chance to inflict 2 Curse"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "15% chance to inflict 1 Poison"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "20% chance to inflict 1 Poison"
+        },
+        {
+          "level": 6,
+          "trigger": null,
+          "effect": "25% chance to inflict 1 Poison"
+        }
+      ]
+    },
+    "blossoming_friendship": {
+      "id": "blossoming_friendship",
+      "name": "Blossoming Friendship",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:15:47Z",
+      "abilities": [
+        {
+          "trigger": "On shop entered",
+          "effects": [
+            "If your last opponent also had this boon:\n* Get 1 Wild Rose"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen and on every 4 shops entered",
+          "effect": "Get 1 Wild Rose"
+        },
+        {
+          "level": 2,
+          "trigger": "When chosen and on every 3 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "When chosen and on every 2 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "bottomless_stocking": {
+      "id": "bottomless_stocking",
+      "name": "Bottomless Stocking",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-15T17:30:16Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen and on every 5 shops entered",
+          "effect": "Get 1 random (non-fancy) Present"
+        },
+        {
+          "level": 2,
+          "trigger": "When chosen and on every 4 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "When chosen and on every 3 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "bunny_basket": {
+      "id": "bunny_basket",
+      "name": "Bunny Basket",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Flipped",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T14:48:42Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Get 1 Fuzzy Mystery Egg"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "On every 5 shops entered",
+          "effect": "Get 1 Mystery Egg"
+        },
+        {
+          "level": 2,
+          "trigger": "On every 4 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "On every 3 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "cash_flow_catering": {
+      "id": "cash_flow_catering",
+      "name": "Cash Flow Catering",
+      "max_level": 3,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T10:47:41Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 4 Food items crafted",
+          "effect": "Gain 1 Gold"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 3 Food items crafted",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Every 2 Food items crafted",
+          "effect": null
+        }
+      ]
+    },
+    "eat_fresh": {
+      "id": "eat_fresh",
+      "name": "Eat Fresh",
+      "max_level": 3,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T10:51:54Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen and on every 4 shop entered",
+          "effect": "Get a Carrot"
+        },
+        {
+          "level": 2,
+          "trigger": "When chosen and on every 3 shop entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "When chosen and on every 2 shop entered",
+          "effect": null
+        }
+      ]
+    },
+    "enhanced_endurance": {
+      "id": "enhanced_endurance",
+      "name": "Enhanced Endurance",
+      "max_level": 3,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "3Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-03-15T08:28:41Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Start of Dawn",
+          "effect": "Increase Stamina Recovery by 0.15"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Increase Stamina Recovery by 0.2"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Increase Stamina Recovery by 0.25"
+        }
+      ]
+    },
+    "equilibrium": {
+      "id": "equilibrium",
+      "name": "Equilibrium",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T15:56:51Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "Per 10 Armor your opponent has more than you:\n** Gain 2 Armor"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Per 10 Armor your opponent has more than you:\n** Gain 4 Armor"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Per 10 Armor your opponent has more than you:\n** Gain 6 Armor"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Per 10 Health your opponent has more than you:\n** Gain 2 Health\n** Overheal from this effect becomes Max Health"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Per 10 Health your opponent has more than you:\n** Gain 4 Health\n** Overheal from this effect becomes Max Health"
+        },
+        {
+          "level": 6,
+          "trigger": null,
+          "effect": "Per 10 Health your opponent has more than you:\n** Gain 6 Health\n** Overheal from this effect becomes Max Health"
+        }
+      ]
+    },
+    "expiry_discount": {
+      "id": "expiry_discount",
+      "name": "Expiry Discount",
+      "max_level": 3,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "3Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T11:04:45Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When a Food item appears in the shop",
+          "effect": "20% chance the item will cost 1 Gold less (minimum 1)"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "40% chance the item will cost 1 Gold less (minimum 1)"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "60% chance the item will cost 1 Gold less (minimum 1)"
+        }
+      ]
+    },
+    "faunakinesis": {
+      "id": "faunakinesis",
+      "name": "Faunakinesis",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Flipped",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T15:59:03Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When hit 5 times (Pet)",
+          "effect": "This deals Damage equal to attacking Pet Damage"
+        },
+        {
+          "level": 2,
+          "trigger": "When hit 4 times (Pet)",
+          "effect": "Stun attacking Pet for 2 seconds"
+        },
+        {
+          "level": 3,
+          "trigger": "When hit 3 times (Pet)",
+          "effect": null
+        }
+      ]
+    },
+    "fecundity": {
+      "id": "fecundity",
+      "name": "Fecundity",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T16:02:27Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When a Pet hatches from a Mystery Egg",
+          "effect": "30% chance to get a copy of that Pet"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "50% chance to get a copy of that Pet"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "70% chance to get a copy of that Pet"
+        }
+      ]
+    },
+    "fishmonger_s_favor": {
+      "id": "fishmonger_s_favor",
+      "name": "Fishmonger's Favor",
+      "max_level": 3,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-17T09:53:08Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen and every 5 shops entered",
+          "effect": "Get a FishFood item"
+        },
+        {
+          "level": 2,
+          "trigger": "When chosen and every 4 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "When chosen and every 3 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "flash_freeze": {
+      "id": "flash_freeze",
+      "name": "Flash Freeze",
+      "max_level": 1,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": null,
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T14:23:39Z",
+      "abilities": [
+        {
+          "trigger": "Start of Dawn",
+          "effects": [
+            "Both players gain 25 Haste for 10 seconds"
+          ]
+        },
+        {
+          "trigger": "Start of Day",
+          "effects": [
+            "Inflict 25 Chill on both players for 10 seconds"
+          ]
+        },
+        {
+          "trigger": "Start of Dusk",
+          "effects": [
+            "Both players gain 50 Haste for 10 seconds"
+          ]
+        },
+        {
+          "trigger": "Start of Night",
+          "effects": [
+            "Inflict 50 Chill on both players for 10 seconds"
+          ]
+        }
+      ],
+      "level_up_abilities": []
+    },
+    "folded_steel": {
+      "id": "folded_steel",
+      "name": "Folded Steel",
+      "max_level": 5,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "5Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-03-15T08:32:42Z",
+      "abilities": [
+        {
+          "trigger": "Start of Dawn",
+          "effects": [
+            "Gain 15 Armor"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "On shop entered",
+          "effect": "Increase the Armor gained by 5 per equipped Armor"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Increase the Armor gained by 6 per equipped Armor"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Increase the Armor gained by 7 per equipped Armor"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Increase the Armor gained by 8 per equipped Armor"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Increase the Armor gained by 9 per equipped Armor"
+        }
+      ]
+    },
+    "food_festival": {
+      "id": "food_festival",
+      "name": "Food Festival",
+      "max_level": 3,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "3Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-17T10:01:24Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "On shop reroll",
+          "effect": "+16% chance a shop item will be a Food item"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "+20% chance a shop item will be a Food item"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "+24% chance a shop item will be a Food item"
+        }
+      ]
+    },
+    "gambler_s_fortitude": {
+      "id": "gambler_s_fortitude",
+      "name": "Gambler's Fortitude",
+      "max_level": 5,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "5Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-03-15T08:35:34Z",
+      "abilities": [
+        {
+          "trigger": "Start of Dawn",
+          "effects": [
+            "Gain 12 Max Health"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "On shop reroll",
+          "effect": "50% chance to increase the Max Health gained by 4"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "50% chance to increase the Max Health gained by 5"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "50% chance to increase the Max Health gained by 6"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "50% chance to increase the Max Health gained by 7"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "50% chance to increase the Max Health gained by 8"
+        }
+      ]
+    },
+    "game_night_guile": {
+      "id": "game_night_guile",
+      "name": "Game Night Guile",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3FlippedDouble",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:16:04Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Gain 3 free rerolls"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 4 fights won",
+          "effect": "Gain 2 free rerolls"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 3 fights won",
+          "effect": "Gain 3 free rerolls"
+        },
+        {
+          "level": 3,
+          "trigger": "Every 2 fights won",
+          "effect": null
+        },
+        {
+          "level": 4,
+          "trigger": "Every 4 fights lost",
+          "effect": null
+        },
+        {
+          "level": 5,
+          "trigger": "Every 3 fights lost",
+          "effect": null
+        },
+        {
+          "level": 6,
+          "trigger": "Every 2 fights lost",
+          "effect": null
+        }
+      ]
+    },
+    "hearts_ablaze": {
+      "id": "hearts_ablaze",
+      "name": "Hearts Ablaze",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:16:47Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Per 7 Chill inflicted on you",
+          "effect": "Cleanse 1 Chill"
+        },
+        {
+          "level": 2,
+          "trigger": "Per 6 Chill inflicted on you",
+          "effect": "Heal for 2 Health"
+        },
+        {
+          "level": 3,
+          "trigger": "Per 5 Chill inflicted on you",
+          "effect": null
+        }
+      ]
+    },
+    "huddle_up": {
+      "id": "huddle_up",
+      "name": "Huddle Up",
+      "max_level": 5,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "5Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:17:16Z",
+      "abilities": [
+        {
+          "trigger": "Start of Dawn",
+          "effects": [
+            "Gain 12 Max Health"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "On shop entered",
+          "effect": "Increase the Max Health gained by 2 per different equipped Pet"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 3 per different equipped Pet"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 4 per different equipped Pet"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 5 per different equipped Pet"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 6 per different equipped Pet"
+        }
+      ]
+    },
+    "it_fell_off_a_sleigh": {
+      "id": "it_fell_off_a_sleigh",
+      "name": "It Fell Off A Sleigh",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-15T17:33:40Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 5 shops entered",
+          "effect": "Get an item from the hero of your last opponent"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 4 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Every 3 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "just_desserts": {
+      "id": "just_desserts",
+      "name": "Just Desserts",
+      "max_level": 3,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-17T10:45:55Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen and every 5 shops entered",
+          "effect": "Get an Experimental Ice Cream"
+        },
+        {
+          "level": 2,
+          "trigger": "When chosen and every 4 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "When chosen and every 3 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "keen_edges": {
+      "id": "keen_edges",
+      "name": "Keen Edges",
+      "max_level": 5,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "5Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-03-15T08:38:56Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "All equipped Melee WeaponRanged Weapon gain +16% Crit Damage"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "All equipped Melee WeaponRanged Weapon gain +20% Crit Damage"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "All equipped Melee WeaponRanged Weapon gain +24% Crit Damage"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "All equipped Melee WeaponRanged Weapon gain +28% Crit Damage"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "All equipped Melee WeaponRanged Weapon gain +32% Crit Damage"
+        }
+      ]
+    },
+    "kill_command": {
+      "id": "kill_command",
+      "name": "Kill Command",
+      "max_level": 3,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "3Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-03-15T08:43:10Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Opponent health below 50%",
+          "effect": "All equipped Pet gain +20% Crit Chance and +20% Crit Damage"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "All equipped Pet gain +30%Crit Chance and +30% Crit Damage"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "All equipped Pet gain +40%Crit Chance and +40% Crit Damage"
+        }
+      ]
+    },
+    "kitchen_aides": {
+      "id": "kitchen_aides",
+      "name": "Kitchen Aides",
+      "max_level": 5,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "5Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-17T10:45:25Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "All equipped Rat gain +8% faster attacks"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "All equipped Rat gain +10% faster attacks"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "All equipped Rat gain +12% faster attacks"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "All equipped Rat gain +14% faster attacks"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "All equipped Rat gain +16% faster attacks"
+        }
+      ]
+    },
+    "love_is_in_the_air": {
+      "id": "love_is_in_the_air",
+      "name": "Love is in the Air",
+      "max_level": 1,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": null,
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:17:59Z",
+      "abilities": [
+        {
+          "trigger": "When chosen and on shop entered",
+          "effects": [
+            "Get 1 Love Letter"
+          ]
+        }
+      ],
+      "level_up_abilities": []
+    },
+    "mealtime_metabolism": {
+      "id": "mealtime_metabolism",
+      "name": "Mealtime Metabolism",
+      "max_level": 5,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "5Flipped",
+      "event_status": null,
+      "revision_timestamp": "2026-05-05T08:49:58Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Per 7 Stamina gained by you",
+          "effect": "Gain 1 Regeneration"
+        },
+        {
+          "level": 2,
+          "trigger": "Per 6 Stamina gained by you",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Per 5 Stamina gained by you",
+          "effect": null
+        },
+        {
+          "level": 4,
+          "trigger": "Per 4 Stamina gained by you",
+          "effect": null
+        },
+        {
+          "level": 5,
+          "trigger": "Per 3 Stamina gained by you",
+          "effect": null
+        }
+      ]
+    },
+    "morning_fog": {
+      "id": "morning_fog",
+      "name": "Morning Fog",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T16:05:09Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "During Dawn",
+          "effect": "Reduce Accuracy of all Melee WeaponRanged WeaponPet by 25%"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Reduce Accuracy of all Melee WeaponRanged WeaponPet by 40%"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Reduce Accuracy of all Melee WeaponRanged WeaponPet by 55%"
+        }
+      ]
+    },
+    "naughty_or_nice": {
+      "id": "naughty_or_nice",
+      "name": "Naughty or Nice",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3FlippedAlt",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T08:15:03Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 5 shops entered",
+          "effect": "If you lost any of the last 5 fights:\n** Get 1 Lumps of Coal"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 4 shops entered",
+          "effect": "If you didn't lose any of those fights:\n** Get 1 Fancy Tiny Present"
+        },
+        {
+          "level": 3,
+          "trigger": "Every 3 shops entered",
+          "effect": "If you lost any of the last 4 fights:\n** Get 1 Lumps of Coal"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "If you didn't lose any of those fights:\n** Get 1 Fancy Tiny Present"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "If you lost any of the last 3 fights:\n** Get 1 Lumps of Coal"
+        },
+        {
+          "level": 6,
+          "trigger": null,
+          "effect": "If you didn't lose any of those fights:\n** Get 1 Fancy Tiny Present"
+        }
+      ]
+    },
+    "no_cost_too_high": {
+      "id": "no_cost_too_high",
+      "name": "No Cost Too High",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T16:07:17Z",
+      "abilities": [
+        {
+          "trigger": "At Dawn, Day, Dusk, Night",
+          "effects": [
+            "Lose 13% of your Max Health"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen",
+          "effect": "+20% chance to get items on sale"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "+25% chance to get items on sale"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "+30% chance to get items on sale"
+        }
+      ]
+    },
+    "pantry_power": {
+      "id": "pantry_power",
+      "name": "Pantry Power",
+      "max_level": 5,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "5Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-03-15T08:49:04Z",
+      "abilities": [
+        {
+          "trigger": "Start of Dawn",
+          "effects": [
+            "Gain 18 Max Health"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When buying Food items",
+          "effect": "Increase the Max Health gained by 6"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 7"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 8"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 9"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Increase the Max Health gained by 10"
+        }
+      ]
+    },
+    "photosynthesis": {
+      "id": "photosynthesis",
+      "name": "Photosynthesis",
+      "max_level": 5,
+      "type": "Season 1,Season 4",
+      "seasons": [
+        "Season 1",
+        "Season 4"
+      ],
+      "table": "5Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-05-05T08:51:30Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "Gain 6 Max Health per equipped Plant"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Gain 7 Max Health per equipped Plant"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Gain 8 Max Health per equipped Plant"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Gain 9 Max Health per equipped Plant"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Gain 10 Max Health per equipped Plant"
+        }
+      ]
+    },
+    "potent_pollen": {
+      "id": "potent_pollen",
+      "name": "Potent Pollen",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T16:10:05Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "40% chance per Plant equipped to inflict 1 Poison"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "60% chance per Plant equipped to inflict 1 Poison"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "80% chance per Plant equipped to inflict 1 Poison"
+        }
+      ]
+    },
+    "rich_flavour": {
+      "id": "rich_flavour",
+      "name": "Rich Flavour",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T10:07:17Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Get 1 Golden Eggnog"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 6 shops entered",
+          "effect": "Get 1 Golden Egg"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 5 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Every 4 shops entered",
+          "effect": null
+        }
+      ]
+    },
+    "rippon_ripper": {
+      "id": "rippon_ripper",
+      "name": "Rippon Ripper",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T08:19:36Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 4 presents opened",
+          "effect": "Get 3 free rerolls"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 3 presents opened",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Every 2 presents opened",
+          "effect": null
+        }
+      ]
+    },
+    "sheelfish_attitude": {
+      "id": "sheelfish_attitude",
+      "name": "Sheelfish Attitude",
+      "max_level": 5,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "5Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-17T10:44:11Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "Gain 6 Armor per equipped Fish"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Gain 7 Armor per equipped Fish"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Gain 8 Armor per equipped Fish"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Gain 9 Armor per equipped Fish"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Gain 10 Armor per equipped Fish"
+        }
+      ]
+    },
+    "snowballer": {
+      "id": "snowballer",
+      "name": "Snowballer",
+      "max_level": 1,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": null,
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T10:06:24Z",
+      "abilities": [
+        {
+          "trigger": "When chosen and on shop entered",
+          "effects": [
+            "Get 1 Snowball"
+          ]
+        }
+      ],
+      "level_up_abilities": []
+    },
+    "sticky_fingers": {
+      "id": "sticky_fingers",
+      "name": "Sticky Fingers",
+      "max_level": 3,
+      "type": "Season 2,Season 4",
+      "seasons": [
+        "Season 2",
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": null,
+      "revision_timestamp": "2026-05-05T08:51:56Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When buying items",
+          "effect": "20% chance to steal 1 Gold (Max 3 times per shop)"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "30% chance to steal 1 Gold (Max 3 times per shop)"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "40% chance to steal 1 Gold (Max 3 times per shop)"
+        }
+      ]
+    },
+    "sturdy_roots": {
+      "id": "sturdy_roots",
+      "name": "Sturdy Roots",
+      "max_level": 3,
+      "type": "Season 4",
+      "seasons": [
+        "Season 4"
+      ],
+      "table": "3Normal",
+      "event_status": "current_event",
+      "revision_timestamp": "2026-05-05T16:14:24Z",
+      "abilities": [
+        {
+          "trigger": "When time of day changes",
+          "effects": [
+            "Gain 8 Regeneration"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": null,
+          "effect": "Fatigue starts 4 seconds later for you"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Fatigue starts 6 seconds later for you"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Fatigue starts 8 seconds later for you"
+        }
+      ]
+    },
+    "superfoodie": {
+      "id": "superfoodie",
+      "name": "Superfoodie",
+      "max_level": 5,
+      "type": "Season 1",
+      "seasons": [
+        "Season 1"
+      ],
+      "table": "5Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-17T10:43:49Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "Heal for 4 Health per equipped Food"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Heal for 5 Health per equipped Food"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Heal for 6 Health per equipped Food"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Heal for 7 Health per equipped Food"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Heal for 8 Health per equipped Food"
+        }
+      ]
+    },
+    "the_price_of_love": {
+      "id": "the_price_of_love",
+      "name": "The Price of Love",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:18:12Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Get 1 Big Chocolate Gift Box",
+            "Increased chance of Filled Chocolates in the shop"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When a Filled Chocolate appears in the shop",
+          "effect": "40% chance it will cost 1 Gold less"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "50% chance it will cost 1 Gold less"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "60% chance it will cost 1 Gold less"
+        }
+      ]
+    },
+    "the_spirit_of_heistmas": {
+      "id": "the_spirit_of_heistmas",
+      "name": "The Spirit of Heistmas",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T10:11:10Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Per 8 Buff gained by opponent",
+          "effect": "Steal 1 Buff"
+        },
+        {
+          "level": 2,
+          "trigger": "Per 7 Buff gained by opponent",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Per 6 Buff gained by opponent",
+          "effect": null
+        }
+      ]
+    },
+    "thoughtful_thrifts": {
+      "id": "thoughtful_thrifts",
+      "name": "Thoughtful Thrifts",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-03-16T10:16:41Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When a Present appears in the shop",
+          "effect": "20% chance the item will cost 1 Gold less (minimum 1)"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "40% chance the item will cost 1 Gold less (minimum 1)"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "60% chance the item will cost 1 Gold less (minimum 1)"
+        }
+      ]
+    },
+    "transmutation": {
+      "id": "transmutation",
+      "name": "Transmutation",
+      "max_level": 5,
+      "type": "Season 1,Season 2,Season 3",
+      "seasons": [
+        "Season 1",
+        "Season 2",
+        "Season 3"
+      ],
+      "table": "5Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T08:52:31Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When time of day changes",
+          "effect": "Heal for 4 Health per 6 Debuff on you"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "Heal for 5 Health per 6 Debuff on you"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "Heal for 6 Health per 6 Debuff on you"
+        },
+        {
+          "level": 4,
+          "trigger": null,
+          "effect": "Heal for 7 Health per 6 Debuff on you"
+        },
+        {
+          "level": 5,
+          "trigger": null,
+          "effect": "Heal for 8 Health per 6 Debuff on you"
+        }
+      ]
+    },
+    "two_is_better_than_one": {
+      "id": "two_is_better_than_one",
+      "name": "Two is Better than One",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3Normal",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:18:25Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Get 2 Filled Chocolates"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When buying a Filled Chocolate",
+          "effect": "60% chance to get another Filled Chocolate"
+        },
+        {
+          "level": 2,
+          "trigger": null,
+          "effect": "80% chance to get another Filled Chocolate"
+        },
+        {
+          "level": 3,
+          "trigger": null,
+          "effect": "100% chance to get another Filled Chocolate"
+        }
+      ]
+    },
+    "upcycling": {
+      "id": "upcycling",
+      "name": "Upcycling",
+      "max_level": 3,
+      "type": "General",
+      "seasons": [
+        "General"
+      ],
+      "table": "3Flipped",
+      "event_status": null,
+      "revision_timestamp": "2026-03-14T18:21:37Z",
+      "abilities": [
+        {
+          "trigger": "When chosen",
+          "effects": [
+            "Gain 3 free rerolls"
+          ]
+        }
+      ],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Every 4 items crafted",
+          "effect": "Gain 1 free reroll"
+        },
+        {
+          "level": 2,
+          "trigger": "Every 3 items crafted",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Every 2 items crafted",
+          "effect": null
+        }
+      ]
+    },
+    "windchill_factor": {
+      "id": "windchill_factor",
+      "name": "Windchill Factor",
+      "max_level": 3,
+      "type": "Season 3",
+      "seasons": [
+        "Season 3"
+      ],
+      "table": "3Flipped",
+      "event_status": "past_event",
+      "revision_timestamp": "2026-05-05T16:18:38Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "Per 7 Haste gained by opponent",
+          "effect": "Inflict 1 Chill"
+        },
+        {
+          "level": 2,
+          "trigger": "Per 6 Haste gained by opponent",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "Per 5 Haste gained by opponent",
+          "effect": null
+        }
+      ]
+    },
+    "wrap_it_up": {
+      "id": "wrap_it_up",
+      "name": "Wrap It Up",
+      "max_level": 3,
+      "type": "Season 2",
+      "seasons": [
+        "Season 2"
+      ],
+      "table": "3Flipped",
+      "event_status": null,
+      "revision_timestamp": "2026-03-16T10:27:28Z",
+      "abilities": [],
+      "level_up_abilities": [
+        {
+          "level": 1,
+          "trigger": "When chosen and on every 4 shops entered",
+          "effect": "Get 1 Magic Wrapping Paper"
+        },
+        {
+          "level": 2,
+          "trigger": "When chosen and on every 3 shops entered",
+          "effect": null
+        },
+        {
+          "level": 3,
+          "trigger": "When chosen and on every 2 shops entered",
+          "effect": null
+        }
+      ]
+    }
+  },
+  "absorb_effects": {
+    "amethyst_pendant": {
+      "id": "amethyst_pendant",
+      "name": "Amethyst Pendant",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 2 Mana and steal 12 Health"
+    },
+    "ancestral_spirit": {
+      "id": "ancestral_spirit",
+      "name": "Ancestral Spirit",
+      "rarity": "Legendary",
+      "types": [
+        "Pet",
+        "Charm"
+      ],
+      "hero": "Harkon",
+      "unlock_source": "Hero Level 8",
+      "effect": "Gain 1 Empower or inflict 5 Chill"
+    },
+    "apple": {
+      "id": "apple",
+      "name": "Apple",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 0.5 Stamina and heal for 4 Health"
+    },
+    "bag_of_flour": {
+      "id": "bag_of_flour",
+      "name": "Bag of Flour",
+      "rarity": "Common",
+      "types": [
+        "Ingredient"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 3",
+      "effect": "Inflict 1 Blind or heal for 5 Health"
+    },
+    "banana": {
+      "id": "banana",
+      "name": "Banana",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 0.5 Stamina and heal for 2 Health"
+    },
+    "blazing_berry": {
+      "id": "blazing_berry",
+      "name": "Blazing Berry",
+      "rarity": "Legendary",
+      "types": [
+        "Jelly Bean",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 9",
+      "effect": "Inflict 2 Burn"
+    },
+    "bloodthorn": {
+      "id": "bloodthorn",
+      "name": "Bloodthorn",
+      "rarity": "Epic",
+      "types": [
+        "Bramble",
+        "Charm",
+        "Plant"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 9",
+      "effect": "Gain 2 Thorns and steal 6 Max Health"
+    },
+    "blue_chilly_cheese": {
+      "id": "blue_chilly_cheese",
+      "name": "Blue Chilly Cheese",
+      "rarity": "Legendary",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 7",
+      "effect": "Inflict 2 Chill and Star Rat Type gains +4 Damage"
+    },
+    "blueberry_bliss": {
+      "id": "blueberry_bliss",
+      "name": "Blueberry Bliss",
+      "rarity": "Rare",
+      "types": [
+        "Jelly Bean",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 9",
+      "effect": "Inflict 2 Chill"
+    },
+    "boo_bar": {
+      "id": "boo_bar",
+      "name": "Boo Bar",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 6",
+      "effect": "Steal 1 Lifesteal and 1 Empower"
+    },
+    "brambleheart": {
+      "id": "brambleheart",
+      "name": "Brambleheart",
+      "rarity": "Rare",
+      "types": [
+        "Bramble",
+        "Charm",
+        "Plant"
+      ],
+      "hero": "Buzz",
+      "unlock_source": "Hero Level 3",
+      "effect": "Gain 1 Thorns and inflict 1 Poison"
+    },
+    "brimstone_powder": {
+      "id": "brimstone_powder",
+      "name": "Brimstone Powder",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Potion"
+      ],
+      "hero": "Hob Gang",
+      "unlock_source": "Hero Level 8",
+      "effect": "Inflict 2 Burn and steal 10 Health"
+    },
+    "burning_water": {
+      "id": "burning_water",
+      "name": "Burning Water",
+      "rarity": "Legendary",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Inflict 2 Burn and steal Regeneration"
+    },
+    "butter": {
+      "id": "butter",
+      "name": "Butter",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 5",
+      "effect": "Gain 5 Max Health"
+    },
+    "candy_corn": {
+      "id": "candy_corn",
+      "name": "Candy Corn",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 6",
+      "effect": "Inflict 1 Chill or 1 Curse"
+    },
+    "carp": {
+      "id": "carp",
+      "name": "Carp",
+      "rarity": "Rare",
+      "types": [
+        "Shallow",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 3 or Morrow Initially available",
+      "effect": "Gain 1 Mana and 1 Luck"
+    },
+    "carrot": {
+      "id": "carrot",
+      "name": "Carrot",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food",
+        "Plant"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 3 Max Health and 1 Luck"
+    },
+    "cave_bat": {
+      "id": "cave_bat",
+      "name": "Cave Bat",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Pet"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 4",
+      "effect": "Steal 6 Health and cleanse 2 Bleed"
+    },
+    "champion_s_syrup": {
+      "id": "champion_s_syrup",
+      "name": "Champion's Syrup",
+      "rarity": "Epic",
+      "types": [
+        "Honey",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Buzz",
+      "unlock_source": "Initially available",
+      "effect": "Star Pet Type gains +20% Crit Damage"
+    },
+    "charged_tesseract": {
+      "id": "charged_tesseract",
+      "name": "Charged Tesseract",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Celeste",
+      "unlock_source": "Hero Level 9",
+      "effect": "Gain 1 Empower"
+    },
+    "cheese": {
+      "id": "cheese",
+      "name": "Cheese",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 5",
+      "effect": "Star Rat Type gains +2 Damage"
+    },
+    "chef_s_hat": {
+      "id": "chef_s_hat",
+      "name": "Chef's Hat",
+      "rarity": "Rare",
+      "types": [
+        "Armor",
+        "Charm"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 6",
+      "effect": "Gain 1 Resist and steal 3 Max Health"
+    },
+    "coconut": {
+      "id": "coconut",
+      "name": "Coconut",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 6 Armor"
+    },
+    "coldfin_cod": {
+      "id": "coldfin_cod",
+      "name": "Coldfin Cod",
+      "rarity": "Common",
+      "types": [
+        "Shallow",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 5 or Morrow Initially available",
+      "effect": "Gain 0.5 Stamina and 2 Max Health"
+    },
+    "corny_corn": {
+      "id": "corny_corn",
+      "name": "Corny Corn",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Nymphedora",
+      "unlock_source": "Hero Level 2",
+      "effect": "Gain 5 Luck for 3 seconds"
+    },
+    "creepy_doll": {
+      "id": "creepy_doll",
+      "name": "Creepy Doll",
+      "rarity": "Legendary",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 6",
+      "effect": "Remove 2 Luck and inflict 2 Curse"
+    },
+    "croissant": {
+      "id": "croissant",
+      "name": "Croissant",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 5",
+      "effect": "Gain 4 Max Health and 1 Regeneration"
+    },
+    "crystal_shard": {
+      "id": "crystal_shard",
+      "name": "Crystal Shard",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Mineral",
+        "Ranged Weapon"
+      ],
+      "hero": "Dorf",
+      "unlock_source": "Hero Level 3",
+      "effect": "Gain 1 Resist and remove 1 Buff"
+    },
+    "cursed_candy": {
+      "id": "cursed_candy",
+      "name": "Cursed Candy",
+      "rarity": "Legendary",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 6",
+      "effect": "Inflict 2 Debuff on both players"
+    },
+    "cursed_clover": {
+      "id": "cursed_clover",
+      "name": "Cursed Clover",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Plant"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Inflict 1 Poison and 2 Curse"
+    },
+    "dragonbreath_chili": {
+      "id": "dragonbreath_chili",
+      "name": "Dragonbreath Chili",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 9",
+      "effect": "Inflict 2 Burn on opponent and 1 Burn on yourself"
+    },
+    "emerald_scarab": {
+      "id": "emerald_scarab",
+      "name": "Emerald Scarab",
+      "rarity": "Mythic",
+      "types": [
+        "Charm",
+        "Pet"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 9",
+      "effect": "Steal 1 BuffCategory:Buff Items and inflict 2 DebuffCategory:Debuff Items"
+    },
+    "enchanter_s_antlers": {
+      "id": "enchanter_s_antlers",
+      "name": "Enchanter's Antlers",
+      "rarity": "Rare",
+      "types": [
+        "Accessory",
+        "Charm"
+      ],
+      "hero": "Fern",
+      "unlock_source": "Hero Level 6",
+      "effect": "Inflict 2 CurseCategory:Curse Items and cleanse 2 CurseCategory:Curse Items"
+    },
+    "eyeball": {
+      "id": "eyeball",
+      "name": "Eyeball",
+      "rarity": "Common",
+      "types": [
+        "Accessory",
+        "Charm"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 5",
+      "effect": "Inflict 1 Blind"
+    },
+    "faulty_compass": {
+      "id": "faulty_compass",
+      "name": "Faulty Compass",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Morrow",
+      "unlock_source": "Hero Level 9",
+      "effect": "Inflict 3 Insanity on both player"
+    },
+    "finely_ground_gravel": {
+      "id": "finely_ground_gravel",
+      "name": "Finely Ground Gravel",
+      "rarity": "Common",
+      "types": [
+        "Charm",
+        "Potion"
+      ],
+      "hero": "Hob Gang",
+      "unlock_source": "Hero Level 3",
+      "effect": "Inflict 1 Blind and steal 1 Luck"
+    },
+    "fly_agaric": {
+      "id": "fly_agaric",
+      "name": "Fly Agaric",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Inflict 2 Poison"
+    },
+    "forest_spirit": {
+      "id": "forest_spirit",
+      "name": "Forest Spirit",
+      "rarity": "Epic",
+      "types": [
+        "Pet",
+        "Charm"
+      ],
+      "hero": "Harkon",
+      "unlock_source": "Hero Level 8",
+      "effect": "Gain 1 Empower or inflict 3 Chill"
+    },
+    "frost_emblem": {
+      "id": "frost_emblem",
+      "name": "Frost Emblem",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 7",
+      "effect": "Inflict 2 Chill"
+    },
+    "fury_fungus": {
+      "id": "fury_fungus",
+      "name": "Fury Fungus",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Harkon",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Empower and lose 12 Health"
+    },
+    "ginseng_root": {
+      "id": "ginseng_root",
+      "name": "Ginseng Root",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Food",
+        "Plant"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 3 Max Health"
+    },
+    "goblin_gizmo": {
+      "id": "goblin_gizmo",
+      "name": "Goblin Gizmo",
+      "rarity": "Rare",
+      "types": [
+        "Part",
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Tink",
+      "unlock_source": "Hero Level 5",
+      "effect": "Gain 1 Haste and 1 Regeneration"
+    },
+    "goblin_spice_mix": {
+      "id": "goblin_spice_mix",
+      "name": "Goblin Spice Mix",
+      "rarity": "Legendary",
+      "types": [
+        "Charm",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Hob Gang",
+      "unlock_source": "Hero Level 8",
+      "effect": "Steal 3 Buff and 14 Health"
+    },
+    "gold_elixir": {
+      "id": "gold_elixir",
+      "name": "Gold Elixir",
+      "rarity": "Rare",
+      "types": [
+        "Honey",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Buzz",
+      "unlock_source": "Initially available",
+      "effect": "Star Pet Type gains +5% Crit Chance"
+    },
+    "golden_tail": {
+      "id": "golden_tail",
+      "name": "Golden Tail",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Luck or 1 Empower and cleanse 3 Chill"
+    },
+    "grape_burst": {
+      "id": "grape_burst",
+      "name": "Grape Burst",
+      "rarity": "Epic",
+      "types": [
+        "Jelly Bean",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 9",
+      "effect": "Inflict 1 Blind"
+    },
+    "grapes": {
+      "id": "grapes",
+      "name": "Grapes",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 8",
+      "effect": "Gain 2 Mana or 1 Regeneration"
+    },
+    "green_snapper": {
+      "id": "green_snapper",
+      "name": "Green Snapper",
+      "rarity": "Legendary",
+      "types": [
+        "Deep",
+        "Ingredient",
+        "Pet"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 3 or Morrow Level 3",
+      "effect": "Gain 2 Regeneration and 3 Mana"
+    },
+    "guppy": {
+      "id": "guppy",
+      "name": "Guppy",
+      "rarity": "Common",
+      "types": [
+        "Shallow",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 5 or Morrow Initially available",
+      "effect": "Gain 3 Max Health"
+    },
+    "harvest_pumpkin": {
+      "id": "harvest_pumpkin",
+      "name": "Harvest Pumpkin",
+      "rarity": "Common",
+      "types": [
+        "Pumpkin",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Initially available",
+      "effect": "Gain 6 Max Health or inflict 1 Curse"
+    },
+    "kiwi_dewdrop": {
+      "id": "kiwi_dewdrop",
+      "name": "Kiwi Dewdrop",
+      "rarity": "Mythic",
+      "types": [
+        "Jelly Bean",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 9",
+      "effect": "Gain 3 Buff"
+    },
+    "knight_s_sigil": {
+      "id": "knight_s_sigil",
+      "name": "Knight's Sigil",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Ronan",
+      "unlock_source": "Hero Level 3",
+      "effect": "Gain 1 Empower"
+    },
+    "loaf_of_bread": {
+      "id": "loaf_of_bread",
+      "name": "Loaf of Bread",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Hero Level 3",
+      "effect": "Heal for 4 Health and gain 1 Regeneration"
+    },
+    "lost_symbol": {
+      "id": "lost_symbol",
+      "name": "Lost Symbol",
+      "rarity": "Common",
+      "types": [
+        "Rune",
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Harkon",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Regeneration and remove 1 Regeneration"
+    },
+    "lucky_tuna": {
+      "id": "lucky_tuna",
+      "name": "Lucky Tuna",
+      "rarity": "Epic",
+      "types": [
+        "Deep",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 3 or Morrow Level 3",
+      "effect": "Gain 2 Mana and 1 Luck"
+    },
+    "mana_crystal": {
+      "id": "mana_crystal",
+      "name": "Mana Crystal",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Chana",
+      "unlock_source": "Initially available",
+      "effect": "Gain 3 Mana"
+    },
+    "mana_strudel": {
+      "id": "mana_strudel",
+      "name": "Mana Strudel",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Chana",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Mana and 1 Regeneration"
+    },
+    "mango_delight": {
+      "id": "mango_delight",
+      "name": "Mango Delight",
+      "rarity": "Mythic",
+      "types": [
+        "Jelly Bean",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 9",
+      "effect": "Gain 1 Luck and 1 Empower"
+    },
+    "manuka_honey": {
+      "id": "manuka_honey",
+      "name": "Manuka Honey",
+      "rarity": "Common",
+      "types": [
+        "Honey",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Buzz",
+      "unlock_source": "Initially available",
+      "effect": "Star Pet Type gains +1 Damage"
+    },
+    "marshmallow": {
+      "id": "marshmallow",
+      "name": "Marshmallow",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Chana",
+      "unlock_source": "Initially available",
+      "effect": "Heal for 1 Health per Burn on opponent"
+    },
+    "noxious_red_mush": {
+      "id": "noxious_red_mush",
+      "name": "Noxious Red Mush",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Ingredient",
+        "Potion"
+      ],
+      "hero": "Hob Gang",
+      "unlock_source": "Hero Level 6",
+      "effect": "Inflict 1 Poison and steal 1 Regeneration"
+    },
+    "octorius": {
+      "id": "octorius",
+      "name": "Octorius",
+      "rarity": "Legendary",
+      "types": [
+        "Deep",
+        "Pet",
+        "Ingredient"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 11 or Morrow Level 3",
+      "effect": "Inflict 5 Chill"
+    },
+    "odd_cod": {
+      "id": "odd_cod",
+      "name": "Odd Cod",
+      "rarity": "Rare",
+      "types": [
+        "Deep",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 11 or Morrow Level 3",
+      "effect": "Gain 0.5 Stamina and 3 Max Health"
+    },
+    "perfectly_normal_crab": {
+      "id": "perfectly_normal_crab",
+      "name": "Perfectly Normal Crab",
+      "rarity": "Common",
+      "types": [
+        "Crab",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Morrow",
+      "unlock_source": "Hero Level 2",
+      "effect": "Gain 2 Max Health and 2 Armor"
+    },
+    "pinktail": {
+      "id": "pinktail",
+      "name": "Pinktail",
+      "rarity": "Epic",
+      "types": [
+        "Shallow",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 5 or Morrow Initially available",
+      "effect": "Gain 1 Regeneration and cleanse 3 Bleed"
+    },
+    "pitahaya": {
+      "id": "pitahaya",
+      "name": "Pitahaya",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Haste and cleanse 1 Debuff"
+    },
+    "pleasant_green_paste": {
+      "id": "pleasant_green_paste",
+      "name": "Pleasant Green Paste",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Ingredient",
+        "Potion"
+      ],
+      "hero": "Hob Gang",
+      "unlock_source": "Hero Level 5",
+      "effect": "Cleanse 1 Debuff and steal 1 Mana"
+    },
+    "poison_apple": {
+      "id": "poison_apple",
+      "name": "Poison Apple",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Plant"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Stun a random enemy Pet Type for 2 seconds"
+    },
+    "potato": {
+      "id": "potato",
+      "name": "Potato",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Pepper",
+      "unlock_source": "Initially available",
+      "effect": "Gain 2 Max Health"
+    },
+    "prayer_bell": {
+      "id": "prayer_bell",
+      "name": "Prayer Bell",
+      "rarity": "Common",
+      "types": [
+        "Bell",
+        "Accessory",
+        "Charm"
+      ],
+      "hero": "Kragg",
+      "unlock_source": "Hero Level 5",
+      "effect": "Gain 2 Resist"
+    },
+    "predator_teeth": {
+      "id": "predator_teeth",
+      "name": "Predator Teeth",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Thorns and inflict 2 Bleed"
+    },
+    "red_widow": {
+      "id": "red_widow",
+      "name": "Red Widow",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Pet"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 3",
+      "effect": "Gain 1 Lifesteal and inflict 3 Poison"
+    },
+    "refined_jade": {
+      "id": "refined_jade",
+      "name": "Refined Jade",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Sage",
+      "unlock_source": "Hero Level 9",
+      "effect": "Gain 1 Luck or 1 Empower"
+    },
+    "regular_old_lobster": {
+      "id": "regular_old_lobster",
+      "name": "Regular Old Lobster",
+      "rarity": "Rare",
+      "types": [
+        "Lobster",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Morrow",
+      "unlock_source": "Hero Level 2",
+      "effect": "Gain 4 Max Health and 4 Armor"
+    },
+    "royal_nectar": {
+      "id": "royal_nectar",
+      "name": "Royal Nectar",
+      "rarity": "Legendary",
+      "types": [
+        "Honey",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Buzz",
+      "unlock_source": "Initially available",
+      "effect": "Star Pet Type gains +15% faster attacks"
+    },
+    "sawfin_shark": {
+      "id": "sawfin_shark",
+      "name": "Sawfin Shark",
+      "rarity": "Epic",
+      "types": [
+        "Deep",
+        "Fish",
+        "Ingredient",
+        "Pet"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 11 or Morrow Level 3",
+      "effect": "Inflict 3 Bleed"
+    },
+    "snake_oil": {
+      "id": "snake_oil",
+      "name": "Snake Oil",
+      "rarity": "Rare",
+      "types": [
+        "Charm",
+        "Potion"
+      ],
+      "hero": "Nymphedora",
+      "unlock_source": "Hero Level 6",
+      "effect": "Gain 3 Haste"
+    },
+    "snow_pear": {
+      "id": "snow_pear",
+      "name": "Snow Pear",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Harkon",
+      "unlock_source": "Initially available",
+      "effect": "Gain 0.5 Stamina and inflict 2 Chill"
+    },
+    "spectral_sweet": {
+      "id": "spectral_sweet",
+      "name": "Spectral Sweet",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 6",
+      "effect": "Cleanse 1 Debuff and heal for 4 Health"
+    },
+    "spice": {
+      "id": "spice",
+      "name": "Spice",
+      "rarity": "Legendary",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 3 Buff and heal for 15 Health"
+    },
+    "spicy_sausage": {
+      "id": "spicy_sausage",
+      "name": "Spicy Sausage",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 5",
+      "effect": "Inflict 2 Burn and cleanse 3 Chill"
+    },
+    "sticky_stuff": {
+      "id": "sticky_stuff",
+      "name": "Sticky Stuff",
+      "rarity": "Common",
+      "types": [
+        "Ingredient",
+        "Potion"
+      ],
+      "hero": "Hob Gang",
+      "unlock_source": "Initially available",
+      "effect": "Inflict 1 Chill and steal 1 Haste"
+    },
+    "struggling_marlin": {
+      "id": "struggling_marlin",
+      "name": "Struggling Marlin",
+      "rarity": "Legendary",
+      "types": [
+        "Deep",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 11 or Morrow Level 3",
+      "effect": "Gain 2 Empower and 1 Haste"
+    },
+    "succulent_cheese": {
+      "id": "succulent_cheese",
+      "name": "Succulent Cheese",
+      "rarity": "Epic",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 5",
+      "effect": "Star Rat Type gains +3 Damage"
+    },
+    "sundancer": {
+      "id": "sundancer",
+      "name": "Sundancer",
+      "rarity": "Rare",
+      "types": [
+        "Shallow",
+        "Charm",
+        "Pet"
+      ],
+      "hero": "Shared",
+      "unlock_source": "SharedArea 5 or Morrow Initially available",
+      "effect": "Inflict 1-2 Burn"
+    },
+    "tender_sausage": {
+      "id": "tender_sausage",
+      "name": "Tender Sausage",
+      "rarity": "Rare",
+      "types": [
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 5",
+      "effect": "Gain 6 Max HealthCategory:Max Health Items or gain 1 Empower"
+    },
+    "tidal_clam": {
+      "id": "tidal_clam",
+      "name": "Tidal Clam",
+      "rarity": "Common",
+      "types": [
+        "Shallow",
+        "Ingredient",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 5 or Morrow Initially available",
+      "effect": "20% chance to inflict Stun for 0.5 second"
+    },
+    "unfortunate_tuna": {
+      "id": "unfortunate_tuna",
+      "name": "Unfortunate Tuna",
+      "rarity": "Legendary",
+      "types": [
+        "Deep",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 11 or Morrow Level 3",
+      "effect": "Gain 3 Mana and 6 Max Health"
+    },
+    "vanilla_dream": {
+      "id": "vanilla_dream",
+      "name": "Vanilla Dream",
+      "rarity": "Common",
+      "types": [
+        "Jelly Bean",
+        "Ingredient",
+        "Food"
+      ],
+      "hero": "Enoch",
+      "unlock_source": "Hero Level 9",
+      "effect": "Heal for 5 Health"
+    },
+    "watermelon": {
+      "id": "watermelon",
+      "name": "Watermelon",
+      "rarity": "Common",
+      "types": [
+        "Food",
+        "Ingredient"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Initially available",
+      "effect": "Gain 1 Mana and cleanse 1 Debuff"
+    },
+    "weathered_skull": {
+      "id": "weathered_skull",
+      "name": "Weathered Skull",
+      "rarity": "Rare",
+      "types": [
+        "Skull",
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 6",
+      "effect": "Drain 0.5 Stamina and inflict 1 Curse"
+    },
+    "weightless_stone": {
+      "id": "weightless_stone",
+      "name": "Weightless Stone",
+      "rarity": "Epic",
+      "types": [
+        "Accessory",
+        "Mineral",
+        "Charm"
+      ],
+      "hero": "Kragg",
+      "unlock_source": "Hero Level 2",
+      "effect": "Gain 1 Haste and 1 Empower"
+    },
+    "werewolf_paw": {
+      "id": "werewolf_paw",
+      "name": "Werewolf Paw",
+      "rarity": "Epic",
+      "types": [
+        "Charm",
+        "Accessory"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Area 8",
+      "effect": "Inflict 2 Curse"
+    },
+    "willowfin": {
+      "id": "willowfin",
+      "name": "Willowfin",
+      "rarity": "Rare",
+      "types": [
+        "Shallow",
+        "Ingredient",
+        "Fish",
+        "Food"
+      ],
+      "hero": "Shared",
+      "unlock_source": "Shared Area 5 or Morrow Initially available",
+      "effect": "Cleanse 2 Debuff"
+    },
+    "wood_sprite": {
+      "id": "wood_sprite",
+      "name": "Wood Sprite",
+      "rarity": "Epic",
+      "types": [
+        "Bloomer",
+        "Pet",
+        "Plant",
+        "Charm"
+      ],
+      "hero": "Fern",
+      "unlock_source": "Hero Level 8",
+      "effect": "Gain 1 ThornsCategory:Thorns Items and steal 2 RegenerationCategory:Regeneration Items"
+    },
+    "writhing_tentacle": {
+      "id": "writhing_tentacle",
+      "name": "Writhing Tentacle",
+      "rarity": "Legendary",
+      "types": [
+        "Abyssal",
+        "Pet",
+        "Ingredient"
+      ],
+      "hero": "Morrow",
+      "unlock_source": "Shared Area 11 or Morrow Level 9",
+      "effect": "Inflict 2 Chill and 3 Insanity"
+    }
+  },
+  "heists": {
+    "boomscrolling": {
+      "id": "boomscrolling",
+      "name": "Boomscrolling",
+      "hero": "Kragg",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Scroll of Water"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Scroll of Water",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Quarterstaff"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Ceremonial Lathi",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Scroll of Fire"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Tempered Ritual Staff",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Weightless Stone",
+            "Scroll of Potential"
+          ]
+        }
+      ]
+    },
+    "bullseye_bamboozles": {
+      "id": "bullseye_bamboozles",
+      "name": "Bullseye Bamboozles",
+      "hero": "Nymphedora",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": 2,
+          "rewards": [
+            "Dragonleaf"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Wilderness Potion",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Eagle Eye Amulet"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Eagle Eye Amulet",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Hunter's Bow",
+            "Dragonleaf"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Silverbark Bow",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Dragonleaf Acorn",
+            "Dragonleaf"
+          ]
+        }
+      ]
+    },
+    "changing_of_the_gourd": {
+      "id": "changing_of_the_gourd",
+      "name": "Changing of the Gourd",
+      "hero": "Enoch",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Lantern"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Lantern",
+            "Tactical Blowgun"
+          ],
+          "num_reward": 2,
+          "rewards": [
+            "Harvest Pumpkin",
+            "Wooden Stick"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Scarecrow",
+            "Gobnoxious Dart"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Jack-o-Lantern"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Jack-o-Lantern",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Black Cat"
+          ]
+        }
+      ]
+    },
+    "feeling_the_heat": {
+      "id": "feeling_the_heat",
+      "name": "Feeling the Heat",
+      "hero": "Chana",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Searing Wand"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Searing Wand",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Wicked Stick"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Hungry Wand",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Blazing Rod"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Cinderstaff",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Phoenix Feather",
+            "Spell Scroll"
+          ]
+        }
+      ]
+    },
+    "getting_hammered": {
+      "id": "getting_hammered",
+      "name": "Getting Hammered",
+      "hero": "Harkon",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Sledgehammer"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Sledgehammer",
+            "Noxious Red Mush"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Warhammer"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Bonecrusher",
+            "Pleasant Green Paste"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Skullsmasher"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": []
+        }
+      ]
+    },
+    "graveyard_skullduggery": {
+      "id": "graveyard_skullduggery",
+      "name": "Graveyard Skullduggery",
+      "hero": "Enoch",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Simple Sickle"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Simple Sickle",
+            "Stunbreaker Shield"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Simple Sickle",
+            "Graveyard Soil"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 6 and Area 6",
+          "requires": [
+            "Soulharvester",
+            "Subtle Distractor Shield"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Trick-or-Treat Bucket"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 6 and Area 6",
+          "requires": [
+            "Soulharvester",
+            "Hypnodisc Deflector"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Spiderweb"
+          ]
+        }
+      ]
+    },
+    "green_thumb_prickery": {
+      "id": "green_thumb_prickery",
+      "name": "Green Thumb Prickery",
+      "hero": "Buzz",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Brambleheart"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Bramblebat",
+            "Inconspicuous Fedora"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Wildflower Seeds"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 2",
+          "requires": [
+            "Wildflower Seeds",
+            "Ingobnito Mask"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Brambleheart",
+            "Wild Rose"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 5 and Area 2",
+          "requires": [
+            "Bloodthorn",
+            "Partial Invisibility Cloak"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Brambleheart",
+            "Briarthorn"
+          ]
+        }
+      ]
+    },
+    "having_it_bolt_ways": {
+      "id": "having_it_bolt_ways",
+      "name": "Having It Bolt Ways",
+      "hero": "Sage",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": 2,
+          "rewards": [
+            "Iron Bolt"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Razor Bolt",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Autotrigger",
+            "Iron Bolt"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 3",
+          "requires": [
+            "Autotrigger",
+            "Improvised Smokebomb"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Oil",
+            "Iron Bolt"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8",
+          "requires": [
+            "Premeditated Stinkbomb",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Midori Toxin",
+            "Razor Bolt"
+          ]
+        }
+      ]
+    },
+    "i_saw_what_you_did": {
+      "id": "i_saw_what_you_did",
+      "name": "I Saw What You Did",
+      "hero": "Tink",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Superior Spring"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Superior Spring",
+            "Inconspicuous Fedora"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Pliers"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 2",
+          "requires": [
+            "Pliers",
+            "Ingobnito Mask"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Scrap Metal",
+            "Screwsmacker"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Area 6",
+          "requires": [
+            "Carnage Saw",
+            "Rat Burglar"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Elemental Core"
+          ]
+        }
+      ]
+    },
+    "knighttime_break_in": {
+      "id": "knighttime_break_in",
+      "name": "Knighttime Break-in",
+      "hero": "Ronan",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Training Blade"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 4",
+          "requires": [
+            "Brown Rat",
+            "Inconspicuous Fedora"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Jagged Blade"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 4",
+          "requires": [
+            "Knight's Razor",
+            "Ingobnito Mask"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Hooked Blade"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Area 6",
+          "requires": [
+            "Rat Burglar",
+            "Champion's Ripper"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Knight's Sigil"
+          ]
+        }
+      ]
+    },
+    "leafing_in_a_hurry": {
+      "id": "leafing_in_a_hurry",
+      "name": "Leafing In A Hurry",
+      "hero": "Nymphedora",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Wilderness Potion"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Wilderness Potion",
+            "Inconspicuous Fedora"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Hunting Knife",
+            "Dragonleaf"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 2",
+          "requires": [
+            "Elven Blade",
+            "Ingobnito Mask"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Dragonflower"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 5 and Area 2",
+          "requires": [
+            "Stalker's Shiv",
+            "Partial Invisibility Cloak"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Truefire Bracers",
+            "Dragonleaf"
+          ]
+        }
+      ]
+    },
+    "lumber_jacked": {
+      "id": "lumber_jacked",
+      "name": "Lumber Jacked",
+      "hero": "Fern",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": 3,
+          "rewards": [
+            "Heartleaf"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 4",
+          "requires": [
+            "Mossfur Squirrel",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Sapwood",
+            "Wooden Fife"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Woodsman's Axe",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Heartwood",
+            "Goldcrest"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 9",
+          "requires": [
+            "Seeds",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Crownwood",
+            "Enchanter's Antlers"
+          ]
+        }
+      ]
+    },
+    "operation_crustacean": {
+      "id": "operation_crustacean",
+      "name": "Operation Crustacean",
+      "hero": "Morrow",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": 2,
+          "rewards": [
+            "Flotsam"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Crab Trap",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Seafoam Pipe"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 5 and Area 2",
+          "requires": [
+            "Nor'easter Hat",
+            "Trangoblizer Dart"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Faulty Compass"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 5 and Area 2",
+          "requires": [
+            "Faulty Compass",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Writhing Tentacle"
+          ]
+        }
+      ]
+    },
+    "operation_fermentation": {
+      "id": "operation_fermentation",
+      "name": "Operation Fermentation",
+      "hero": "Pepper",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Grapes"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 5",
+          "requires": [
+            "Tender Sausage",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Grapes",
+            "Butter"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Spicy Sausage",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Cheese Board Buckler"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Cheese Board Buckler",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Fermented Grape Juice",
+            "Bag of Flour"
+          ]
+        }
+      ]
+    },
+    "plunder_and_lightning": {
+      "id": "plunder_and_lightning",
+      "name": "Plunder and Lightning",
+      "hero": "Celeste",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Thunderfork"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Thunderfork",
+            "Inconspicuous Fedora"
+          ],
+          "num_reward": 3,
+          "rewards": [
+            "Spark"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 2",
+          "requires": [
+            "Power Cluster",
+            "Ingobnito Mask"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Electrostatic Scroll",
+            "Spark"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 5 and Area 2",
+          "requires": [
+            "Power Cluster",
+            "Partial Invisibility Cloak"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Stormcloud Staff"
+          ]
+        }
+      ]
+    },
+    "shock_and_ore": {
+      "id": "shock_and_ore",
+      "name": "Shock and Ore",
+      "hero": "Celeste",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Lightning in a Bottle"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Lightning in a Bottle",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Electrostatic Scroll"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 5",
+          "requires": [
+            "Electrostatic Scroll",
+            "Trangoblizer Dart"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Elementium Ore"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 9",
+          "requires": [
+            "Gobliterator Dart",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Thunderbolt"
+          ]
+        }
+      ]
+    },
+    "the_butterfly_deflect": {
+      "id": "the_butterfly_deflect",
+      "name": "The Butterfly Deflect",
+      "hero": "Buzz",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Snapdragon"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Snapdragon",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Sapphire Morpho"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 5",
+          "requires": [
+            "Trangoblizer Dart",
+            "Sapphire Morpho"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Amethyst Dancer"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 5",
+          "requires": [
+            "Amethyst Dancer",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Ruby Admiral"
+          ]
+        }
+      ]
+    },
+    "the_calamari_caper": {
+      "id": "the_calamari_caper",
+      "name": "The Calamari Caper",
+      "hero": "Morrow",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Dull Oyster Shucker"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Dull Oyster Shucker",
+            "Stunbreaker Shield"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Broken Oar",
+            "Length of Rope"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 6 and Area 2",
+          "requires": [
+            "Shoddy Handline",
+            "Subtle Distractor Shield"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Flotsam",
+            "Reef Knot"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 6 and Area 6",
+          "requires": [
+            "Reef Knot",
+            "Hypnodisc Deflector"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Writhing Tentacle"
+          ]
+        }
+      ]
+    },
+    "the_cookout_break_in": {
+      "id": "the_cookout_break_in",
+      "name": "The Cookout Break-in",
+      "hero": "Pepper",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Cheese",
+            "Bag of Flour"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Area 2",
+          "requires": [
+            "Cheese",
+            "Inconspicuous Fedora"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Soup Ladle"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 5",
+          "requires": [
+            "Campfire Skillet",
+            "Ingobnito Mask"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Chef's Knife",
+            "Butter"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Area 6",
+          "requires": [
+            "Head Chef's Skewer",
+            "Rat Burglar"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Chef's Hat",
+            "Wooden Spoon"
+          ]
+        }
+      ]
+    },
+    "the_cool_hand_fluke": {
+      "id": "the_cool_hand_fluke",
+      "name": "The Cool Hand Fluke",
+      "hero": "Chana",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Frozen Stick"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Frozen Stick",
+            "Sticky Dart"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Frost Tome"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Initially available",
+          "requires": [
+            "Chillbane",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Icicle Shard"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Initially available",
+          "requires": [
+            "Frostbite Wand",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Critical Focus",
+            "Spell Scroll"
+          ]
+        }
+      ]
+    },
+    "the_ding_dong_ditch": {
+      "id": "the_ding_dong_ditch",
+      "name": "The Ding Dong Ditch",
+      "hero": "Kragg",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Sturdy Stick",
+            "Prayer Bell"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Dumbbell",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Tonfas",
+            "Scroll of Air"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 5",
+          "requires": [
+            "Whirling Nunchucks",
+            "Trangoblizer Dart"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Dumbbell",
+            "Scroll of Earth"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 5",
+          "requires": [
+            "Fortified Sanjiegun",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Dusty Book",
+            "Prayer Bell"
+          ]
+        }
+      ]
+    },
+    "the_moonlit_drill_bit": {
+      "id": "the_moonlit_drill_bit",
+      "name": "The Moonlit Drill Bit",
+      "hero": "Sage",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Gleaming Kunai"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Moonlit Blade",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Refined Jade"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Refined Jade",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Jade Stone",
+            "Gleaming Kunai"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Zephyr's Edge",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Magic Essence"
+          ]
+        }
+      ]
+    },
+    "the_porphyry_forgery": {
+      "id": "the_porphyry_forgery",
+      "name": "The Porphyry Forgery",
+      "hero": "Dorf",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Rusty Forge Hammer"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Iron Forge Hammer",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Iron Ore",
+            "Lumps of Coal"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Steel Forge Hammer",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Adamantite Ore",
+            "Sapphire"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Adamantite Forge Hammer",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Diamond",
+            "Crystal Shard"
+          ]
+        }
+      ]
+    },
+    "the_rusty_surgeon": {
+      "id": "the_rusty_surgeon",
+      "name": "The Rusty Surgeon",
+      "hero": "Harkon",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Rusty Sword"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Rusty Sword",
+            "Noxious Red Mush"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Bonesaw"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 8",
+          "requires": [
+            "Wolfstrike",
+            "Brimstone Powder"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Dark Omen"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": []
+        }
+      ]
+    },
+    "the_scrapyard_scam": {
+      "id": "the_scrapyard_scam",
+      "name": "The Scrapyard Scam",
+      "hero": "Tink",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Superior Bolts"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Superior Bolts",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Crowbar"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Runesmith Goniometer",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Superior Gear"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Welding Torch",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Arcane Core"
+          ]
+        }
+      ]
+    },
+    "the_vault_assault": {
+      "id": "the_vault_assault",
+      "name": "The Vault Assault",
+      "hero": "Ronan",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Armor Kit"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Armor Kit",
+            "Bolt Cutter"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Cactrio"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Area 6",
+          "requires": [
+            "Cactrio",
+            "Unsafe Safe Cracker"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Knight's Aegis"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 8 and Area 6",
+          "requires": [
+            "Knight's Aegis",
+            "Vitri-Oil Vault Drill"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Defender's Shield"
+          ]
+        }
+      ]
+    },
+    "underground_ore_deals": {
+      "id": "underground_ore_deals",
+      "name": "Underground Ore Deals",
+      "hero": "Dorf",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Iron Chisel"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Initially available",
+          "requires": [
+            "Mining Pick",
+            "Tactical Blowgun"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Iron Ore",
+            "Lumps of Coal"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Steel Pickaxe",
+            "Gobnoxious Dart"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Adamantite Ore",
+            "Emerald"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": "Hero Level 6",
+          "requires": [
+            "Adamantite Axepick",
+            "Harper-Sonic Dart Sling"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Ruby",
+            "Amethyst"
+          ]
+        }
+      ]
+    },
+    "unfortunate_axidents": {
+      "id": "unfortunate_axidents",
+      "name": "Unfortunate Axidents",
+      "hero": "Harkon",
+      "steps": [
+        {
+          "step": 1,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": [
+            "Meat Cleaver"
+          ]
+        },
+        {
+          "step": 2,
+          "condition": "Hero Level 5",
+          "requires": [
+            "Meat Cleaver",
+            "Pleasant Green Paste"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Tomahawk"
+          ]
+        },
+        {
+          "step": 3,
+          "condition": "Hero Level 8",
+          "requires": [
+            "Ironhowl",
+            "Brimstone Powder"
+          ],
+          "num_reward": null,
+          "rewards": [
+            "Fury Edge"
+          ]
+        },
+        {
+          "step": 4,
+          "condition": null,
+          "requires": [],
+          "num_reward": null,
+          "rewards": []
+        }
+      ]
+    }
+  }
+}

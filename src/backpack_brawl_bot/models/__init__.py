@@ -25,6 +25,18 @@ from backpack_brawl_bot.models.schemas import (
     rotate_stars,
     unique_rotations,
 )
+from backpack_brawl_bot.models.wikigg_loader import (
+    WikiAbsorbEffect,
+    WikiBoon,
+    WikiHeist,
+    WikiHero,
+    WikiHeroesBundle,
+    WikiItem,
+    WikiRecipe,
+    load_wikigg_heroes,
+    load_wikigg_items,
+    load_wikigg_recipes,
+)
 
 __all__ = [
     "CPStatReport",
@@ -42,9 +54,19 @@ __all__ = [
     "ScreenState",
     "ShopOffer",
     "StarOffset",
+    "WikiAbsorbEffect",
+    "WikiBoon",
+    "WikiHeist",
+    "WikiHero",
+    "WikiHeroesBundle",
+    "WikiItem",
+    "WikiRecipe",
     "load_catalog",
     "load_full_catalog",
     "load_heroes",
+    "load_wikigg_heroes",
+    "load_wikigg_items",
+    "load_wikigg_recipes",
     "rotate_cells",
     "rotate_stars",
     "slugify_name",

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -306,13 +308,43 @@ class GhostBoard(BaseModel):
     archetype: str | None = None
 
 
-def get_rank_profile(rank: str) -> RankProfile:
+def load_calibrated_profiles(
+    path: Path | None = None,
+) -> dict[str, RankProfile]:
+    """Load optional calibrated rank-tier profiles from data/mined_ghosts.json."""
+    target = path or (Path(__file__).resolve().parents[3] / "data" / "mined_ghosts.json")
+    if not target.exists():
+        return dict(RANK_PROFILES)
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return dict(RANK_PROFILES)
+    overrides = payload.get("calibrated_profiles")
+    if not isinstance(overrides, dict):
+        return dict(RANK_PROFILES)
+    merged = dict(RANK_PROFILES)
+    for rank_key, fields in overrides.items():
+        if rank_key in merged and isinstance(fields, dict):
+            base = merged[rank_key]
+            merged[rank_key] = replace(
+                base,
+                base_cells_r1=int(fields.get("base_cells_r1", base.base_cells_r1)),
+                cells_per_round=float(fields.get("cells_per_round", base.cells_per_round)),
+                fill_ratio=float(fields.get("fill_ratio", base.fill_ratio)),
+                hp_mult=float(fields.get("hp_mult", base.hp_mult)),
+                synergy_bias=float(fields.get("synergy_bias", base.synergy_bias)),
+            )
+    return merged
+
+
+def get_rank_profile(rank: str, calibrated_path: Path | None = None) -> RankProfile:
     """Resolve rank string (case-insensitive) to a RankProfile."""
     key = rank.strip().lower()
-    if key not in RANK_PROFILES:
-        valid = ", ".join(RANK_PROFILES.keys())
+    profiles = load_calibrated_profiles(calibrated_path) if calibrated_path is not None else RANK_PROFILES
+    if key not in profiles:
+        valid = ", ".join(profiles.keys())
         raise ValueError(f"Unknown rank {rank!r}. Expected one of: {valid}")
-    return RANK_PROFILES[key]
+    return profiles[key]
 
 
 def _build_centered_mask(rows: int, cols: int, target_cells: int) -> list[list[bool]]:

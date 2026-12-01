@@ -1,0 +1,6286 @@
+[
+  {
+    "id": "abyssal_embrace",
+    "result_id": "abyssal_embrace",
+    "result_name": "Abyssal Embrace",
+    "ingredients": [
+      "oilskin_slicker",
+      "writhing_tentacle"
+    ],
+    "ingredient_names": [
+      "Oilskin Slicker",
+      "Writhing Tentacle"
+    ]
+  },
+  {
+    "id": "adamantite_axepick",
+    "result_id": "adamantite_axepick",
+    "result_name": "Adamantite Axepick",
+    "ingredients": [
+      "adamantite_ore",
+      "emerald",
+      "steel_pickaxe"
+    ],
+    "ingredient_names": [
+      "Adamantite Ore",
+      "Emerald",
+      "Steel Pickaxe"
+    ]
+  },
+  {
+    "id": "adamantite_bar__1",
+    "result_id": "adamantite_bar",
+    "result_name": "Adamantite Bar",
+    "ingredients": [
+      "adamantite_ore",
+      "adamantite_ore",
+      "adamantite_ore"
+    ],
+    "ingredient_names": [
+      "Adamantite Ore",
+      "Adamantite Ore",
+      "Adamantite Ore"
+    ]
+  },
+  {
+    "id": "adamantite_bar__2",
+    "result_id": "adamantite_bar",
+    "result_name": "Adamantite Bar",
+    "ingredients": [
+      "steel_bar",
+      "steel_bar"
+    ],
+    "ingredient_names": [
+      "Steel Bar",
+      "Steel Bar"
+    ]
+  },
+  {
+    "id": "adamantite_forge_hammer",
+    "result_id": "adamantite_forge_hammer",
+    "result_name": "Adamantite Forge Hammer",
+    "ingredients": [
+      "adamantite_ore",
+      "sapphire",
+      "steel_forge_hammer"
+    ],
+    "ingredient_names": [
+      "Adamantite Ore",
+      "Sapphire",
+      "Steel Forge Hammer"
+    ]
+  },
+  {
+    "id": "admiralty_anchor",
+    "result_id": "admiralty_anchor",
+    "result_name": "Admiralty Anchor",
+    "ingredients": [
+      "cast_iron_anchor",
+      "sturdy_fly_gaff"
+    ],
+    "ingredient_names": [
+      "Cast Iron Anchor",
+      "Sturdy Fly Gaff"
+    ]
+  },
+  {
+    "id": "aeonglass__1",
+    "result_id": "aeonglass",
+    "result_name": "Aeonglass",
+    "ingredients": [
+      "diamod_dust",
+      "stolen_moment"
+    ],
+    "ingredient_names": [
+      "Diamod Dust",
+      "Stolen Moment"
+    ]
+  },
+  {
+    "id": "aeonglass__2",
+    "result_id": "aeonglass",
+    "result_name": "Aeonglass",
+    "ingredients": [
+      "diamond_dust",
+      "stolen_moment"
+    ],
+    "ingredient_names": [
+      "Diamond Dust",
+      "Stolen Moment"
+    ]
+  },
+  {
+    "id": "all_seeing_bat",
+    "result_id": "all_seeing_bat",
+    "result_name": "All-Seeing Bat",
+    "ingredients": [
+      "bat",
+      "eyeball_vessel"
+    ],
+    "ingredient_names": [
+      "Bat",
+      "Eyeball Vessel"
+    ]
+  },
+  {
+    "id": "amethyst_blade",
+    "result_id": "amethyst_blade",
+    "result_name": "Amethyst Blade",
+    "ingredients": [
+      "amethyst_pendant",
+      "fine_sword"
+    ],
+    "ingredient_names": [
+      "Amethyst Pendant",
+      "Fine Sword"
+    ]
+  },
+  {
+    "id": "ancestral_spirit",
+    "result_id": "ancestral_spirit",
+    "result_name": "Ancestral Spirit",
+    "ingredients": [
+      "forest_spirit",
+      "lost_symbol"
+    ],
+    "ingredient_names": [
+      "Forest Spirit",
+      "Lost Symbol"
+    ]
+  },
+  {
+    "id": "antivenom",
+    "result_id": "antivenom",
+    "result_name": "Antivenom",
+    "ingredients": [
+      "poison_apple",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Poison Apple",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "apophian_saif",
+    "result_id": "apophian_saif",
+    "result_name": "Apophian Saif",
+    "ingredients": [
+      "runed_scimitar",
+      "serpent_s_tongue"
+    ],
+    "ingredient_names": [
+      "Runed Scimitar",
+      "Serpent's Tongue"
+    ]
+  },
+  {
+    "id": "apple_fritter_critter",
+    "result_id": "apple_fritter_critter",
+    "result_name": "Apple Fritter Critter",
+    "ingredients": [
+      "donut",
+      "fleshcap_cluster"
+    ],
+    "ingredient_names": [
+      "Donut",
+      "Fleshcap Cluster"
+    ]
+  },
+  {
+    "id": "arboreal_defender",
+    "result_id": "arboreal_defender",
+    "result_name": "Arboreal Defender",
+    "ingredients": [
+      "heartwood",
+      "reinforced_shield"
+    ],
+    "ingredient_names": [
+      "Heartwood",
+      "Reinforced Shield"
+    ]
+  },
+  {
+    "id": "arcane_bolt_blaster",
+    "result_id": "arcane_bolt_blaster",
+    "result_name": "Arcane Bolt Blaster",
+    "ingredients": [
+      "oil",
+      "refined_jade",
+      "titanwood_repeater"
+    ],
+    "ingredient_names": [
+      "Oil",
+      "Refined Jade",
+      "Titanwood Repeater"
+    ]
+  },
+  {
+    "id": "arcane_scroll",
+    "result_id": "arcane_scroll",
+    "result_name": "Arcane Scroll",
+    "ingredients": [
+      "magic_essence",
+      "spell_scroll"
+    ],
+    "ingredient_names": [
+      "Magic Essence",
+      "Spell Scroll"
+    ]
+  },
+  {
+    "id": "aristorat",
+    "result_id": "aristorat",
+    "result_name": "Aristorat",
+    "ingredients": [
+      "bronze_bar",
+      "rat_romancer"
+    ],
+    "ingredient_names": [
+      "Bronze Bar",
+      "Rat Romancer"
+    ]
+  },
+  {
+    "id": "armed_walkermelon",
+    "result_id": "armed_walkermelon",
+    "result_name": "Armed Walkermelon",
+    "ingredients": [
+      "spoiled_sausage",
+      "walkermelon"
+    ],
+    "ingredient_names": [
+      "Spoiled Sausage",
+      "Walkermelon"
+    ]
+  },
+  {
+    "id": "arrow_sheath",
+    "result_id": "arrow_sheath",
+    "result_name": "Arrow Sheath",
+    "ingredients": [
+      "simple_quiver",
+      "snake_oil"
+    ],
+    "ingredient_names": [
+      "Simple Quiver",
+      "Snake Oil"
+    ]
+  },
+  {
+    "id": "astral_reaver",
+    "result_id": "astral_reaver",
+    "result_name": "Astral Reaver",
+    "ingredients": [
+      "tainted_soulstone",
+      "zephyr_s_edge"
+    ],
+    "ingredient_names": [
+      "Tainted Soulstone",
+      "Zephyr's Edge"
+    ]
+  },
+  {
+    "id": "autotrigger",
+    "result_id": "autotrigger",
+    "result_name": "Autotrigger",
+    "ingredients": [
+      "iron_bolt",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Iron Bolt",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "bag_of_lost_souls",
+    "result_id": "bag_of_lost_souls",
+    "result_name": "Bag of Lost Souls",
+    "ingredients": [
+      "eyeball",
+      "trick_or_treat_bucket"
+    ],
+    "ingredient_names": [
+      "Eyeball",
+      "Trick-or-Treat Bucket"
+    ]
+  },
+  {
+    "id": "barbed_spring",
+    "result_id": "barbed_spring",
+    "result_name": "Barbed Spring",
+    "ingredients": [
+      "superior_spring",
+      "tusk"
+    ],
+    "ingredient_names": [
+      "Superior Spring",
+      "Tusk"
+    ]
+  },
+  {
+    "id": "barkskin_horn",
+    "result_id": "barkskin_horn",
+    "result_name": "Barkskin Horn",
+    "ingredients": [
+      "rootflare_flute",
+      "sapwood"
+    ],
+    "ingredient_names": [
+      "Rootflare Flute",
+      "Sapwood"
+    ]
+  },
+  {
+    "id": "bat",
+    "result_id": "bat",
+    "result_name": "Bat",
+    "ingredients": [
+      "boo_bar",
+      "brown_rat"
+    ],
+    "ingredient_names": [
+      "Boo Bar",
+      "Brown Rat"
+    ]
+  },
+  {
+    "id": "bear_visage",
+    "result_id": "bear_visage",
+    "result_name": "Bear Visage",
+    "ingredients": [
+      "berserker_helmet",
+      "shaman_s_talisman"
+    ],
+    "ingredient_names": [
+      "Berserker Helmet",
+      "Shaman's Talisman"
+    ]
+  },
+  {
+    "id": "beautiful_bouquet",
+    "result_id": "beautiful_bouquet",
+    "result_name": "Beautiful Bouquet",
+    "ingredients": [
+      "longing_begonia",
+      "night_dahlia",
+      "nightshade",
+      "wild_rose"
+    ],
+    "ingredient_names": [
+      "Longing Begonia",
+      "Night Dahlia",
+      "Nightshade",
+      "Wild Rose"
+    ]
+  },
+  {
+    "id": "belt_of_firethrowing",
+    "result_id": "belt_of_firethrowing",
+    "result_name": "Belt of Firethrowing",
+    "ingredients": [
+      "leather_belt",
+      "starbloom",
+      "starbloom"
+    ],
+    "ingredient_names": [
+      "Leather Belt",
+      "Starbloom",
+      "Starbloom"
+    ]
+  },
+  {
+    "id": "berserker_potion",
+    "result_id": "berserker_potion",
+    "result_name": "Berserker Potion",
+    "ingredients": [
+      "fury_fungus",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Fury Fungus",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "blind_bake_pie",
+    "result_id": "blind_bake_pie",
+    "result_name": "Blind Bake Pie",
+    "ingredients": [
+      "bag_of_flour",
+      "butter"
+    ],
+    "ingredient_names": [
+      "Bag of Flour",
+      "Butter"
+    ]
+  },
+  {
+    "id": "blood_siphon_potion",
+    "result_id": "blood_siphon_potion",
+    "result_name": "Blood Siphon Potion",
+    "ingredients": [
+      "bloodthorn",
+      "health_potion"
+    ],
+    "ingredient_names": [
+      "Bloodthorn",
+      "Health Potion"
+    ]
+  },
+  {
+    "id": "bloodthorn",
+    "result_id": "bloodthorn",
+    "result_name": "Bloodthorn",
+    "ingredients": [
+      "ginseng_root",
+      "wild_rose"
+    ],
+    "ingredient_names": [
+      "Ginseng Root",
+      "Wild Rose"
+    ]
+  },
+  {
+    "id": "bloodwood_spear",
+    "result_id": "bloodwood_spear",
+    "result_name": "Bloodwood Spear",
+    "ingredients": [
+      "bloodthorn",
+      "sapwood_javelin"
+    ],
+    "ingredient_names": [
+      "Bloodthorn",
+      "Sapwood Javelin"
+    ]
+  },
+  {
+    "id": "blue_chilly_cheese",
+    "result_id": "blue_chilly_cheese",
+    "result_name": "Blue Chilly Cheese",
+    "ingredients": [
+      "frost_emblem",
+      "succulent_cheese"
+    ],
+    "ingredient_names": [
+      "Frost Emblem",
+      "Succulent Cheese"
+    ]
+  },
+  {
+    "id": "bolstered_helmet",
+    "result_id": "bolstered_helmet",
+    "result_name": "Bolstered Helmet",
+    "ingredients": [
+      "armor_kit",
+      "skull_cap"
+    ],
+    "ingredient_names": [
+      "Armor Kit",
+      "Skull Cap"
+    ]
+  },
+  {
+    "id": "bolt_cutter",
+    "result_id": "bolt_cutter",
+    "result_name": "Bolt Cutter",
+    "ingredients": [
+      "dagger",
+      "hand_file"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Hand File"
+    ]
+  },
+  {
+    "id": "bonecrusher",
+    "result_id": "bonecrusher",
+    "result_name": "Bonecrusher",
+    "ingredients": [
+      "sledgehammer",
+      "warhammer"
+    ],
+    "ingredient_names": [
+      "Sledgehammer",
+      "Warhammer"
+    ]
+  },
+  {
+    "id": "book_of_ephemeral_earth",
+    "result_id": "book_of_ephemeral_earth",
+    "result_name": "Book of Ephemeral Earth",
+    "ingredients": [
+      "dusty_book",
+      "weightless_stone"
+    ],
+    "ingredient_names": [
+      "Dusty Book",
+      "Weightless Stone"
+    ]
+  },
+  {
+    "id": "book_of_everlasting_flame",
+    "result_id": "book_of_everlasting_flame",
+    "result_name": "Book of Everlasting Flame",
+    "ingredients": [
+      "burning_water",
+      "dusty_book"
+    ],
+    "ingredient_names": [
+      "Burning Water",
+      "Dusty Book"
+    ]
+  },
+  {
+    "id": "boom_barrel",
+    "result_id": "boom_barrel",
+    "result_name": "Boom Barrel",
+    "ingredients": [
+      "danger_candle",
+      "danger_candle"
+    ],
+    "ingredient_names": [
+      "Danger Candle",
+      "Danger Candle"
+    ]
+  },
+  {
+    "id": "boomer",
+    "result_id": "boomer",
+    "result_name": "Boomer",
+    "ingredients": [
+      "clockwork",
+      "scrap_metal",
+      "spring"
+    ],
+    "ingredient_names": [
+      "Clockwork",
+      "Scrap Metal",
+      "Spring"
+    ]
+  },
+  {
+    "id": "boomslang",
+    "result_id": "boomslang",
+    "result_name": "Boomslang",
+    "ingredients": [
+      "broom",
+      "death_essence"
+    ],
+    "ingredient_names": [
+      "Broom",
+      "Death Essence"
+    ]
+  },
+  {
+    "id": "bottom_trawl",
+    "result_id": "bottom_trawl",
+    "result_name": "Bottom Trawl",
+    "ingredients": [
+      "faulty_compass",
+      "lobster_pot"
+    ],
+    "ingredient_names": [
+      "Faulty Compass",
+      "Lobster Pot"
+    ]
+  },
+  {
+    "id": "boulder",
+    "result_id": "boulder",
+    "result_name": "Boulder",
+    "ingredients": [
+      "rock",
+      "rock",
+      "rock"
+    ],
+    "ingredient_names": [
+      "Rock",
+      "Rock",
+      "Rock"
+    ]
+  },
+  {
+    "id": "bouquet_of_roses",
+    "result_id": "bouquet_of_roses",
+    "result_name": "Bouquet of Roses",
+    "ingredients": [
+      "wild_rose",
+      "wild_rose",
+      "wild_rose"
+    ],
+    "ingredient_names": [
+      "Wild Rose",
+      "Wild Rose",
+      "Wild Rose"
+    ]
+  },
+  {
+    "id": "brainsquasher",
+    "result_id": "brainsquasher",
+    "result_name": "Brainsquasher",
+    "ingredients": [
+      "mallet",
+      "mallet"
+    ],
+    "ingredient_names": [
+      "Mallet",
+      "Mallet"
+    ]
+  },
+  {
+    "id": "bramblebat",
+    "result_id": "bramblebat",
+    "result_name": "Bramblebat",
+    "ingredients": [
+      "brambleheart",
+      "wooden_club"
+    ],
+    "ingredient_names": [
+      "Brambleheart",
+      "Wooden Club"
+    ]
+  },
+  {
+    "id": "bronzebark_carnyx",
+    "result_id": "bronzebark_carnyx",
+    "result_name": "Bronzebark Carnyx",
+    "ingredients": [
+      "barkskin_horn",
+      "bronze_bar"
+    ],
+    "ingredient_names": [
+      "Barkskin Horn",
+      "Bronze Bar"
+    ]
+  },
+  {
+    "id": "bucket_of_nightmares",
+    "result_id": "bucket_of_nightmares",
+    "result_name": "Bucket of Nightmares",
+    "ingredients": [
+      "black_cat",
+      "cursed_candy",
+      "trick_or_treat_bucket"
+    ],
+    "ingredient_names": [
+      "Black Cat",
+      "Cursed Candy",
+      "Trick-or-Treat Bucket"
+    ]
+  },
+  {
+    "id": "bumble_rat",
+    "result_id": "bumble_rat",
+    "result_name": "Bumble Rat",
+    "ingredients": [
+      "brown_rat",
+      "gold_elixir"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Gold Elixir"
+    ]
+  },
+  {
+    "id": "burning_water",
+    "result_id": "burning_water",
+    "result_name": "Burning Water",
+    "ingredients": [
+      "scroll_of_fire",
+      "scroll_of_water"
+    ],
+    "ingredient_names": [
+      "Scroll of Fire",
+      "Scroll of Water"
+    ]
+  },
+  {
+    "id": "buzzing_bouquet",
+    "result_id": "buzzing_bouquet",
+    "result_name": "Buzzing Bouquet",
+    "ingredients": [
+      "poppy",
+      "snapdragon",
+      "sunflower",
+      "tulip"
+    ],
+    "ingredient_names": [
+      "Poppy",
+      "Snapdragon",
+      "Sunflower",
+      "Tulip"
+    ]
+  },
+  {
+    "id": "cactrio",
+    "result_id": "cactrio",
+    "result_name": "Cactrio",
+    "ingredients": [
+      "cactus",
+      "cactus",
+      "cactus"
+    ],
+    "ingredient_names": [
+      "Cactus",
+      "Cactus",
+      "Cactus"
+    ]
+  },
+  {
+    "id": "campfire_skillet",
+    "result_id": "campfire_skillet",
+    "result_name": "Campfire Skillet",
+    "ingredients": [
+      "iron_bar",
+      "soup_ladle"
+    ],
+    "ingredient_names": [
+      "Iron Bar",
+      "Soup Ladle"
+    ]
+  },
+  {
+    "id": "captain_s_cap",
+    "result_id": "captain_s_cap",
+    "result_name": "Captain's Cap",
+    "ingredients": [
+      "faulty_compass",
+      "nor_easter_hat"
+    ],
+    "ingredient_names": [
+      "Faulty Compass",
+      "Nor'easter Hat"
+    ]
+  },
+  {
+    "id": "carnage_saw",
+    "result_id": "carnage_saw",
+    "result_name": "Carnage Saw",
+    "ingredients": [
+      "pliers",
+      "screwsmacker"
+    ],
+    "ingredient_names": [
+      "Pliers",
+      "Screwsmacker"
+    ]
+  },
+  {
+    "id": "carrot",
+    "result_id": "carrot",
+    "result_name": "Carrot",
+    "ingredients": [
+      "ginseng_root",
+      "lucky_clover"
+    ],
+    "ingredient_names": [
+      "Ginseng Root",
+      "Lucky Clover"
+    ]
+  },
+  {
+    "id": "cast_iron_anchor",
+    "result_id": "cast_iron_anchor",
+    "result_name": "Cast Iron Anchor",
+    "ingredients": [
+      "iron_bar",
+      "makeshift_oar"
+    ],
+    "ingredient_names": [
+      "Iron Bar",
+      "Makeshift Oar"
+    ]
+  },
+  {
+    "id": "cast_net",
+    "result_id": "cast_net",
+    "result_name": "Cast Net",
+    "ingredients": [
+      "length_of_rope",
+      "sash"
+    ],
+    "ingredient_names": [
+      "Length of Rope",
+      "Sash"
+    ]
+  },
+  {
+    "id": "cat_o_lantern__1",
+    "result_id": "cat_o_lantern",
+    "result_name": "Cat-o-Lantern",
+    "ingredients": [
+      "black_cat",
+      "harvest_pumpkin"
+    ],
+    "ingredient_names": [
+      "Black Cat",
+      "Harvest Pumpkin"
+    ]
+  },
+  {
+    "id": "cat_o_lantern__2",
+    "result_id": "cat_o_lantern",
+    "result_name": "Cat-o-Lantern",
+    "ingredients": [
+      "black_cat",
+      "jack_o_lantern"
+    ],
+    "ingredient_names": [
+      "Black Cat",
+      "Jack-o-Lantern"
+    ]
+  },
+  {
+    "id": "cataclysm",
+    "result_id": "cataclysm",
+    "result_name": "Cataclysm",
+    "ingredients": [
+      "deathbringer",
+      "doombringer"
+    ],
+    "ingredient_names": [
+      "Deathbringer",
+      "Doombringer"
+    ]
+  },
+  {
+    "id": "ceremonial_lathi",
+    "result_id": "ceremonial_lathi",
+    "result_name": "Ceremonial Lathi",
+    "ingredients": [
+      "quarterstaff",
+      "scroll_of_water"
+    ],
+    "ingredient_names": [
+      "Quarterstaff",
+      "Scroll of Water"
+    ]
+  },
+  {
+    "id": "chain_lightning_codex",
+    "result_id": "chain_lightning_codex",
+    "result_name": "Chain Lightning Codex",
+    "ingredients": [
+      "dusty_book",
+      "electrostatic_scroll"
+    ],
+    "ingredient_names": [
+      "Dusty Book",
+      "Electrostatic Scroll"
+    ]
+  },
+  {
+    "id": "champion_bee",
+    "result_id": "champion_bee",
+    "result_name": "Champion Bee",
+    "ingredients": [
+      "gold_elixir",
+      "worker_bee"
+    ],
+    "ingredient_names": [
+      "Gold Elixir",
+      "Worker Bee"
+    ]
+  },
+  {
+    "id": "champion_s_ripper",
+    "result_id": "champion_s_ripper",
+    "result_name": "Champion's Ripper",
+    "ingredients": [
+      "hooked_blade",
+      "knight_s_razor"
+    ],
+    "ingredient_names": [
+      "Hooked Blade",
+      "Knight's Razor"
+    ]
+  },
+  {
+    "id": "charcuterie_shield",
+    "result_id": "charcuterie_shield",
+    "result_name": "Charcuterie Shield",
+    "ingredients": [
+      "cheese_board_buckler",
+      "loaf_of_bread",
+      "spicy_sausage"
+    ],
+    "ingredient_names": [
+      "Cheese Board Buckler",
+      "Loaf of Bread",
+      "Spicy Sausage"
+    ]
+  },
+  {
+    "id": "charged_girdle",
+    "result_id": "charged_girdle",
+    "result_name": "Charged Girdle",
+    "ingredients": [
+      "charged_tesseract",
+      "leather_belt"
+    ],
+    "ingredient_names": [
+      "Charged Tesseract",
+      "Leather Belt"
+    ]
+  },
+  {
+    "id": "cheese_board_buckler",
+    "result_id": "cheese_board_buckler",
+    "result_name": "Cheese Board Buckler",
+    "ingredients": [
+      "cheese",
+      "grapes",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Cheese",
+      "Grapes",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "chef_s_knife",
+    "result_id": "chef_s_knife",
+    "result_name": "Chef's Knife",
+    "ingredients": [
+      "paring_knife",
+      "paring_knife"
+    ],
+    "ingredient_names": [
+      "Paring Knife",
+      "Paring Knife"
+    ]
+  },
+  {
+    "id": "chillbane",
+    "result_id": "chillbane",
+    "result_name": "Chillbane",
+    "ingredients": [
+      "frost_tome",
+      "frozen_stick"
+    ],
+    "ingredient_names": [
+      "Frost Tome",
+      "Frozen Stick"
+    ]
+  },
+  {
+    "id": "cinderstaff",
+    "result_id": "cinderstaff",
+    "result_name": "Cinderstaff",
+    "ingredients": [
+      "blazing_rod",
+      "hungry_wand"
+    ],
+    "ingredient_names": [
+      "Blazing Rod",
+      "Hungry Wand"
+    ]
+  },
+  {
+    "id": "cleansomatic",
+    "result_id": "cleansomatic",
+    "result_name": "Cleansomatic",
+    "ingredients": [
+      "goblin_gizmo",
+      "succulent"
+    ],
+    "ingredient_names": [
+      "Goblin Gizmo",
+      "Succulent"
+    ]
+  },
+  {
+    "id": "coconut",
+    "result_id": "coconut",
+    "result_name": "Coconut",
+    "ingredients": [
+      "ball_of_thread",
+      "rock",
+      "sticky_stuff"
+    ],
+    "ingredient_names": [
+      "Ball of Thread",
+      "Rock",
+      "Sticky Stuff"
+    ]
+  },
+  {
+    "id": "conflagration_staff",
+    "result_id": "conflagration_staff",
+    "result_name": "Conflagration Staff",
+    "ingredients": [
+      "cinderstaff",
+      "phoenix_scroll"
+    ],
+    "ingredient_names": [
+      "Cinderstaff",
+      "Phoenix Scroll"
+    ]
+  },
+  {
+    "id": "corruptor_s_wisdom__1",
+    "result_id": "corruptor_s_wisdom",
+    "result_name": "Corruptor's Wisdom",
+    "ingredients": [
+      "burning_water",
+      "staff_of_wisdom"
+    ],
+    "ingredient_names": [
+      "Burning Water",
+      "Staff of Wisdom"
+    ]
+  },
+  {
+    "id": "corruptor_s_wisdom__2",
+    "result_id": "corruptor_s_wisdom",
+    "result_name": "Corruptor's Wisdom",
+    "ingredients": [
+      "cursed_clover",
+      "staff_of_wisdom"
+    ],
+    "ingredient_names": [
+      "Cursed Clover",
+      "Staff of Wisdom"
+    ]
+  },
+  {
+    "id": "cosmos_ward",
+    "result_id": "cosmos_ward",
+    "result_name": "Cosmos Ward",
+    "ingredients": [
+      "elemental_barrier",
+      "starlight_potion"
+    ],
+    "ingredient_names": [
+      "Elemental Barrier",
+      "Starlight Potion"
+    ]
+  },
+  {
+    "id": "count_ratula",
+    "result_id": "count_ratula",
+    "result_name": "Count Ratula",
+    "ingredients": [
+      "rat_romancer",
+      "vampire_bat"
+    ],
+    "ingredient_names": [
+      "Rat Romancer",
+      "Vampire Bat"
+    ]
+  },
+  {
+    "id": "crab_trap",
+    "result_id": "crab_trap",
+    "result_name": "Crab Trap",
+    "ingredients": [
+      "flotsam",
+      "flotsam"
+    ],
+    "ingredient_names": [
+      "Flotsam",
+      "Flotsam"
+    ]
+  },
+  {
+    "id": "croissant",
+    "result_id": "croissant",
+    "result_name": "Croissant",
+    "ingredients": [
+      "butter",
+      "loaf_of_bread"
+    ],
+    "ingredient_names": [
+      "Butter",
+      "Loaf of Bread"
+    ]
+  },
+  {
+    "id": "croissant_crossbow",
+    "result_id": "croissant_crossbow",
+    "result_name": "Croissant Crossbow",
+    "ingredients": [
+      "croissant",
+      "grapeshot_slinger"
+    ],
+    "ingredient_names": [
+      "Croissant",
+      "Grapeshot Slinger"
+    ]
+  },
+  {
+    "id": "croquette",
+    "result_id": "croquette",
+    "result_name": "Croquette",
+    "ingredients": [
+      "butter",
+      "potato"
+    ],
+    "ingredient_names": [
+      "Butter",
+      "Potato"
+    ]
+  },
+  {
+    "id": "crowbane",
+    "result_id": "crowbane",
+    "result_name": "Crowbane",
+    "ingredients": [
+      "cat_o_lantern",
+      "scarecrow"
+    ],
+    "ingredient_names": [
+      "Cat-o-Lantern",
+      "Scarecrow"
+    ]
+  },
+  {
+    "id": "crowbar",
+    "result_id": "crowbar",
+    "result_name": "Crowbar",
+    "ingredients": [
+      "spanner",
+      "spanner"
+    ],
+    "ingredient_names": [
+      "Spanner",
+      "Spanner"
+    ]
+  },
+  {
+    "id": "crownwood_lur",
+    "result_id": "crownwood_lur",
+    "result_name": "Crownwood Lur",
+    "ingredients": [
+      "bronzebark_carnyx",
+      "crownwood"
+    ],
+    "ingredient_names": [
+      "Bronzebark Carnyx",
+      "Crownwood"
+    ]
+  },
+  {
+    "id": "cryoblaze_staff",
+    "result_id": "cryoblaze_staff",
+    "result_name": "Cryoblaze Staff",
+    "ingredients": [
+      "critical_focus",
+      "frostbite_wand"
+    ],
+    "ingredient_names": [
+      "Critical Focus",
+      "Frostbite Wand"
+    ]
+  },
+  {
+    "id": "crysral_ball",
+    "result_id": "crysral_ball",
+    "result_name": "Crysral Ball",
+    "ingredients": [
+      "glass_sphere",
+      "silver_sand"
+    ],
+    "ingredient_names": [
+      "Glass Sphere",
+      "Silver Sand"
+    ]
+  },
+  {
+    "id": "crystal_cluster",
+    "result_id": "crystal_cluster",
+    "result_name": "Crystal Cluster",
+    "ingredients": [
+      "crystal_shard",
+      "crystal_shard",
+      "crystal_shard"
+    ],
+    "ingredient_names": [
+      "Crystal Shard",
+      "Crystal Shard",
+      "Crystal Shard"
+    ]
+  },
+  {
+    "id": "crystal_golem",
+    "result_id": "crystal_golem",
+    "result_name": "Crystal Golem",
+    "ingredients": [
+      "crystal_cluster",
+      "crystal_cluster"
+    ],
+    "ingredient_names": [
+      "Crystal Cluster",
+      "Crystal Cluster"
+    ]
+  },
+  {
+    "id": "cursed_clover",
+    "result_id": "cursed_clover",
+    "result_name": "Cursed Clover",
+    "ingredients": [
+      "lucky_clover",
+      "poison_apple"
+    ],
+    "ingredient_names": [
+      "Lucky Clover",
+      "Poison Apple"
+    ]
+  },
+  {
+    "id": "dagger",
+    "result_id": "dagger",
+    "result_name": "Dagger",
+    "ingredients": [
+      "iron_bar",
+      "lockpick_dart"
+    ],
+    "ingredient_names": [
+      "Iron Bar",
+      "Lockpick Dart"
+    ]
+  },
+  {
+    "id": "danger_candle",
+    "result_id": "danger_candle",
+    "result_name": "Danger Candle",
+    "ingredients": [
+      "lumps_of_coal",
+      "rock",
+      "wax_candle"
+    ],
+    "ingredient_names": [
+      "Lumps of Coal",
+      "Rock",
+      "Wax Candle"
+    ]
+  },
+  {
+    "id": "darkvision_faceguard",
+    "result_id": "darkvision_faceguard",
+    "result_name": "Darkvision Faceguard",
+    "ingredients": [
+      "mining_helmet",
+      "relative_safety_goggles"
+    ],
+    "ingredient_names": [
+      "Mining Helmet",
+      "Relative Safety Goggles"
+    ]
+  },
+  {
+    "id": "deathbringer",
+    "result_id": "deathbringer",
+    "result_name": "Deathbringer",
+    "ingredients": [
+      "bonecrusher",
+      "skullsmasher"
+    ],
+    "ingredient_names": [
+      "Bonecrusher",
+      "Skullsmasher"
+    ]
+  },
+  {
+    "id": "deathdart_dispenser",
+    "result_id": "deathdart_dispenser",
+    "result_name": "Deathdart Dispenser",
+    "ingredients": [
+      "clockwork",
+      "elemental_core",
+      "superior_spring"
+    ],
+    "ingredient_names": [
+      "Clockwork",
+      "Elemental Core",
+      "Superior Spring"
+    ]
+  },
+  {
+    "id": "deathhowl",
+    "result_id": "deathhowl",
+    "result_name": "Deathhowl",
+    "ingredients": [
+      "rat_lich",
+      "tainted_soulstone"
+    ],
+    "ingredient_names": [
+      "Rat Lich",
+      "Tainted Soulstone"
+    ]
+  },
+  {
+    "id": "deathshot",
+    "result_id": "deathshot",
+    "result_name": "Deathshot",
+    "ingredients": [
+      "quiver_of_speed",
+      "silverbark_bow"
+    ],
+    "ingredient_names": [
+      "Quiver of Speed",
+      "Silverbark Bow"
+    ]
+  },
+  {
+    "id": "dendromancy_rod",
+    "result_id": "dendromancy_rod",
+    "result_name": "Dendromancy Rod",
+    "ingredients": [
+      "enchanter_s_antlers",
+      "willow_wand"
+    ],
+    "ingredient_names": [
+      "Enchanter's Antlers",
+      "Willow Wand"
+    ]
+  },
+  {
+    "id": "diamond_covered_toecaps",
+    "result_id": "diamond_covered_toecaps",
+    "result_name": "Diamond-covered Toecaps",
+    "ingredients": [
+      "diamond",
+      "gemfused_workboots"
+    ],
+    "ingredient_names": [
+      "Diamond",
+      "Gemfused Workboots"
+    ]
+  },
+  {
+    "id": "discordant_harp",
+    "result_id": "discordant_harp",
+    "result_name": "Discordant Harp",
+    "ingredients": [
+      "ball_of_thread",
+      "bronze_bar",
+      "hand_file"
+    ],
+    "ingredient_names": [
+      "Ball of Thread",
+      "Bronze Bar",
+      "Hand File"
+    ]
+  },
+  {
+    "id": "doombringer",
+    "result_id": "doombringer",
+    "result_name": "Doombringer",
+    "ingredients": [
+      "dark_omen",
+      "wolfstrike"
+    ],
+    "ingredient_names": [
+      "Dark Omen",
+      "Wolfstrike"
+    ]
+  },
+  {
+    "id": "double_ender",
+    "result_id": "double_ender",
+    "result_name": "Double-ender",
+    "ingredients": [
+      "iron_sword",
+      "iron_sword"
+    ],
+    "ingredient_names": [
+      "Iron Sword",
+      "Iron Sword"
+    ]
+  },
+  {
+    "id": "dragonfang",
+    "result_id": "dragonfang",
+    "result_name": "Dragonfang",
+    "ingredients": [
+      "stalker_s_shiv",
+      "truefire_bracers"
+    ],
+    "ingredient_names": [
+      "Stalker's Shiv",
+      "Truefire Bracers"
+    ]
+  },
+  {
+    "id": "dragonflower",
+    "result_id": "dragonflower",
+    "result_name": "Dragonflower",
+    "ingredients": [
+      "dragonleaf",
+      "dragonleaf",
+      "succulent"
+    ],
+    "ingredient_names": [
+      "Dragonleaf",
+      "Dragonleaf",
+      "Succulent"
+    ]
+  },
+  {
+    "id": "dragonleaf_sapling",
+    "result_id": "dragonleaf_sapling",
+    "result_name": "Dragonleaf Sapling",
+    "ingredients": [
+      "dragonleaf_acorn",
+      "wilderness_potion"
+    ],
+    "ingredient_names": [
+      "Dragonleaf Acorn",
+      "Wilderness Potion"
+    ]
+  },
+  {
+    "id": "drakefly__1",
+    "result_id": "drakefly",
+    "result_name": "Drakefly",
+    "ingredients": [
+      "arcanefly",
+      "arcanefly",
+      "pyrefly"
+    ],
+    "ingredient_names": [
+      "Arcanefly",
+      "Arcanefly",
+      "Pyrefly"
+    ]
+  },
+  {
+    "id": "drakefly__2",
+    "result_id": "drakefly",
+    "result_name": "Drakefly",
+    "ingredients": [
+      "pyrefly",
+      "pyrefly"
+    ],
+    "ingredient_names": [
+      "Pyrefly",
+      "Pyrefly"
+    ]
+  },
+  {
+    "id": "drift_net",
+    "result_id": "drift_net",
+    "result_name": "Drift Net",
+    "ingredients": [
+      "crab_trap",
+      "length_of_rope"
+    ],
+    "ingredient_names": [
+      "Crab Trap",
+      "Length of Rope"
+    ]
+  },
+  {
+    "id": "drillbot",
+    "result_id": "drillbot",
+    "result_name": "Drillbot",
+    "ingredients": [
+      "goblin_gizmo",
+      "shovel"
+    ],
+    "ingredient_names": [
+      "Goblin Gizmo",
+      "Shovel"
+    ]
+  },
+  {
+    "id": "dumbbell",
+    "result_id": "dumbbell",
+    "result_name": "Dumbbell",
+    "ingredients": [
+      "prayer_bell",
+      "sturdy_stick"
+    ],
+    "ingredient_names": [
+      "Prayer Bell",
+      "Sturdy Stick"
+    ]
+  },
+  {
+    "id": "dune_jazerant",
+    "result_id": "dune_jazerant",
+    "result_name": "Dune Jazerant",
+    "ingredients": [
+      "moon_scarb",
+      "platemail"
+    ],
+    "ingredient_names": [
+      "Moon Scarb",
+      "Platemail"
+    ]
+  },
+  {
+    "id": "duneshaper_jazerant__1",
+    "result_id": "duneshaper_jazerant",
+    "result_name": "Duneshaper Jazerant",
+    "ingredients": [
+      "moon_scarab",
+      "platemail"
+    ],
+    "ingredient_names": [
+      "Moon Scarab",
+      "Platemail"
+    ]
+  },
+  {
+    "id": "duneshaper_jazerant__2",
+    "result_id": "duneshaper_jazerant",
+    "result_name": "Duneshaper Jazerant",
+    "ingredients": [
+      "platemail",
+      "sun_scarab"
+    ],
+    "ingredient_names": [
+      "Platemail",
+      "Sun Scarab"
+    ]
+  },
+  {
+    "id": "duskreaver",
+    "result_id": "duskreaver",
+    "result_name": "Duskreaver",
+    "ingredients": [
+      "graveyard_soil",
+      "grim_scythe"
+    ],
+    "ingredient_names": [
+      "Graveyard Soil",
+      "Grim Scythe"
+    ]
+  },
+  {
+    "id": "eagle_eye_amulet",
+    "result_id": "eagle_eye_amulet",
+    "result_name": "Eagle Eye Amulet",
+    "ingredients": [
+      "dragonleaf",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Dragonleaf",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "electrobat__1",
+    "result_id": "electrobat",
+    "result_name": "Electrobat",
+    "ingredients": [
+      "bat",
+      "electrostatic_scroll"
+    ],
+    "ingredient_names": [
+      "Bat",
+      "Electrostatic Scroll"
+    ]
+  },
+  {
+    "id": "electrobat__2",
+    "result_id": "electrobat",
+    "result_name": "Electrobat",
+    "ingredients": [
+      "cave_bat",
+      "zap_rat"
+    ],
+    "ingredient_names": [
+      "Cave Bat",
+      "Zap Rat"
+    ]
+  },
+  {
+    "id": "elemental_barrier",
+    "result_id": "elemental_barrier",
+    "result_name": "Elemental Barrier",
+    "ingredients": [
+      "frostflame_orb",
+      "mana_shield"
+    ],
+    "ingredient_names": [
+      "Frostflame Orb",
+      "Mana Shield"
+    ]
+  },
+  {
+    "id": "elemental_confluence",
+    "result_id": "elemental_confluence",
+    "result_name": "Elemental Confluence",
+    "ingredients": [
+      "burning_water",
+      "weightless_stone"
+    ],
+    "ingredient_names": [
+      "Burning Water",
+      "Weightless Stone"
+    ]
+  },
+  {
+    "id": "elemental_greatstaff",
+    "result_id": "elemental_greatstaff",
+    "result_name": "Elemental Greatstaff",
+    "ingredients": [
+      "tempered_ritual_staff",
+      "weightless_stone"
+    ],
+    "ingredient_names": [
+      "Tempered Ritual Staff",
+      "Weightless Stone"
+    ]
+  },
+  {
+    "id": "elemental_whetstone__1",
+    "result_id": "elemental_whetstone",
+    "result_name": "Elemental Whetstone",
+    "ingredients": [
+      "rock",
+      "spark"
+    ],
+    "ingredient_names": [
+      "Rock",
+      "Spark"
+    ]
+  },
+  {
+    "id": "elemental_whetstone__2",
+    "result_id": "elemental_whetstone",
+    "result_name": "Elemental Whetstone",
+    "ingredients": [
+      "spark",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Spark",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "elementium_bulwark__1",
+    "result_id": "elementium_bulwark",
+    "result_name": "Elementium Bulwark",
+    "ingredients": [
+      "elementium_ore",
+      "heater_shield"
+    ],
+    "ingredient_names": [
+      "Elementium Ore",
+      "Heater Shield"
+    ]
+  },
+  {
+    "id": "elementium_bulwark__2",
+    "result_id": "elementium_bulwark",
+    "result_name": "Elementium Bulwark",
+    "ingredients": [
+      "elementium_ore",
+      "reinforced_shield"
+    ],
+    "ingredient_names": [
+      "Elementium Ore",
+      "Reinforced Shield"
+    ]
+  },
+  {
+    "id": "elementium_golem",
+    "result_id": "elementium_golem",
+    "result_name": "Elementium Golem",
+    "ingredients": [
+      "elementium_ore",
+      "stone_golem"
+    ],
+    "ingredient_names": [
+      "Elementium Ore",
+      "Stone Golem"
+    ]
+  },
+  {
+    "id": "elixir_express_3000",
+    "result_id": "elixir_express_3000",
+    "result_name": "Elixir Express 3000",
+    "ingredients": [
+      "clockwork",
+      "leather_belt"
+    ],
+    "ingredient_names": [
+      "Clockwork",
+      "Leather Belt"
+    ]
+  },
+  {
+    "id": "elven_blade",
+    "result_id": "elven_blade",
+    "result_name": "Elven Blade",
+    "ingredients": [
+      "hunting_knife",
+      "wilderness_potion"
+    ],
+    "ingredient_names": [
+      "Hunting Knife",
+      "Wilderness Potion"
+    ]
+  },
+  {
+    "id": "emperor_cobra__1",
+    "result_id": "emperor_cobra",
+    "result_name": "Emperor Cobra",
+    "ingredients": [
+      "boomslang",
+      "sun_scarab"
+    ],
+    "ingredient_names": [
+      "Boomslang",
+      "Sun Scarab"
+    ]
+  },
+  {
+    "id": "emperor_cobra__2",
+    "result_id": "emperor_cobra",
+    "result_name": "Emperor Cobra",
+    "ingredients": [
+      "boomslang",
+      "sun_scarb"
+    ],
+    "ingredient_names": [
+      "Boomslang",
+      "Sun Scarb"
+    ]
+  },
+  {
+    "id": "endurance_potion",
+    "result_id": "endurance_potion",
+    "result_name": "Endurance Potion",
+    "ingredients": [
+      "banana",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Banana",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "enhanced_drillbot",
+    "result_id": "enhanced_drillbot",
+    "result_name": "Enhanced Drillbot",
+    "ingredients": [
+      "arcane_core",
+      "drillbot"
+    ],
+    "ingredient_names": [
+      "Arcane Core",
+      "Drillbot"
+    ]
+  },
+  {
+    "id": "enlightened_bell",
+    "result_id": "enlightened_bell",
+    "result_name": "Enlightened Bell",
+    "ingredients": [
+      "dumbbell",
+      "dusty_book"
+    ],
+    "ingredient_names": [
+      "Dumbbell",
+      "Dusty Book"
+    ]
+  },
+  {
+    "id": "errant_lance",
+    "result_id": "errant_lance",
+    "result_name": "Errant Lance",
+    "ingredients": [
+      "fanged_blade",
+      "tournament_lance"
+    ],
+    "ingredient_names": [
+      "Fanged Blade",
+      "Tournament Lance"
+    ]
+  },
+  {
+    "id": "ethereal_cloak",
+    "result_id": "ethereal_cloak",
+    "result_name": "Ethereal Cloak",
+    "ingredients": [
+      "ball_of_thread",
+      "ball_of_thread",
+      "ball_of_thread",
+      "speed_essence"
+    ],
+    "ingredient_names": [
+      "Ball of Thread",
+      "Ball of Thread",
+      "Ball of Thread",
+      "Speed Essence"
+    ]
+  },
+  {
+    "id": "everdrift_anchor",
+    "result_id": "everdrift_anchor",
+    "result_name": "Everdrift Anchor",
+    "ingredients": [
+      "admiralty_anchor",
+      "writhing_tentacle"
+    ],
+    "ingredient_names": [
+      "Admiralty Anchor",
+      "Writhing Tentacle"
+    ]
+  },
+  {
+    "id": "evergreen_arc",
+    "result_id": "evergreen_arc",
+    "result_name": "Evergreen Arc",
+    "ingredients": [
+      "dragonleaf_sapling",
+      "silverbark_bow"
+    ],
+    "ingredient_names": [
+      "Dragonleaf Sapling",
+      "Silverbark Bow"
+    ]
+  },
+  {
+    "id": "excalibur",
+    "result_id": "excalibur",
+    "result_name": "Excalibur",
+    "ingredients": [
+      "champion_s_ripper",
+      "knight_s_sigil"
+    ],
+    "ingredient_names": [
+      "Champion's Ripper",
+      "Knight's Sigil"
+    ]
+  },
+  {
+    "id": "eyeball_vessel",
+    "result_id": "eyeball_vessel",
+    "result_name": "Eyeball Vessel",
+    "ingredients": [
+      "eyeball",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Eyeball",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "fang_the_rattleslang",
+    "result_id": "fang_the_rattleslang",
+    "result_name": "Fang the Rattleslang",
+    "ingredients": [
+      "boomslang",
+      "plague_rat"
+    ],
+    "ingredient_names": [
+      "Boomslang",
+      "Plague Rat"
+    ]
+  },
+  {
+    "id": "fanged_blade",
+    "result_id": "fanged_blade",
+    "result_name": "Fanged Blade",
+    "ingredients": [
+      "fanged_axe",
+      "jagged_blade"
+    ],
+    "ingredient_names": [
+      "Fanged Axe",
+      "Jagged Blade"
+    ]
+  },
+  {
+    "id": "feathered_first_mate__1",
+    "result_id": "feathered_first_mate",
+    "result_name": "Feathered First Mate",
+    "ingredients": [
+      "blasted_gull",
+      "seafoam_pipe"
+    ],
+    "ingredient_names": [
+      "Blasted Gull",
+      "Seafoam Pipe"
+    ]
+  },
+  {
+    "id": "feathered_first_mate__2",
+    "result_id": "feathered_first_mate",
+    "result_name": "Feathered First Mate",
+    "ingredients": [
+      "blasted_gull",
+      "seaform_pipe"
+    ],
+    "ingredient_names": [
+      "Blasted Gull",
+      "Seaform Pipe"
+    ]
+  },
+  {
+    "id": "fermented_grape_juice",
+    "result_id": "fermented_grape_juice",
+    "result_name": "Fermented Grape Juice",
+    "ingredients": [
+      "grapes",
+      "grapes"
+    ],
+    "ingredient_names": [
+      "Grapes",
+      "Grapes"
+    ]
+  },
+  {
+    "id": "fine_sword",
+    "result_id": "fine_sword",
+    "result_name": "Fine Sword",
+    "ingredients": [
+      "iron_sword",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Iron Sword",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "fishing_rod",
+    "result_id": "fishing_rod",
+    "result_name": "Fishing Rod",
+    "ingredients": [
+      "fisherman_s_hook",
+      "wooden_stick"
+    ],
+    "ingredient_names": [
+      "Fisherman's Hook",
+      "Wooden Stick"
+    ]
+  },
+  {
+    "id": "fists_of_flame",
+    "result_id": "fists_of_flame",
+    "result_name": "Fists of Flame",
+    "ingredients": [
+      "gloves_of_power",
+      "scroll_of_fire"
+    ],
+    "ingredient_names": [
+      "Gloves of Power",
+      "Scroll of Fire"
+    ]
+  },
+  {
+    "id": "flail_of_atonement",
+    "result_id": "flail_of_atonement",
+    "result_name": "Flail of Atonement",
+    "ingredients": [
+      "enlightened_bell",
+      "fortified_sanjiegun"
+    ],
+    "ingredient_names": [
+      "Enlightened Bell",
+      "Fortified Sanjiegun"
+    ]
+  },
+  {
+    "id": "flame_bolt",
+    "result_id": "flame_bolt",
+    "result_name": "Flame Bolt",
+    "ingredients": [
+      "oil",
+      "razor_bolt"
+    ],
+    "ingredient_names": [
+      "Oil",
+      "Razor Bolt"
+    ]
+  },
+  {
+    "id": "flame_cloak",
+    "result_id": "flame_cloak",
+    "result_name": "Flame Cloak",
+    "ingredients": [
+      "phoenix_feather",
+      "wizard_robe"
+    ],
+    "ingredient_names": [
+      "Phoenix Feather",
+      "Wizard Robe"
+    ]
+  },
+  {
+    "id": "flaming_sword",
+    "result_id": "flaming_sword",
+    "result_name": "Flaming Sword",
+    "ingredients": [
+      "fine_sword",
+      "speed_essence",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Fine Sword",
+      "Speed Essence",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "flash_potion",
+    "result_id": "flash_potion",
+    "result_name": "Flash Potion",
+    "ingredients": [
+      "lightning_in_a_bottle",
+      "speed_essence"
+    ],
+    "ingredient_names": [
+      "Lightning in a Bottle",
+      "Speed Essence"
+    ]
+  },
+  {
+    "id": "flashy_boots",
+    "result_id": "flashy_boots",
+    "result_name": "Flashy Boots",
+    "ingredients": [
+      "flash_potion",
+      "leather_boots"
+    ],
+    "ingredient_names": [
+      "Flash Potion",
+      "Leather Boots"
+    ]
+  },
+  {
+    "id": "fleshcap_cluster",
+    "result_id": "fleshcap_cluster",
+    "result_name": "Fleshcap Cluster",
+    "ingredients": [
+      "fleshcap",
+      "rotten_apple"
+    ],
+    "ingredient_names": [
+      "Fleshcap",
+      "Rotten Apple"
+    ]
+  },
+  {
+    "id": "fleshcap_colony",
+    "result_id": "fleshcap_colony",
+    "result_name": "Fleshcap Colony",
+    "ingredients": [
+      "fleshcap_cluster",
+      "spoiled_sausage"
+    ],
+    "ingredient_names": [
+      "Fleshcap Cluster",
+      "Spoiled Sausage"
+    ]
+  },
+  {
+    "id": "flying_broomstick",
+    "result_id": "flying_broomstick",
+    "result_name": "Flying Broomstick",
+    "ingredients": [
+      "broom",
+      "graveyard_soil",
+      "hag_s_hat"
+    ],
+    "ingredient_names": [
+      "Broom",
+      "Graveyard Soil",
+      "Hag's Hat"
+    ]
+  },
+  {
+    "id": "forest_mower",
+    "result_id": "forest_mower",
+    "result_name": "Forest Mower",
+    "ingredients": [
+      "barbed_spring",
+      "carnage_saw",
+      "elemental_core"
+    ],
+    "ingredient_names": [
+      "Barbed Spring",
+      "Carnage Saw",
+      "Elemental Core"
+    ]
+  },
+  {
+    "id": "fortified_sanjiegun",
+    "result_id": "fortified_sanjiegun",
+    "result_name": "Fortified Sanjiegun",
+    "ingredients": [
+      "scroll_of_earth",
+      "whirling_nunchucks"
+    ],
+    "ingredient_names": [
+      "Scroll of Earth",
+      "Whirling Nunchucks"
+    ]
+  },
+  {
+    "id": "frost_barrier",
+    "result_id": "frost_barrier",
+    "result_name": "Frost Barrier",
+    "ingredients": [
+      "frost_emblem",
+      "frost_emblem",
+      "reinforced_shield"
+    ],
+    "ingredient_names": [
+      "Frost Emblem",
+      "Frost Emblem",
+      "Reinforced Shield"
+    ]
+  },
+  {
+    "id": "frost_bolts",
+    "result_id": "frost_bolts",
+    "result_name": "Frost Bolts",
+    "ingredients": [
+      "frost_emblem",
+      "superior_bolts"
+    ],
+    "ingredient_names": [
+      "Frost Emblem",
+      "Superior Bolts"
+    ]
+  },
+  {
+    "id": "frost_dagger",
+    "result_id": "frost_dagger",
+    "result_name": "Frost Dagger",
+    "ingredients": [
+      "dagger",
+      "frost_emblem"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Frost Emblem"
+    ]
+  },
+  {
+    "id": "frost_quiver",
+    "result_id": "frost_quiver",
+    "result_name": "Frost Quiver",
+    "ingredients": [
+      "frost_emblem",
+      "quiver_of_speed"
+    ],
+    "ingredient_names": [
+      "Frost Emblem",
+      "Quiver of Speed"
+    ]
+  },
+  {
+    "id": "frost_scroll",
+    "result_id": "frost_scroll",
+    "result_name": "Frost Scroll",
+    "ingredients": [
+      "frost_emblem",
+      "spell_scroll"
+    ],
+    "ingredient_names": [
+      "Frost Emblem",
+      "Spell Scroll"
+    ]
+  },
+  {
+    "id": "frostbite_wand",
+    "result_id": "frostbite_wand",
+    "result_name": "Frostbite Wand",
+    "ingredients": [
+      "chillbane",
+      "icicle_shard"
+    ],
+    "ingredient_names": [
+      "Chillbane",
+      "Icicle Shard"
+    ]
+  },
+  {
+    "id": "full_plate_splatterguard__1",
+    "result_id": "full_plate_splatterguard",
+    "result_name": "Full Plate Splatterguard",
+    "ingredients": [
+      "line_cook_s_apron",
+      "platemail"
+    ],
+    "ingredient_names": [
+      "Line Cook's Apron",
+      "Platemail"
+    ]
+  },
+  {
+    "id": "full_plate_splatterguard__2",
+    "result_id": "full_plate_splatterguard",
+    "result_name": "Full Plate Splatterguard",
+    "ingredients": [
+      "line_cook_s_apron",
+      "scalemail"
+    ],
+    "ingredient_names": [
+      "Line Cook's Apron",
+      "Scalemail"
+    ]
+  },
+  {
+    "id": "fulmination_hammer",
+    "result_id": "fulmination_hammer",
+    "result_name": "Fulmination Hammer",
+    "ingredients": [
+      "elementium_ore",
+      "stormstrike_gavel"
+    ],
+    "ingredient_names": [
+      "Elementium Ore",
+      "Stormstrike Gavel"
+    ]
+  },
+  {
+    "id": "funky_fundue",
+    "result_id": "funky_fundue",
+    "result_name": "Funky Fundue",
+    "ingredients": [
+      "grilled_cheese",
+      "succulent_cheese"
+    ],
+    "ingredient_names": [
+      "Grilled Cheese",
+      "Succulent Cheese"
+    ]
+  },
+  {
+    "id": "fur_boots",
+    "result_id": "fur_boots",
+    "result_name": "Fur Boots",
+    "ingredients": [
+      "golden_tail",
+      "leather_boots"
+    ],
+    "ingredient_names": [
+      "Golden Tail",
+      "Leather Boots"
+    ]
+  },
+  {
+    "id": "fuzzy_sous_chef",
+    "result_id": "fuzzy_sous_chef",
+    "result_name": "Fuzzy Sous-chef",
+    "ingredients": [
+      "brown_rat",
+      "chef_s_hat",
+      "wooden_spoon"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Chef's Hat",
+      "Wooden Spoon"
+    ]
+  },
+  {
+    "id": "galvanic_armor",
+    "result_id": "galvanic_armor",
+    "result_name": "Galvanic Armor",
+    "ingredients": [
+      "leather_armor",
+      "lightning_in_a_bottle"
+    ],
+    "ingredient_names": [
+      "Leather Armor",
+      "Lightning in a Bottle"
+    ]
+  },
+  {
+    "id": "gem_studded_forgeplate__1",
+    "result_id": "gem_studded_forgeplate",
+    "result_name": "Gem-Studded Forgeplate",
+    "ingredients": [
+      "adamantite_bar",
+      "platemail",
+      "ruby",
+      "sapphire"
+    ],
+    "ingredient_names": [
+      "Adamantite Bar",
+      "Platemail",
+      "Ruby",
+      "Sapphire"
+    ]
+  },
+  {
+    "id": "gem_studded_forgeplate__2",
+    "result_id": "gem_studded_forgeplate",
+    "result_name": "Gem-Studded Forgeplate",
+    "ingredients": [
+      "adamantite_bar",
+      "ruby",
+      "sapphire",
+      "scalemail"
+    ],
+    "ingredient_names": [
+      "Adamantite Bar",
+      "Ruby",
+      "Sapphire",
+      "Scalemail"
+    ]
+  },
+  {
+    "id": "gemforged_warpick",
+    "result_id": "gemforged_warpick",
+    "result_name": "Gemforged Warpick",
+    "ingredients": [
+      "adamantite_axepick",
+      "amethyst",
+      "ruby"
+    ],
+    "ingredient_names": [
+      "Adamantite Axepick",
+      "Amethyst",
+      "Ruby"
+    ]
+  },
+  {
+    "id": "gemfused_workboots",
+    "result_id": "gemfused_workboots",
+    "result_name": "Gemfused Workboots",
+    "ingredients": [
+      "emerald",
+      "leather_boots"
+    ],
+    "ingredient_names": [
+      "Emerald",
+      "Leather Boots"
+    ]
+  },
+  {
+    "id": "gemstone_forge_hammer",
+    "result_id": "gemstone_forge_hammer",
+    "result_name": "Gemstone Forge Hammer",
+    "ingredients": [
+      "adamantite_forge_hammer",
+      "crystal_shard",
+      "diamond"
+    ],
+    "ingredient_names": [
+      "Adamantite Forge Hammer",
+      "Crystal Shard",
+      "Diamond"
+    ]
+  },
+  {
+    "id": "giant_chocolate_gift_box",
+    "result_id": "giant_chocolate_gift_box",
+    "result_name": "Giant Chocolate Gift Box",
+    "ingredients": [
+      "huge_chocolate_gift_box",
+      "wild_rose"
+    ],
+    "ingredient_names": [
+      "Huge Chocolate Gift Box",
+      "Wild Rose"
+    ]
+  },
+  {
+    "id": "giant_s_belt",
+    "result_id": "giant_s_belt",
+    "result_name": "Giant's Belt",
+    "ingredients": [
+      "fury_fungus",
+      "fury_fungus",
+      "leather_belt"
+    ],
+    "ingredient_names": [
+      "Fury Fungus",
+      "Fury Fungus",
+      "Leather Belt"
+    ]
+  },
+  {
+    "id": "glass_sprite",
+    "result_id": "glass_sprite",
+    "result_name": "Glass Sprite",
+    "ingredients": [
+      "lava_rock",
+      "sand_sprite"
+    ],
+    "ingredient_names": [
+      "Lava Rock",
+      "Sand Sprite"
+    ]
+  },
+  {
+    "id": "glimmering_yatagan",
+    "result_id": "glimmering_yatagan",
+    "result_name": "Glimmering Yatagan",
+    "ingredients": [
+      "short_shamshir",
+      "silver_sand"
+    ],
+    "ingredient_names": [
+      "Short Shamshir",
+      "Silver Sand"
+    ]
+  },
+  {
+    "id": "glittercall_magpie",
+    "result_id": "glittercall_magpie",
+    "result_name": "Glittercall Magpie",
+    "ingredients": [
+      "golden_egg",
+      "pinewhisper_thrush"
+    ],
+    "ingredient_names": [
+      "Golden Egg",
+      "Pinewhisper Thrush"
+    ]
+  },
+  {
+    "id": "goblin_gizmo",
+    "result_id": "goblin_gizmo",
+    "result_name": "Goblin Gizmo",
+    "ingredients": [
+      "gear",
+      "spring",
+      "steel_bolts"
+    ],
+    "ingredient_names": [
+      "Gear",
+      "Spring",
+      "Steel Bolts"
+    ]
+  },
+  {
+    "id": "goblin_spice_mix__1",
+    "result_id": "goblin_spice_mix",
+    "result_name": "Goblin Spice Mix",
+    "ingredients": [
+      "brimstone_powder",
+      "finely_ground_gravel",
+      "noxious_red_mush",
+      "pleasant_green_paste",
+      "sticky_stuff"
+    ],
+    "ingredient_names": [
+      "Brimstone Powder",
+      "Finely Ground Gravel",
+      "Noxious Red Mush",
+      "Pleasant Green Paste",
+      "Sticky Stuff"
+    ]
+  },
+  {
+    "id": "goblin_spice_mix__2",
+    "result_id": "goblin_spice_mix",
+    "result_name": "Goblin Spice Mix",
+    "ingredients": [
+      "brimstone_powder",
+      "finely_ground_gravel",
+      "noxious_red_mush",
+      "sticky_stuff"
+    ],
+    "ingredient_names": [
+      "Brimstone Powder",
+      "Finely Ground Gravel",
+      "Noxious Red Mush",
+      "Sticky Stuff"
+    ]
+  },
+  {
+    "id": "gobliterator_dart__1",
+    "result_id": "gobliterator_dart",
+    "result_name": "Gobliterator Dart",
+    "ingredients": [
+      "delicate_matter_converter",
+      "gobnoxious_dart",
+      "pleasant_green_paste"
+    ],
+    "ingredient_names": [
+      "Delicate Matter Converter",
+      "Gobnoxious Dart",
+      "Pleasant Green Paste"
+    ]
+  },
+  {
+    "id": "gobliterator_dart__2",
+    "result_id": "gobliterator_dart",
+    "result_name": "Gobliterator Dart",
+    "ingredients": [
+      "delicate_matter_converter",
+      "noxious_red_mush",
+      "trangoblizer_dart"
+    ],
+    "ingredient_names": [
+      "Delicate Matter Converter",
+      "Noxious Red Mush",
+      "Trangoblizer Dart"
+    ]
+  },
+  {
+    "id": "gobnoxious_dart",
+    "result_id": "gobnoxious_dart",
+    "result_name": "Gobnoxious Dart",
+    "ingredients": [
+      "noxious_red_mush",
+      "sticky_dart"
+    ],
+    "ingredient_names": [
+      "Noxious Red Mush",
+      "Sticky Dart"
+    ]
+  },
+  {
+    "id": "god_king_khopesh",
+    "result_id": "god_king_khopesh",
+    "result_name": "God-King Khopesh",
+    "ingredients": [
+      "heavenly_skull",
+      "runed_scimitar"
+    ],
+    "ingredient_names": [
+      "Heavenly Skull",
+      "Runed Scimitar"
+    ]
+  },
+  {
+    "id": "gold_attuned_shovel",
+    "result_id": "gold_attuned_shovel",
+    "result_name": "Gold Attuned Shovel",
+    "ingredients": [
+      "gold_ore",
+      "lumps_of_coal",
+      "shovel"
+    ],
+    "ingredient_names": [
+      "Gold Ore",
+      "Lumps of Coal",
+      "Shovel"
+    ]
+  },
+  {
+    "id": "gold_bar__1",
+    "result_id": "gold_bar",
+    "result_name": "Gold Bar",
+    "ingredients": [
+      "bronze_bar",
+      "bronze_bar"
+    ],
+    "ingredient_names": [
+      "Bronze Bar",
+      "Bronze Bar"
+    ]
+  },
+  {
+    "id": "gold_bar__2",
+    "result_id": "gold_bar",
+    "result_name": "Gold Bar",
+    "ingredients": [
+      "gold_ore",
+      "gold_ore",
+      "gold_ore"
+    ],
+    "ingredient_names": [
+      "Gold Ore",
+      "Gold Ore",
+      "Gold Ore"
+    ]
+  },
+  {
+    "id": "golden_clover",
+    "result_id": "golden_clover",
+    "result_name": "Golden Clover",
+    "ingredients": [
+      "golden_egg",
+      "lucky_clover"
+    ],
+    "ingredient_names": [
+      "Golden Egg",
+      "Lucky Clover"
+    ]
+  },
+  {
+    "id": "golden_omelette",
+    "result_id": "golden_omelette",
+    "result_name": "Golden Omelette",
+    "ingredients": [
+      "butter",
+      "golden_egg"
+    ],
+    "ingredient_names": [
+      "Butter",
+      "Golden Egg"
+    ]
+  },
+  {
+    "id": "golden_skull",
+    "result_id": "golden_skull",
+    "result_name": "Golden Skull",
+    "ingredients": [
+      "golden_clover",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Golden Clover",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "goliathfly__1",
+    "result_id": "goliathfly",
+    "result_name": "Goliathfly",
+    "ingredients": [
+      "drakefly",
+      "drakefly",
+      "scorpionfly"
+    ],
+    "ingredient_names": [
+      "Drakefly",
+      "Drakefly",
+      "Scorpionfly"
+    ]
+  },
+  {
+    "id": "goliathfly__2",
+    "result_id": "goliathfly",
+    "result_name": "Goliathfly",
+    "ingredients": [
+      "scorpionfly",
+      "scorpionfly"
+    ],
+    "ingredient_names": [
+      "Scorpionfly",
+      "Scorpionfly"
+    ]
+  },
+  {
+    "id": "gothic_shield",
+    "result_id": "gothic_shield",
+    "result_name": "Gothic Shield",
+    "ingredients": [
+      "gold_bar",
+      "reinforced_shield"
+    ],
+    "ingredient_names": [
+      "Gold Bar",
+      "Reinforced Shield"
+    ]
+  },
+  {
+    "id": "grapeshot_slinger",
+    "result_id": "grapeshot_slinger",
+    "result_name": "Grapeshot Slinger",
+    "ingredients": [
+      "grapes",
+      "wooden_stick"
+    ],
+    "ingredient_names": [
+      "Grapes",
+      "Wooden Stick"
+    ]
+  },
+  {
+    "id": "graveyard_soil",
+    "result_id": "graveyard_soil",
+    "result_name": "Graveyard Soil",
+    "ingredients": [
+      "eyeball",
+      "ginseng_root"
+    ],
+    "ingredient_names": [
+      "Eyeball",
+      "Ginseng Root"
+    ]
+  },
+  {
+    "id": "green_snapper",
+    "result_id": "green_snapper",
+    "result_name": "Green Snapper",
+    "ingredients": [
+      "life_essence",
+      "watermelon"
+    ],
+    "ingredient_names": [
+      "Life Essence",
+      "Watermelon"
+    ]
+  },
+  {
+    "id": "grilled_cheese",
+    "result_id": "grilled_cheese",
+    "result_name": "Grilled Cheese",
+    "ingredients": [
+      "cheese",
+      "loaf_of_bread"
+    ],
+    "ingredient_names": [
+      "Cheese",
+      "Loaf of Bread"
+    ]
+  },
+  {
+    "id": "grim_scythe",
+    "result_id": "grim_scythe",
+    "result_name": "Grim Scythe",
+    "ingredients": [
+      "simple_sickle",
+      "simple_sickle"
+    ],
+    "ingredient_names": [
+      "Simple Sickle",
+      "Simple Sickle"
+    ]
+  },
+  {
+    "id": "gururangutan",
+    "result_id": "gururangutan",
+    "result_name": "Gururangutan",
+    "ingredients": [
+      "holy_essence",
+      "zenpanzee"
+    ],
+    "ingredient_names": [
+      "Holy Essence",
+      "Zenpanzee"
+    ]
+  },
+  {
+    "id": "hag_s_cauldron",
+    "result_id": "hag_s_cauldron",
+    "result_name": "Hag's Cauldron",
+    "ingredients": [
+      "cauldron",
+      "creepy_doll"
+    ],
+    "ingredient_names": [
+      "Cauldron",
+      "Creepy Doll"
+    ]
+  },
+  {
+    "id": "hag_s_hat",
+    "result_id": "hag_s_hat",
+    "result_name": "Hag's Hat",
+    "ingredients": [
+      "succulent",
+      "traveler_s_hat"
+    ],
+    "ingredient_names": [
+      "Succulent",
+      "Traveler's Hat"
+    ]
+  },
+  {
+    "id": "hailstorm_scepter",
+    "result_id": "hailstorm_scepter",
+    "result_name": "Hailstorm Scepter",
+    "ingredients": [
+      "frost_emblem",
+      "stormcloud_staff"
+    ],
+    "ingredient_names": [
+      "Frost Emblem",
+      "Stormcloud Staff"
+    ]
+  },
+  {
+    "id": "harper_sonic_dart_sling",
+    "result_id": "harper_sonic_dart_sling",
+    "result_name": "Harper-Sonic Dart Sling",
+    "ingredients": [
+      "discordant_harp",
+      "tactical_blowgun"
+    ],
+    "ingredient_names": [
+      "Discordant Harp",
+      "Tactical Blowgun"
+    ]
+  },
+  {
+    "id": "harvest_skull",
+    "result_id": "harvest_skull",
+    "result_name": "Harvest Skull",
+    "ingredients": [
+      "harvest_pumpkin",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Harvest Pumpkin",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "haunted_bat",
+    "result_id": "haunted_bat",
+    "result_name": "Haunted Bat",
+    "ingredients": [
+      "bat",
+      "harvest_skull"
+    ],
+    "ingredient_names": [
+      "Bat",
+      "Harvest Skull"
+    ]
+  },
+  {
+    "id": "head_chef_s_skewer",
+    "result_id": "head_chef_s_skewer",
+    "result_name": "Head Chef's Skewer",
+    "ingredients": [
+      "campfire_skillet",
+      "koneko_steel_knife"
+    ],
+    "ingredient_names": [
+      "Campfire Skillet",
+      "Koneko Steel Knife"
+    ]
+  },
+  {
+    "id": "health_potion",
+    "result_id": "health_potion",
+    "result_name": "Health Potion",
+    "ingredients": [
+      "ginseng_root",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Ginseng Root",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "heart_of_the_mountain",
+    "result_id": "heart_of_the_mountain",
+    "result_name": "Heart of the Mountain",
+    "ingredients": [
+      "amethyst",
+      "diamond",
+      "emerald",
+      "ruby",
+      "sapphire"
+    ],
+    "ingredient_names": [
+      "Amethyst",
+      "Diamond",
+      "Emerald",
+      "Ruby",
+      "Sapphire"
+    ]
+  },
+  {
+    "id": "heater_shield__1",
+    "result_id": "heater_shield",
+    "result_name": "Heater Shield",
+    "ingredients": [
+      "leather_cloak",
+      "sturdy_targe"
+    ],
+    "ingredient_names": [
+      "Leather Cloak",
+      "Sturdy Targe"
+    ]
+  },
+  {
+    "id": "heater_shield__2",
+    "result_id": "heater_shield",
+    "result_name": "Heater Shield",
+    "ingredients": [
+      "wooden_buckler",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Wooden Buckler",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "heavenly_skull",
+    "result_id": "heavenly_skull",
+    "result_name": "Heavenly Skull",
+    "ingredients": [
+      "holy_essence",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Holy Essence",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "hivemind_snapper",
+    "result_id": "hivemind_snapper",
+    "result_name": "Hivemind Snapper",
+    "ingredients": [
+      "green_snapper",
+      "mindcap_cluster"
+    ],
+    "ingredient_names": [
+      "Green Snapper",
+      "Mindcap Cluster"
+    ]
+  },
+  {
+    "id": "holy_libram",
+    "result_id": "holy_libram",
+    "result_name": "Holy Libram",
+    "ingredients": [
+      "dusty_book",
+      "holy_essence"
+    ],
+    "ingredient_names": [
+      "Dusty Book",
+      "Holy Essence"
+    ]
+  },
+  {
+    "id": "hooded_cowl",
+    "result_id": "hooded_cowl",
+    "result_name": "Hooded Cowl",
+    "ingredients": [
+      "leather_cloak",
+      "traveler_s_hat"
+    ],
+    "ingredient_names": [
+      "Leather Cloak",
+      "Traveler's Hat"
+    ]
+  },
+  {
+    "id": "hooked_dagger",
+    "result_id": "hooked_dagger",
+    "result_name": "Hooked Dagger",
+    "ingredients": [
+      "dagger",
+      "fisherman_s_hook"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Fisherman's Hook"
+    ]
+  },
+  {
+    "id": "hot_choconut",
+    "result_id": "hot_choconut",
+    "result_name": "Hot Choconut",
+    "ingredients": [
+      "coconut",
+      "filled_chocolate_shield"
+    ],
+    "ingredient_names": [
+      "Coconut",
+      "Filled Chocolate Shield"
+    ]
+  },
+  {
+    "id": "huge_chocolate_gift_box",
+    "result_id": "huge_chocolate_gift_box",
+    "result_name": "Huge Chocolate Gift Box",
+    "ingredients": [
+      "big_chocolate_gift_box",
+      "sash"
+    ],
+    "ingredient_names": [
+      "Big Chocolate Gift Box",
+      "Sash"
+    ]
+  },
+  {
+    "id": "hungry_wand",
+    "result_id": "hungry_wand",
+    "result_name": "Hungry Wand",
+    "ingredients": [
+      "searing_wand",
+      "wicked_stick"
+    ],
+    "ingredient_names": [
+      "Searing Wand",
+      "Wicked Stick"
+    ]
+  },
+  {
+    "id": "hunter_s_bow",
+    "result_id": "hunter_s_bow",
+    "result_name": "Hunter's Bow",
+    "ingredients": [
+      "light_bow",
+      "light_bow"
+    ],
+    "ingredient_names": [
+      "Light Bow",
+      "Light Bow"
+    ]
+  },
+  {
+    "id": "hurricane_focus",
+    "result_id": "hurricane_focus",
+    "result_name": "Hurricane Focus",
+    "ingredients": [
+      "hailstorm_scepter",
+      "stormstrike_gavel"
+    ],
+    "ingredient_names": [
+      "Hailstorm Scepter",
+      "Stormstrike Gavel"
+    ]
+  },
+  {
+    "id": "hypnodisc_deflector",
+    "result_id": "hypnodisc_deflector",
+    "result_name": "Hypnodisc Deflector",
+    "ingredients": [
+      "subtle_distractor_shield",
+      "unholy_skull"
+    ],
+    "ingredient_names": [
+      "Subtle Distractor Shield",
+      "Unholy Skull"
+    ]
+  },
+  {
+    "id": "ice_age_boomer",
+    "result_id": "ice_age_boomer",
+    "result_name": "Ice Age Boomer",
+    "ingredients": [
+      "boomer",
+      "frost_bolts"
+    ],
+    "ingredient_names": [
+      "Boomer",
+      "Frost Bolts"
+    ]
+  },
+  {
+    "id": "improvised_smokebomb",
+    "result_id": "improvised_smokebomb",
+    "result_name": "Improvised Smokebomb",
+    "ingredients": [
+      "finely_ground_gravel",
+      "torch"
+    ],
+    "ingredient_names": [
+      "Finely Ground Gravel",
+      "Torch"
+    ]
+  },
+  {
+    "id": "inconspicuous_fedora",
+    "result_id": "inconspicuous_fedora",
+    "result_name": "Inconspicuous Fedora",
+    "ingredients": [
+      "ball_of_thread",
+      "traveler_s_hat"
+    ],
+    "ingredient_names": [
+      "Ball of Thread",
+      "Traveler's Hat"
+    ]
+  },
+  {
+    "id": "indomitable_snowman",
+    "result_id": "indomitable_snowman",
+    "result_name": "Indomitable Snowman",
+    "ingredients": [
+      "carrot",
+      "sash",
+      "snow_boulder",
+      "traveler_s_hat"
+    ],
+    "ingredient_names": [
+      "Carrot",
+      "Sash",
+      "Snow Boulder",
+      "Traveler's Hat"
+    ]
+  },
+  {
+    "id": "infernal_cog",
+    "result_id": "infernal_cog",
+    "result_name": "Infernal Cog",
+    "ingredients": [
+      "superior_gear",
+      "torch"
+    ],
+    "ingredient_names": [
+      "Superior Gear",
+      "Torch"
+    ]
+  },
+  {
+    "id": "infernal_tide",
+    "result_id": "infernal_tide",
+    "result_name": "Infernal Tide",
+    "ingredients": [
+      "burning_water",
+      "staff_of_wisdom"
+    ],
+    "ingredient_names": [
+      "Burning Water",
+      "Staff of Wisdom"
+    ]
+  },
+  {
+    "id": "infinity_essence",
+    "result_id": "infinity_essence",
+    "result_name": "Infinity Essence",
+    "ingredients": [
+      "death_essence",
+      "holy_essence",
+      "life_essence",
+      "magic_essence",
+      "speed_essence"
+    ],
+    "ingredient_names": [
+      "Death Essence",
+      "Holy Essence",
+      "Life Essence",
+      "Magic Essence",
+      "Speed Essence"
+    ]
+  },
+  {
+    "id": "ingobnito_mask",
+    "result_id": "ingobnito_mask",
+    "result_name": "Ingobnito Mask",
+    "ingredients": [
+      "inconspicuous_fedora",
+      "night_dahlia"
+    ],
+    "ingredient_names": [
+      "Inconspicuous Fedora",
+      "Night Dahlia"
+    ]
+  },
+  {
+    "id": "inkblood_infestor",
+    "result_id": "inkblood_infestor",
+    "result_name": "Inkblood Infestor",
+    "ingredients": [
+      "fleshcap_colony",
+      "staff_of_infestation"
+    ],
+    "ingredient_names": [
+      "Fleshcap Colony",
+      "Staff of Infestation"
+    ]
+  },
+  {
+    "id": "instant_eternity",
+    "result_id": "instant_eternity",
+    "result_name": "Instant Eternity",
+    "ingredients": [
+      "aeonglass",
+      "speed_essence"
+    ],
+    "ingredient_names": [
+      "Aeonglass",
+      "Speed Essence"
+    ]
+  },
+  {
+    "id": "iron_bar__1",
+    "result_id": "iron_bar",
+    "result_name": "Iron Bar",
+    "ingredients": [
+      "iron_ore",
+      "iron_ore"
+    ],
+    "ingredient_names": [
+      "Iron Ore",
+      "Iron Ore"
+    ]
+  },
+  {
+    "id": "iron_bar__2",
+    "result_id": "iron_bar",
+    "result_name": "Iron Bar",
+    "ingredients": [
+      "scrap_metal",
+      "scrap_metal",
+      "scrap_metal"
+    ],
+    "ingredient_names": [
+      "Scrap Metal",
+      "Scrap Metal",
+      "Scrap Metal"
+    ]
+  },
+  {
+    "id": "iron_forge_hammer",
+    "result_id": "iron_forge_hammer",
+    "result_name": "Iron Forge Hammer",
+    "ingredients": [
+      "iron_bar",
+      "rusty_forge_hammer"
+    ],
+    "ingredient_names": [
+      "Iron Bar",
+      "Rusty Forge Hammer"
+    ]
+  },
+  {
+    "id": "iron_sword",
+    "result_id": "iron_sword",
+    "result_name": "Iron Sword",
+    "ingredients": [
+      "wooden_sword",
+      "wooden_sword"
+    ],
+    "ingredient_names": [
+      "Wooden Sword",
+      "Wooden Sword"
+    ]
+  },
+  {
+    "id": "ironhowl",
+    "result_id": "ironhowl",
+    "result_name": "Ironhowl",
+    "ingredients": [
+      "meat_cleaver",
+      "tomahawk"
+    ],
+    "ingredient_names": [
+      "Meat Cleaver",
+      "Tomahawk"
+    ]
+  },
+  {
+    "id": "ironwood_boltcaster",
+    "result_id": "ironwood_boltcaster",
+    "result_name": "Ironwood Boltcaster",
+    "ingredients": [
+      "hand_crossbow",
+      "hand_crossbow"
+    ],
+    "ingredient_names": [
+      "Hand Crossbow",
+      "Hand Crossbow"
+    ]
+  },
+  {
+    "id": "jack_o_lantern",
+    "result_id": "jack_o_lantern",
+    "result_name": "Jack-o-Lantern",
+    "ingredients": [
+      "harvest_pumpkin",
+      "lantern"
+    ],
+    "ingredient_names": [
+      "Harvest Pumpkin",
+      "Lantern"
+    ]
+  },
+  {
+    "id": "jackalope",
+    "result_id": "jackalope",
+    "result_name": "Jackalope",
+    "ingredients": [
+      "enchanter_s_antlers",
+      "mossfur_squirrel"
+    ],
+    "ingredient_names": [
+      "Enchanter's Antlers",
+      "Mossfur Squirrel"
+    ]
+  },
+  {
+    "id": "jade_dagger",
+    "result_id": "jade_dagger",
+    "result_name": "Jade Dagger",
+    "ingredients": [
+      "dagger",
+      "refined_jade"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Refined Jade"
+    ]
+  },
+  {
+    "id": "jagged_blade",
+    "result_id": "jagged_blade",
+    "result_name": "Jagged Blade",
+    "ingredients": [
+      "cactus",
+      "wooden_sword"
+    ],
+    "ingredient_names": [
+      "Cactus",
+      "Wooden Sword"
+    ]
+  },
+  {
+    "id": "ki_flow_cord",
+    "result_id": "ki_flow_cord",
+    "result_name": "Ki Flow Cord",
+    "ingredients": [
+      "leather_belt",
+      "scroll_of_water"
+    ],
+    "ingredient_names": [
+      "Leather Belt",
+      "Scroll of Water"
+    ]
+  },
+  {
+    "id": "kiritsuke_knife",
+    "result_id": "kiritsuke_knife",
+    "result_name": "Kiritsuke Knife",
+    "ingredients": [
+      "chef_s_knife",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Chef's Knife",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "knight_s_razor",
+    "result_id": "knight_s_razor",
+    "result_name": "Knight's Razor",
+    "ingredients": [
+      "jagged_blade",
+      "training_blade"
+    ],
+    "ingredient_names": [
+      "Jagged Blade",
+      "Training Blade"
+    ]
+  },
+  {
+    "id": "koneko_steel_knife__1",
+    "result_id": "koneko_steel_knife",
+    "result_name": "Koneko Steel Knife",
+    "ingredients": [
+      "chef_s_knife",
+      "hooked_dagger"
+    ],
+    "ingredient_names": [
+      "Chef's Knife",
+      "Hooked Dagger"
+    ]
+  },
+  {
+    "id": "koneko_steel_knife__2",
+    "result_id": "koneko_steel_knife",
+    "result_name": "Koneko Steel Knife",
+    "ingredients": [
+      "hooked_dagger",
+      "kiritsuke_knife"
+    ],
+    "ingredient_names": [
+      "Hooked Dagger",
+      "Kiritsuke Knife"
+    ]
+  },
+  {
+    "id": "large_water_potion",
+    "result_id": "large_water_potion",
+    "result_name": "Large Water Potion",
+    "ingredients": [
+      "water_potion",
+      "water_potion",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Water Potion",
+      "Water Potion",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "lava_boulder",
+    "result_id": "lava_boulder",
+    "result_name": "Lava Boulder",
+    "ingredients": [
+      "lava_rock",
+      "lava_rock",
+      "lava_rock"
+    ],
+    "ingredient_names": [
+      "Lava Rock",
+      "Lava Rock",
+      "Lava Rock"
+    ]
+  },
+  {
+    "id": "lava_dagger",
+    "result_id": "lava_dagger",
+    "result_name": "Lava Dagger",
+    "ingredients": [
+      "dagger",
+      "lava_rock"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Lava Rock"
+    ]
+  },
+  {
+    "id": "lava_golem",
+    "result_id": "lava_golem",
+    "result_name": "Lava Golem",
+    "ingredients": [
+      "lava_boulder",
+      "lava_boulder"
+    ],
+    "ingredient_names": [
+      "Lava Boulder",
+      "Lava Boulder"
+    ]
+  },
+  {
+    "id": "leafblade_skean",
+    "result_id": "leafblade_skean",
+    "result_name": "Leafblade Skean",
+    "ingredients": [
+      "heartleaf",
+      "wooden_club"
+    ],
+    "ingredient_names": [
+      "Heartleaf",
+      "Wooden Club"
+    ]
+  },
+  {
+    "id": "leafbound_striders",
+    "result_id": "leafbound_striders",
+    "result_name": "Leafbound Striders",
+    "ingredients": [
+      "dragonleaf_acorn",
+      "leather_boots"
+    ],
+    "ingredient_names": [
+      "Dragonleaf Acorn",
+      "Leather Boots"
+    ]
+  },
+  {
+    "id": "leather_belt",
+    "result_id": "leather_belt",
+    "result_name": "Leather Belt",
+    "ingredients": [
+      "sash",
+      "sash"
+    ],
+    "ingredient_names": [
+      "Sash",
+      "Sash"
+    ]
+  },
+  {
+    "id": "lightning_rod",
+    "result_id": "lightning_rod",
+    "result_name": "Lightning Rod",
+    "ingredients": [
+      "thunderfork",
+      "wooden_stick"
+    ],
+    "ingredient_names": [
+      "Thunderfork",
+      "Wooden Stick"
+    ]
+  },
+  {
+    "id": "line_cook_s_apron__1",
+    "result_id": "line_cook_s_apron",
+    "result_name": "Line Cook's Apron",
+    "ingredients": [
+      "chef_s_hat",
+      "leather_armor"
+    ],
+    "ingredient_names": [
+      "Chef's Hat",
+      "Leather Armor"
+    ]
+  },
+  {
+    "id": "line_cook_s_apron__2",
+    "result_id": "line_cook_s_apron",
+    "result_name": "Line Cook's Apron",
+    "ingredients": [
+      "chef_s_hat",
+      "leather_cloak"
+    ],
+    "ingredient_names": [
+      "Chef's Hat",
+      "Leather Cloak"
+    ]
+  },
+  {
+    "id": "living_staff",
+    "result_id": "living_staff",
+    "result_name": "Living Staff",
+    "ingredients": [
+      "dendromancy_rod",
+      "wood_sprite"
+    ],
+    "ingredient_names": [
+      "Dendromancy Rod",
+      "Wood Sprite"
+    ]
+  },
+  {
+    "id": "loaf_of_bread",
+    "result_id": "loaf_of_bread",
+    "result_name": "Loaf of Bread",
+    "ingredients": [
+      "bag_of_flour",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Bag of Flour",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "lobster_pot",
+    "result_id": "lobster_pot",
+    "result_name": "Lobster Pot",
+    "ingredients": [
+      "crab_trap",
+      "flotsam"
+    ],
+    "ingredient_names": [
+      "Crab Trap",
+      "Flotsam"
+    ]
+  },
+  {
+    "id": "lucky_ratomelon",
+    "result_id": "lucky_ratomelon",
+    "result_name": "Lucky Ratomelon",
+    "ingredients": [
+      "golden_clover",
+      "ratomelon"
+    ],
+    "ingredient_names": [
+      "Golden Clover",
+      "Ratomelon"
+    ]
+  },
+  {
+    "id": "lucky_tuna",
+    "result_id": "lucky_tuna",
+    "result_name": "Lucky Tuna",
+    "ingredients": [
+      "carp",
+      "carp"
+    ],
+    "ingredient_names": [
+      "Carp",
+      "Carp"
+    ]
+  },
+  {
+    "id": "magic_belt",
+    "result_id": "magic_belt",
+    "result_name": "Magic Belt",
+    "ingredients": [
+      "leather_belt",
+      "magic_essence"
+    ],
+    "ingredient_names": [
+      "Leather Belt",
+      "Magic Essence"
+    ]
+  },
+  {
+    "id": "magic_dagger",
+    "result_id": "magic_dagger",
+    "result_name": "Magic Dagger",
+    "ingredients": [
+      "dagger",
+      "mana_potion"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Mana Potion"
+    ]
+  },
+  {
+    "id": "makeshift_oar",
+    "result_id": "makeshift_oar",
+    "result_name": "Makeshift Oar",
+    "ingredients": [
+      "broken_oar",
+      "wooden_club"
+    ],
+    "ingredient_names": [
+      "Broken Oar",
+      "Wooden Club"
+    ]
+  },
+  {
+    "id": "mallet",
+    "result_id": "mallet",
+    "result_name": "Mallet",
+    "ingredients": [
+      "wooden_club",
+      "wooden_club"
+    ],
+    "ingredient_names": [
+      "Wooden Club",
+      "Wooden Club"
+    ]
+  },
+  {
+    "id": "mana_crystal",
+    "result_id": "mana_crystal",
+    "result_name": "Mana Crystal",
+    "ingredients": [
+      "rock",
+      "starbloom",
+      "starbloom"
+    ],
+    "ingredient_names": [
+      "Rock",
+      "Starbloom",
+      "Starbloom"
+    ]
+  },
+  {
+    "id": "mana_potion",
+    "result_id": "mana_potion",
+    "result_name": "Mana Potion",
+    "ingredients": [
+      "night_dahlia",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Night Dahlia",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "mana_recycler",
+    "result_id": "mana_recycler",
+    "result_name": "Mana Recycler",
+    "ingredients": [
+      "arcane_core",
+      "cleansomatic"
+    ],
+    "ingredient_names": [
+      "Arcane Core",
+      "Cleansomatic"
+    ]
+  },
+  {
+    "id": "mana_shield",
+    "result_id": "mana_shield",
+    "result_name": "Mana Shield",
+    "ingredients": [
+      "mana_crystal",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Mana Crystal",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "martial_monkey",
+    "result_id": "martial_monkey",
+    "result_name": "Martial Monkey",
+    "ingredients": [
+      "aping_acolyte",
+      "quarterstaff"
+    ],
+    "ingredient_names": [
+      "Aping Acolyte",
+      "Quarterstaff"
+    ]
+  },
+  {
+    "id": "mature_oakheart",
+    "result_id": "mature_oakheart",
+    "result_name": "Mature Oakheart",
+    "ingredients": [
+      "large_water_potion",
+      "young_oakheart"
+    ],
+    "ingredient_names": [
+      "Large Water Potion",
+      "Young Oakheart"
+    ]
+  },
+  {
+    "id": "melange__1",
+    "result_id": "melange",
+    "result_name": "Melange",
+    "ingredients": [
+      "diamod_dust",
+      "golden_gravel",
+      "spice"
+    ],
+    "ingredient_names": [
+      "Diamod Dust",
+      "Golden Gravel",
+      "Spice"
+    ]
+  },
+  {
+    "id": "melange__2",
+    "result_id": "melange",
+    "result_name": "Melange",
+    "ingredients": [
+      "diamond_dust",
+      "golden_gravel",
+      "spice"
+    ],
+    "ingredient_names": [
+      "Diamond Dust",
+      "Golden Gravel",
+      "Spice"
+    ]
+  },
+  {
+    "id": "midori_bolt",
+    "result_id": "midori_bolt",
+    "result_name": "Midori Bolt",
+    "ingredients": [
+      "midori_toxin",
+      "toxic_bolt"
+    ],
+    "ingredient_names": [
+      "Midori Toxin",
+      "Toxic Bolt"
+    ]
+  },
+  {
+    "id": "midori_quiver",
+    "result_id": "midori_quiver",
+    "result_name": "Midori Quiver",
+    "ingredients": [
+      "bolt_quiver",
+      "midori_toxin"
+    ],
+    "ingredient_names": [
+      "Bolt Quiver",
+      "Midori Toxin"
+    ]
+  },
+  {
+    "id": "midori_smokebomb",
+    "result_id": "midori_smokebomb",
+    "result_name": "Midori Smokebomb",
+    "ingredients": [
+      "autotrigger",
+      "midori_toxin"
+    ],
+    "ingredient_names": [
+      "Autotrigger",
+      "Midori Toxin"
+    ]
+  },
+  {
+    "id": "mimic",
+    "result_id": "mimic",
+    "result_name": "Mimic",
+    "ingredients": [
+      "bite_trap",
+      "treasure_chest"
+    ],
+    "ingredient_names": [
+      "Bite Trap",
+      "Treasure Chest"
+    ]
+  },
+  {
+    "id": "mindcap_cluster",
+    "result_id": "mindcap_cluster",
+    "result_name": "Mindcap Cluster",
+    "ingredients": [
+      "cultured_skull",
+      "mindcap"
+    ],
+    "ingredient_names": [
+      "Cultured Skull",
+      "Mindcap"
+    ]
+  },
+  {
+    "id": "mindcap_colony",
+    "result_id": "mindcap_colony",
+    "result_name": "Mindcap Colony",
+    "ingredients": [
+      "mindcap_cluster",
+      "spore_essence"
+    ],
+    "ingredient_names": [
+      "Mindcap Cluster",
+      "Spore Essence"
+    ]
+  },
+  {
+    "id": "mining_helmet",
+    "result_id": "mining_helmet",
+    "result_name": "Mining Helmet",
+    "ingredients": [
+      "skull_cap",
+      "wax_candle"
+    ],
+    "ingredient_names": [
+      "Skull Cap",
+      "Wax Candle"
+    ]
+  },
+  {
+    "id": "mining_pick",
+    "result_id": "mining_pick",
+    "result_name": "Mining Pick",
+    "ingredients": [
+      "iron_chisel",
+      "wooden_club"
+    ],
+    "ingredient_names": [
+      "Iron Chisel",
+      "Wooden Club"
+    ]
+  },
+  {
+    "id": "moldemort",
+    "result_id": "moldemort",
+    "result_name": "Moldemort",
+    "ingredients": [
+      "blue_chilly_cheese",
+      "unholy_skull"
+    ],
+    "ingredient_names": [
+      "Blue Chilly Cheese",
+      "Unholy Skull"
+    ]
+  },
+  {
+    "id": "moldy_fungarium",
+    "result_id": "moldy_fungarium",
+    "result_name": "Moldy Fungarium",
+    "ingredients": [
+      "dusty_book",
+      "spore_print_scroll"
+    ],
+    "ingredient_names": [
+      "Dusty Book",
+      "Spore Print Scroll"
+    ]
+  },
+  {
+    "id": "moonlit_blade",
+    "result_id": "moonlit_blade",
+    "result_name": "Moonlit Blade",
+    "ingredients": [
+      "gleaming_kunai",
+      "whetstone"
+    ],
+    "ingredient_names": [
+      "Gleaming Kunai",
+      "Whetstone"
+    ]
+  },
+  {
+    "id": "mossfur_squirrel",
+    "result_id": "mossfur_squirrel",
+    "result_name": "Mossfur Squirrel",
+    "ingredients": [
+      "brown_rat",
+      "heartleaf"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Heartleaf"
+    ]
+  },
+  {
+    "id": "muck_rat",
+    "result_id": "muck_rat",
+    "result_name": "Muck Rat",
+    "ingredients": [
+      "brown_rat",
+      "brown_rat"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Brown Rat"
+    ]
+  },
+  {
+    "id": "mushrat",
+    "result_id": "mushrat",
+    "result_name": "Mushrat",
+    "ingredients": [
+      "mindcap",
+      "muck_rat"
+    ],
+    "ingredient_names": [
+      "Mindcap",
+      "Muck Rat"
+    ]
+  },
+  {
+    "id": "mystery_stew",
+    "result_id": "mystery_stew",
+    "result_name": "Mystery Stew",
+    "ingredients": [
+      "brown_rat",
+      "cauldron"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Cauldron"
+    ]
+  },
+  {
+    "id": "mystic_rat",
+    "result_id": "mystic_rat",
+    "result_name": "Mystic Rat",
+    "ingredients": [
+      "muck_rat",
+      "willow_wand"
+    ],
+    "ingredient_names": [
+      "Muck Rat",
+      "Willow Wand"
+    ]
+  },
+  {
+    "id": "neptune_s_wrath",
+    "result_id": "neptune_s_wrath",
+    "result_name": "Neptune's Wrath",
+    "ingredients": [
+      "fishing_harpoon",
+      "polyphemus_bane"
+    ],
+    "ingredient_names": [
+      "Fishing Harpoon",
+      "Polyphemus' Bane"
+    ]
+  },
+  {
+    "id": "nightsong_raven",
+    "result_id": "nightsong_raven",
+    "result_name": "Nightsong Raven",
+    "ingredients": [
+      "glittercall_magpie",
+      "werewolf_paw"
+    ],
+    "ingredient_names": [
+      "Glittercall Magpie",
+      "Werewolf Paw"
+    ]
+  },
+  {
+    "id": "nor_easter_hat",
+    "result_id": "nor_easter_hat",
+    "result_name": "Nor'easter Hat",
+    "ingredients": [
+      "seafoam_pipe",
+      "traveler_s_hat"
+    ],
+    "ingredient_names": [
+      "Seafoam Pipe",
+      "Traveler's Hat"
+    ]
+  },
+  {
+    "id": "oakblood_glaive",
+    "result_id": "oakblood_glaive",
+    "result_name": "Oakblood Glaive",
+    "ingredients": [
+      "bloodwood_spear",
+      "heartwood"
+    ],
+    "ingredient_names": [
+      "Bloodwood Spear",
+      "Heartwood"
+    ]
+  },
+  {
+    "id": "oakheart_sapling",
+    "result_id": "oakheart_sapling",
+    "result_name": "Oakheart Sapling",
+    "ingredients": [
+      "oakheart_sprout",
+      "water_potion",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Oakheart Sprout",
+      "Water Potion",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "oakheart_sprout",
+    "result_id": "oakheart_sprout",
+    "result_name": "Oakheart Sprout",
+    "ingredients": [
+      "oakheart_acorn",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Oakheart Acorn",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "oil_of_vitriol",
+    "result_id": "oil_of_vitriol",
+    "result_name": "Oil of Vitriol",
+    "ingredients": [
+      "brimstone_powder",
+      "placebo_potion"
+    ],
+    "ingredient_names": [
+      "Brimstone Powder",
+      "Placebo Potion"
+    ]
+  },
+  {
+    "id": "oilskin_slicker",
+    "result_id": "oilskin_slicker",
+    "result_name": "Oilskin Slicker",
+    "ingredients": [
+      "leather_armor",
+      "nor_easter_hat"
+    ],
+    "ingredient_names": [
+      "Leather Armor",
+      "Nor'easter Hat"
+    ]
+  },
+  {
+    "id": "partial_invisibility_cloak",
+    "result_id": "partial_invisibility_cloak",
+    "result_name": "Partial Invisibility Cloak",
+    "ingredients": [
+      "ethereal_cloak",
+      "ingobnito_mask",
+      "trusty_trench_coat"
+    ],
+    "ingredient_names": [
+      "Ethereal Cloak",
+      "Ingobnito Mask",
+      "Trusty Trench Coat"
+    ]
+  },
+  {
+    "id": "perpetual_stew",
+    "result_id": "perpetual_stew",
+    "result_name": "Perpetual Stew",
+    "ingredients": [
+      "butter",
+      "mystery_stew",
+      "spice"
+    ],
+    "ingredient_names": [
+      "Butter",
+      "Mystery Stew",
+      "Spice"
+    ]
+  },
+  {
+    "id": "phoenix_scroll",
+    "result_id": "phoenix_scroll",
+    "result_name": "Phoenix Scroll",
+    "ingredients": [
+      "phoenix_feather",
+      "spell_scroll"
+    ],
+    "ingredient_names": [
+      "Phoenix Feather",
+      "Spell Scroll"
+    ]
+  },
+  {
+    "id": "pinewhisper_thrush",
+    "result_id": "pinewhisper_thrush",
+    "result_name": "Pinewhisper Thrush",
+    "ingredients": [
+      "longing_begonia",
+      "viridian_warbler"
+    ],
+    "ingredient_names": [
+      "Longing Begonia",
+      "Viridian Warbler"
+    ]
+  },
+  {
+    "id": "placebo_potion",
+    "result_id": "placebo_potion",
+    "result_name": "Placebo Potion",
+    "ingredients": [
+      "finely_ground_gravel",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Finely Ground Gravel",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "plague_rat",
+    "result_id": "plague_rat",
+    "result_name": "Plague Rat",
+    "ingredients": [
+      "muck_rat",
+      "poison_potion"
+    ],
+    "ingredient_names": [
+      "Muck Rat",
+      "Poison Potion"
+    ]
+  },
+  {
+    "id": "platemail__1",
+    "result_id": "platemail",
+    "result_name": "Platemail",
+    "ingredients": [
+      "armor_kit",
+      "chainmail"
+    ],
+    "ingredient_names": [
+      "Armor Kit",
+      "Chainmail"
+    ]
+  },
+  {
+    "id": "platemail__2",
+    "result_id": "platemail",
+    "result_name": "Platemail",
+    "ingredients": [
+      "chainmail",
+      "skull_cup"
+    ],
+    "ingredient_names": [
+      "Chainmail",
+      "Skull Cup"
+    ]
+  },
+  {
+    "id": "pliers",
+    "result_id": "pliers",
+    "result_name": "Pliers",
+    "ingredients": [
+      "spring",
+      "wooden_sword"
+    ],
+    "ingredient_names": [
+      "Spring",
+      "Wooden Sword"
+    ]
+  },
+  {
+    "id": "poison_dagger",
+    "result_id": "poison_dagger",
+    "result_name": "Poison Dagger",
+    "ingredients": [
+      "dagger",
+      "poison_potion"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Poison Potion"
+    ]
+  },
+  {
+    "id": "poison_potion",
+    "result_id": "poison_potion",
+    "result_name": "Poison Potion",
+    "ingredients": [
+      "nightshade",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Nightshade",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "potion_of_botulinum",
+    "result_id": "potion_of_botulinum",
+    "result_name": "Potion of Botulinum",
+    "ingredients": [
+      "poison_potion",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Poison Potion",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "power_cluster",
+    "result_id": "power_cluster",
+    "result_name": "Power Cluster",
+    "ingredients": [
+      "spark",
+      "spark"
+    ],
+    "ingredient_names": [
+      "Spark",
+      "Spark"
+    ]
+  },
+  {
+    "id": "power_vacuum",
+    "result_id": "power_vacuum",
+    "result_name": "Power Vacuum",
+    "ingredients": [
+      "arcane_core",
+      "broom",
+      "superior_gear"
+    ],
+    "ingredient_names": [
+      "Arcane Core",
+      "Broom",
+      "Superior Gear"
+    ]
+  },
+  {
+    "id": "predator_scales",
+    "result_id": "predator_scales",
+    "result_name": "Predator Scales",
+    "ingredients": [
+      "scalemail",
+      "shadow_armor"
+    ],
+    "ingredient_names": [
+      "Scalemail",
+      "Shadow Armor"
+    ]
+  },
+  {
+    "id": "predator_teeth",
+    "result_id": "predator_teeth",
+    "result_name": "Predator Teeth",
+    "ingredients": [
+      "tusk",
+      "tusk"
+    ],
+    "ingredient_names": [
+      "Tusk",
+      "Tusk"
+    ]
+  },
+  {
+    "id": "premeditated_stinkbomb",
+    "result_id": "premeditated_stinkbomb",
+    "result_name": "Premeditated Stinkbomb",
+    "ingredients": [
+      "brimstone_powder",
+      "improvised_smokebomb"
+    ],
+    "ingredient_names": [
+      "Brimstone Powder",
+      "Improvised Smokebomb"
+    ]
+  },
+  {
+    "id": "prickly_potion",
+    "result_id": "prickly_potion",
+    "result_name": "Prickly Potion",
+    "ingredients": [
+      "cactus",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Cactus",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "pyrefly",
+    "result_id": "pyrefly",
+    "result_name": "Pyrefly",
+    "ingredients": [
+      "arcanefly",
+      "arcanefly"
+    ],
+    "ingredient_names": [
+      "Arcanefly",
+      "Arcanefly"
+    ]
+  },
+  {
+    "id": "quarterstaff",
+    "result_id": "quarterstaff",
+    "result_name": "Quarterstaff",
+    "ingredients": [
+      "sturdy_stick",
+      "sturdy_stick"
+    ],
+    "ingredient_names": [
+      "Sturdy Stick",
+      "Sturdy Stick"
+    ]
+  },
+  {
+    "id": "queen_bee",
+    "result_id": "queen_bee",
+    "result_name": "Queen Bee",
+    "ingredients": [
+      "champion_bee",
+      "champion_s_syrup"
+    ],
+    "ingredient_names": [
+      "Champion Bee",
+      "Champion's Syrup"
+    ]
+  },
+  {
+    "id": "quiver_of_speed",
+    "result_id": "quiver_of_speed",
+    "result_name": "Quiver of Speed",
+    "ingredients": [
+      "arrow_sheath",
+      "sniper_scope"
+    ],
+    "ingredient_names": [
+      "Arrow Sheath",
+      "Sniper Scope"
+    ]
+  },
+  {
+    "id": "ragnarok",
+    "result_id": "ragnarok",
+    "result_name": "Ragnarok",
+    "ingredients": [
+      "deathbringer",
+      "warbringer"
+    ],
+    "ingredient_names": [
+      "Deathbringer",
+      "Warbringer"
+    ]
+  },
+  {
+    "id": "rat_burglar",
+    "result_id": "rat_burglar",
+    "result_name": "Rat Burglar",
+    "ingredients": [
+      "ingobnito_mask",
+      "ratbone"
+    ],
+    "ingredient_names": [
+      "Ingobnito Mask",
+      "Ratbone"
+    ]
+  },
+  {
+    "id": "rat_lich",
+    "result_id": "rat_lich",
+    "result_name": "Rat Lich",
+    "ingredients": [
+      "mystic_rat",
+      "ratbone"
+    ],
+    "ingredient_names": [
+      "Mystic Rat",
+      "Ratbone"
+    ]
+  },
+  {
+    "id": "rat_romancer",
+    "result_id": "rat_romancer",
+    "result_name": "Rat Romancer",
+    "ingredients": [
+      "muck_rat",
+      "wild_rose"
+    ],
+    "ingredient_names": [
+      "Muck Rat",
+      "Wild Rose"
+    ]
+  },
+  {
+    "id": "ratatoskr",
+    "result_id": "ratatoskr",
+    "result_name": "Ratatoskr",
+    "ingredients": [
+      "jackalope",
+      "pinewhisper_thrush"
+    ],
+    "ingredient_names": [
+      "Jackalope",
+      "Pinewhisper Thrush"
+    ]
+  },
+  {
+    "id": "ratbone",
+    "result_id": "ratbone",
+    "result_name": "Ratbone",
+    "ingredients": [
+      "muck_rat",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Muck Rat",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "ratnaros",
+    "result_id": "ratnaros",
+    "result_name": "Ratnaros",
+    "ingredients": [
+      "lava_boulder",
+      "sorcerat"
+    ],
+    "ingredient_names": [
+      "Lava Boulder",
+      "Sorcerat"
+    ]
+  },
+  {
+    "id": "ratomelon",
+    "result_id": "ratomelon",
+    "result_name": "Ratomelon",
+    "ingredients": [
+      "muck_rat",
+      "watermelon"
+    ],
+    "ingredient_names": [
+      "Muck Rat",
+      "Watermelon"
+    ]
+  },
+  {
+    "id": "ratuman_the_white",
+    "result_id": "ratuman_the_white",
+    "result_name": "Ratuman the White",
+    "ingredients": [
+      "hag_s_hat",
+      "sorcerat"
+    ],
+    "ingredient_names": [
+      "Hag's Hat",
+      "Sorcerat"
+    ]
+  },
+  {
+    "id": "ratymandias",
+    "result_id": "ratymandias",
+    "result_name": "Ratymandias",
+    "ingredients": [
+      "aristorat",
+      "lucky_ratomelon"
+    ],
+    "ingredient_names": [
+      "Aristorat",
+      "Lucky Ratomelon"
+    ]
+  },
+  {
+    "id": "razor_bolt",
+    "result_id": "razor_bolt",
+    "result_name": "Razor Bolt",
+    "ingredients": [
+      "iron_bolt",
+      "iron_bolt"
+    ],
+    "ingredient_names": [
+      "Iron Bolt",
+      "Iron Bolt"
+    ]
+  },
+  {
+    "id": "reaper_s_judgment",
+    "result_id": "reaper_s_judgment",
+    "result_name": "Reaper's Judgment",
+    "ingredients": [
+      "soulharvester",
+      "spiderweb"
+    ],
+    "ingredient_names": [
+      "Soulharvester",
+      "Spiderweb"
+    ]
+  },
+  {
+    "id": "red_widow",
+    "result_id": "red_widow",
+    "result_name": "Red Widow",
+    "ingredients": [
+      "life_essence",
+      "nightshade"
+    ],
+    "ingredient_names": [
+      "Life Essence",
+      "Nightshade"
+    ]
+  },
+  {
+    "id": "reef_knot",
+    "result_id": "reef_knot",
+    "result_name": "Reef Knot",
+    "ingredients": [
+      "length_of_rope",
+      "length_of_rope"
+    ],
+    "ingredient_names": [
+      "Length of Rope",
+      "Length of Rope"
+    ]
+  },
+  {
+    "id": "regenerating_shield__1",
+    "result_id": "regenerating_shield",
+    "result_name": "Regenerating Shield",
+    "ingredients": [
+      "bolts",
+      "gear",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Bolts",
+      "Gear",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "regenerating_shield__2",
+    "result_id": "regenerating_shield",
+    "result_name": "Regenerating Shield",
+    "ingredients": [
+      "scrap_metal",
+      "scrap_metal",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Scrap Metal",
+      "Scrap Metal",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "regrowth_barrier",
+    "result_id": "regrowth_barrier",
+    "result_name": "Regrowth Barrier",
+    "ingredients": [
+      "arboreal_defender",
+      "crownwood"
+    ],
+    "ingredient_names": [
+      "Arboreal Defender",
+      "Crownwood"
+    ]
+  },
+  {
+    "id": "reinforced_shield",
+    "result_id": "reinforced_shield",
+    "result_name": "Reinforced Shield",
+    "ingredients": [
+      "heater_shield",
+      "iron_bar"
+    ],
+    "ingredient_names": [
+      "Heater Shield",
+      "Iron Bar"
+    ]
+  },
+  {
+    "id": "relative_safety_goggles",
+    "result_id": "relative_safety_goggles",
+    "result_name": "Relative Safety Goggles",
+    "ingredients": [
+      "amethyst",
+      "sash"
+    ],
+    "ingredient_names": [
+      "Amethyst",
+      "Sash"
+    ]
+  },
+  {
+    "id": "rhongomiant",
+    "result_id": "rhongomiant",
+    "result_name": "Rhongomiant",
+    "ingredients": [
+      "errant_lance",
+      "knight_s_sigil"
+    ],
+    "ingredient_names": [
+      "Errant Lance",
+      "Knight's Sigil"
+    ]
+  },
+  {
+    "id": "robo_rat_2_0__1",
+    "result_id": "robo_rat_2_0",
+    "result_name": "Robo Rat 2.0",
+    "ingredients": [
+      "brown_rat",
+      "clockwork"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Clockwork"
+    ]
+  },
+  {
+    "id": "robo_rat_2_0__2",
+    "result_id": "robo_rat_2_0",
+    "result_name": "Robo Rat 2.0",
+    "ingredients": [
+      "brown_rat",
+      "scrap_metal",
+      "spring"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Scrap Metal",
+      "Spring"
+    ]
+  },
+  {
+    "id": "rod_of_reclamation",
+    "result_id": "rod_of_reclamation",
+    "result_name": "Rod of Reclamation",
+    "ingredients": [
+      "rotcap",
+      "willow_wand"
+    ],
+    "ingredient_names": [
+      "Rotcap",
+      "Willow Wand"
+    ]
+  },
+  {
+    "id": "rolling_thunder_tablet",
+    "result_id": "rolling_thunder_tablet",
+    "result_name": "Rolling Thunder Tablet",
+    "ingredients": [
+      "chain_lightning_codex",
+      "thunderbolt"
+    ],
+    "ingredient_names": [
+      "Chain Lightning Codex",
+      "Thunderbolt"
+    ]
+  },
+  {
+    "id": "rootflare_flute",
+    "result_id": "rootflare_flute",
+    "result_name": "Rootflare Flute",
+    "ingredients": [
+      "heartleaf",
+      "wooden_fife"
+    ],
+    "ingredient_names": [
+      "Heartleaf",
+      "Wooden Fife"
+    ]
+  },
+  {
+    "id": "rotcap_cluster",
+    "result_id": "rotcap_cluster",
+    "result_name": "Rotcap Cluster",
+    "ingredients": [
+      "spore_print_scroll",
+      "toadstool_targe"
+    ],
+    "ingredient_names": [
+      "Spore Print Scroll",
+      "Toadstool Targe"
+    ]
+  },
+  {
+    "id": "rotcap_colony",
+    "result_id": "rotcap_colony",
+    "result_name": "Rotcap Colony",
+    "ingredients": [
+      "rotcap_cluster",
+      "sporeweaver_s_hat"
+    ],
+    "ingredient_names": [
+      "Rotcap Cluster",
+      "Sporeweaver's Hat"
+    ]
+  },
+  {
+    "id": "royal_seax",
+    "result_id": "royal_seax",
+    "result_name": "Royal Seax",
+    "ingredients": [
+      "dagger",
+      "life_essence"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Life Essence"
+    ]
+  },
+  {
+    "id": "rune_of_r_lyeh",
+    "result_id": "rune_of_r_lyeh",
+    "result_name": "Rune of R'lyeh",
+    "ingredients": [
+      "lost_symbol",
+      "lost_symbol",
+      "lost_symbol"
+    ],
+    "ingredient_names": [
+      "Lost Symbol",
+      "Lost Symbol",
+      "Lost Symbol"
+    ]
+  },
+  {
+    "id": "runed_scimitar",
+    "result_id": "runed_scimitar",
+    "result_name": "Runed Scimitar",
+    "ingredients": [
+      "engraved_was",
+      "glimmering_yatagan"
+    ],
+    "ingredient_names": [
+      "Engraved Was",
+      "Glimmering Yatagan"
+    ]
+  },
+  {
+    "id": "runesmith_goniometer",
+    "result_id": "runesmith_goniometer",
+    "result_name": "Runesmith Goniometer",
+    "ingredients": [
+      "crowbar",
+      "superior_bolts"
+    ],
+    "ingredient_names": [
+      "Crowbar",
+      "Superior Bolts"
+    ]
+  },
+  {
+    "id": "sand_golem",
+    "result_id": "sand_golem",
+    "result_name": "Sand Golem",
+    "ingredients": [
+      "sand_sprite",
+      "stone_golem"
+    ],
+    "ingredient_names": [
+      "Sand Sprite",
+      "Stone Golem"
+    ]
+  },
+  {
+    "id": "sapwood_javelin",
+    "result_id": "sapwood_javelin",
+    "result_name": "Sapwood Javelin",
+    "ingredients": [
+      "leafblade_skean",
+      "sapwood"
+    ],
+    "ingredient_names": [
+      "Leafblade Skean",
+      "Sapwood"
+    ]
+  },
+  {
+    "id": "scalemail",
+    "result_id": "scalemail",
+    "result_name": "Scalemail",
+    "ingredients": [
+      "armor_kit",
+      "leather_armor"
+    ],
+    "ingredient_names": [
+      "Armor Kit",
+      "Leather Armor"
+    ]
+  },
+  {
+    "id": "scarecrow",
+    "result_id": "scarecrow",
+    "result_name": "Scarecrow",
+    "ingredients": [
+      "broom",
+      "jack_o_lantern",
+      "wooden_stick"
+    ],
+    "ingredient_names": [
+      "Broom",
+      "Jack-o-Lantern",
+      "Wooden Stick"
+    ]
+  },
+  {
+    "id": "scorpionfly__1",
+    "result_id": "scorpionfly",
+    "result_name": "Scorpionfly",
+    "ingredients": [
+      "drakefly",
+      "drakefly"
+    ],
+    "ingredient_names": [
+      "Drakefly",
+      "Drakefly"
+    ]
+  },
+  {
+    "id": "scorpionfly__2",
+    "result_id": "scorpionfly",
+    "result_name": "Scorpionfly",
+    "ingredients": [
+      "drakefly",
+      "pyrefly",
+      "pyrefly"
+    ],
+    "ingredient_names": [
+      "Drakefly",
+      "Pyrefly",
+      "Pyrefly"
+    ]
+  },
+  {
+    "id": "scroll_of_air",
+    "result_id": "scroll_of_air",
+    "result_name": "Scroll of Air",
+    "ingredients": [
+      "prayer_bell",
+      "scroll_of_potential"
+    ],
+    "ingredient_names": [
+      "Prayer Bell",
+      "Scroll of Potential"
+    ]
+  },
+  {
+    "id": "scroll_of_blood",
+    "result_id": "scroll_of_blood",
+    "result_name": "Scroll of Blood",
+    "ingredients": [
+      "hooked_dagger",
+      "scroll_of_replenishment"
+    ],
+    "ingredient_names": [
+      "Hooked Dagger",
+      "Scroll of Replenishment"
+    ]
+  },
+  {
+    "id": "scroll_of_earth",
+    "result_id": "scroll_of_earth",
+    "result_name": "Scroll of Earth",
+    "ingredients": [
+      "rock",
+      "scroll_of_potential"
+    ],
+    "ingredient_names": [
+      "Rock",
+      "Scroll of Potential"
+    ]
+  },
+  {
+    "id": "scroll_of_fire",
+    "result_id": "scroll_of_fire",
+    "result_name": "Scroll of Fire",
+    "ingredients": [
+      "scroll_of_potential",
+      "torch"
+    ],
+    "ingredient_names": [
+      "Scroll of Potential",
+      "Torch"
+    ]
+  },
+  {
+    "id": "scroll_of_sharp_edges",
+    "result_id": "scroll_of_sharp_edges",
+    "result_name": "Scroll of Sharp Edges",
+    "ingredients": [
+      "axe_of_abraxas",
+      "scroll_of_blood"
+    ],
+    "ingredient_names": [
+      "Axe of Abraxas",
+      "Scroll of Blood"
+    ]
+  },
+  {
+    "id": "scroll_of_water",
+    "result_id": "scroll_of_water",
+    "result_name": "Scroll of Water",
+    "ingredients": [
+      "scroll_of_potential",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Scroll of Potential",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "seafarer_s_telescope",
+    "result_id": "seafarer_s_telescope",
+    "result_name": "Seafarer's Telescope",
+    "ingredients": [
+      "bosun_s_monocular",
+      "seafoam_pipe"
+    ],
+    "ingredient_names": [
+      "Bosun's Monocular",
+      "Seafoam Pipe"
+    ]
+  },
+  {
+    "id": "sentient_walkermelon",
+    "result_id": "sentient_walkermelon",
+    "result_name": "Sentient Walkermelon",
+    "ingredients": [
+      "armed_walkermelon",
+      "mindcap_colony"
+    ],
+    "ingredient_names": [
+      "Armed Walkermelon",
+      "Mindcap Colony"
+    ]
+  },
+  {
+    "id": "serpent_s_tongue",
+    "result_id": "serpent_s_tongue",
+    "result_name": "Serpent's Tongue",
+    "ingredients": [
+      "glimmering_yatagan",
+      "poison_potion"
+    ],
+    "ingredient_names": [
+      "Glimmering Yatagan",
+      "Poison Potion"
+    ]
+  },
+  {
+    "id": "shadow_armor",
+    "result_id": "shadow_armor",
+    "result_name": "Shadow Armor",
+    "ingredients": [
+      "leather_armor",
+      "snake_oil"
+    ],
+    "ingredient_names": [
+      "Leather Armor",
+      "Snake Oil"
+    ]
+  },
+  {
+    "id": "shifting_visage__1",
+    "result_id": "shifting_visage",
+    "result_name": "Shifting Visage",
+    "ingredients": [
+      "diamod_dust",
+      "reflective_facemask"
+    ],
+    "ingredient_names": [
+      "Diamod Dust",
+      "Reflective Facemask"
+    ]
+  },
+  {
+    "id": "shifting_visage__2",
+    "result_id": "shifting_visage",
+    "result_name": "Shifting Visage",
+    "ingredients": [
+      "diamond_dust",
+      "reflective_facemask"
+    ],
+    "ingredient_names": [
+      "Diamond Dust",
+      "Reflective Facemask"
+    ]
+  },
+  {
+    "id": "shoddy_handline",
+    "result_id": "shoddy_handline",
+    "result_name": "Shoddy Handline",
+    "ingredients": [
+      "dull_oyster_shucker",
+      "length_of_rope"
+    ],
+    "ingredient_names": [
+      "Dull Oyster Shucker",
+      "Length of Rope"
+    ]
+  },
+  {
+    "id": "shovel",
+    "result_id": "shovel",
+    "result_name": "Shovel",
+    "ingredients": [
+      "broom",
+      "broom"
+    ],
+    "ingredient_names": [
+      "Broom",
+      "Broom"
+    ]
+  },
+  {
+    "id": "silverbark_bow",
+    "result_id": "silverbark_bow",
+    "result_name": "Silverbark Bow",
+    "ingredients": [
+      "eagle_eye_amulet",
+      "hunter_s_bow"
+    ],
+    "ingredient_names": [
+      "Eagle Eye Amulet",
+      "Hunter's Bow"
+    ]
+  },
+  {
+    "id": "skullsmasher",
+    "result_id": "skullsmasher",
+    "result_name": "Skullsmasher",
+    "ingredients": [
+      "mallet",
+      "sledgehammer"
+    ],
+    "ingredient_names": [
+      "Mallet",
+      "Sledgehammer"
+    ]
+  },
+  {
+    "id": "slithering_lobster",
+    "result_id": "slithering_lobster",
+    "result_name": "Slithering Lobster",
+    "ingredients": [
+      "regular_old_lobster",
+      "three_eyed_crab"
+    ],
+    "ingredient_names": [
+      "Regular Old Lobster",
+      "Three Eyed Crab"
+    ]
+  },
+  {
+    "id": "snow_boulder",
+    "result_id": "snow_boulder",
+    "result_name": "Snow Boulder",
+    "ingredients": [
+      "snowball",
+      "snowball",
+      "snowball"
+    ],
+    "ingredient_names": [
+      "Snowball",
+      "Snowball",
+      "Snowball"
+    ]
+  },
+  {
+    "id": "sorcerat",
+    "result_id": "sorcerat",
+    "result_name": "Sorcerat",
+    "ingredients": [
+      "magic_essence",
+      "mystic_rat"
+    ],
+    "ingredient_names": [
+      "Magic Essence",
+      "Mystic Rat"
+    ]
+  },
+  {
+    "id": "soulharvester",
+    "result_id": "soulharvester",
+    "result_name": "Soulharvester",
+    "ingredients": [
+      "duskreaver",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Duskreaver",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "soulpiercer",
+    "result_id": "soulpiercer",
+    "result_name": "Soulpiercer",
+    "ingredients": [
+      "razor_bolt",
+      "unholy_skull"
+    ],
+    "ingredient_names": [
+      "Razor Bolt",
+      "Unholy Skull"
+    ]
+  },
+  {
+    "id": "soup_ladle",
+    "result_id": "soup_ladle",
+    "result_name": "Soup Ladle",
+    "ingredients": [
+      "wooden_club",
+      "wooden_spoon"
+    ],
+    "ingredient_names": [
+      "Wooden Club",
+      "Wooden Spoon"
+    ]
+  },
+  {
+    "id": "spice",
+    "result_id": "spice",
+    "result_name": "Spice",
+    "ingredients": [
+      "bloodthorn",
+      "dragonbreath_chili"
+    ],
+    "ingredient_names": [
+      "Bloodthorn",
+      "Dragonbreath Chili"
+    ]
+  },
+  {
+    "id": "spicy_sausage",
+    "result_id": "spicy_sausage",
+    "result_name": "Spicy Sausage",
+    "ingredients": [
+      "tender_sausage",
+      "torch"
+    ],
+    "ingredient_names": [
+      "Tender Sausage",
+      "Torch"
+    ]
+  },
+  {
+    "id": "spiked_shield",
+    "result_id": "spiked_shield",
+    "result_name": "Spiked Shield",
+    "ingredients": [
+      "tusk",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Tusk",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "spiked_sickle",
+    "result_id": "spiked_sickle",
+    "result_name": "Spiked Sickle",
+    "ingredients": [
+      "dagger",
+      "predator_teeth"
+    ],
+    "ingredient_names": [
+      "Dagger",
+      "Predator Teeth"
+    ]
+  },
+  {
+    "id": "spiked_whip",
+    "result_id": "spiked_whip",
+    "result_name": "Spiked Whip",
+    "ingredients": [
+      "bramblebat",
+      "thorned_crown"
+    ],
+    "ingredient_names": [
+      "Bramblebat",
+      "Thorned Crown"
+    ]
+  },
+  {
+    "id": "spinegrowth_breastplate__1",
+    "result_id": "spinegrowth_breastplate",
+    "result_name": "Spinegrowth Breastplate",
+    "ingredients": [
+      "armor_kit",
+      "platemail",
+      "thornwall"
+    ],
+    "ingredient_names": [
+      "Armor Kit",
+      "Platemail",
+      "Thornwall"
+    ]
+  },
+  {
+    "id": "spinegrowth_breastplate__2",
+    "result_id": "spinegrowth_breastplate",
+    "result_name": "Spinegrowth Breastplate",
+    "ingredients": [
+      "armor_kit",
+      "scalemail",
+      "thornwall"
+    ],
+    "ingredient_names": [
+      "Armor Kit",
+      "Scalemail",
+      "Thornwall"
+    ]
+  },
+  {
+    "id": "sporebat",
+    "result_id": "sporebat",
+    "result_name": "Sporebat",
+    "ingredients": [
+      "cave_bat",
+      "spore_essence"
+    ],
+    "ingredient_names": [
+      "Cave Bat",
+      "Spore Essence"
+    ]
+  },
+  {
+    "id": "sporeweaver_s_hat",
+    "result_id": "sporeweaver_s_hat",
+    "result_name": "Sporeweaver's Hat",
+    "ingredients": [
+      "hag_s_hat",
+      "rotcap"
+    ],
+    "ingredient_names": [
+      "Hag's Hat",
+      "Rotcap"
+    ]
+  },
+  {
+    "id": "squirming_bicorne",
+    "result_id": "squirming_bicorne",
+    "result_name": "Squirming Bicorne",
+    "ingredients": [
+      "captain_s_cap",
+      "writhing_tentacle"
+    ],
+    "ingredient_names": [
+      "Captain's Cap",
+      "Writhing Tentacle"
+    ]
+  },
+  {
+    "id": "staff_of_infestation",
+    "result_id": "staff_of_infestation",
+    "result_name": "Staff of Infestation",
+    "ingredients": [
+      "fungus_sprite",
+      "rod_of_reclamation"
+    ],
+    "ingredient_names": [
+      "Fungus Sprite",
+      "Rod of Reclamation"
+    ]
+  },
+  {
+    "id": "staff_of_wisdom",
+    "result_id": "staff_of_wisdom",
+    "result_name": "Staff of Wisdom",
+    "ingredients": [
+      "magic_essence",
+      "willow_wand"
+    ],
+    "ingredient_names": [
+      "Magic Essence",
+      "Willow Wand"
+    ]
+  },
+  {
+    "id": "stalker_s_shiv",
+    "result_id": "stalker_s_shiv",
+    "result_name": "Stalker's Shiv",
+    "ingredients": [
+      "dragonflower",
+      "elven_blade"
+    ],
+    "ingredient_names": [
+      "Dragonflower",
+      "Elven Blade"
+    ]
+  },
+  {
+    "id": "starlight_potion",
+    "result_id": "starlight_potion",
+    "result_name": "Starlight Potion",
+    "ingredients": [
+      "mana_potion",
+      "starbloom",
+      "starbloom"
+    ],
+    "ingredient_names": [
+      "Mana Potion",
+      "Starbloom",
+      "Starbloom"
+    ]
+  },
+  {
+    "id": "starwing",
+    "result_id": "starwing",
+    "result_name": "Starwing",
+    "ingredients": [
+      "amethyst_dancer",
+      "ruby_admiral",
+      "sapphire_morpho"
+    ],
+    "ingredient_names": [
+      "Amethyst Dancer",
+      "Ruby Admiral",
+      "Sapphire Morpho"
+    ]
+  },
+  {
+    "id": "steel_bar",
+    "result_id": "steel_bar",
+    "result_name": "Steel Bar",
+    "ingredients": [
+      "iron_bar",
+      "iron_bar"
+    ],
+    "ingredient_names": [
+      "Iron Bar",
+      "Iron Bar"
+    ]
+  },
+  {
+    "id": "steel_forge_hammer",
+    "result_id": "steel_forge_hammer",
+    "result_name": "Steel Forge Hammer",
+    "ingredients": [
+      "iron_forge_hammer",
+      "iron_ore",
+      "lumps_of_coal"
+    ],
+    "ingredient_names": [
+      "Iron Forge Hammer",
+      "Iron Ore",
+      "Lumps of Coal"
+    ]
+  },
+  {
+    "id": "steel_pickaxe",
+    "result_id": "steel_pickaxe",
+    "result_name": "Steel Pickaxe",
+    "ingredients": [
+      "iron_ore",
+      "lumps_of_coal",
+      "mining_pick"
+    ],
+    "ingredient_names": [
+      "Iron Ore",
+      "Lumps of Coal",
+      "Mining Pick"
+    ]
+  },
+  {
+    "id": "sticky_dart",
+    "result_id": "sticky_dart",
+    "result_name": "Sticky Dart",
+    "ingredients": [
+      "lockpick_dart",
+      "sticky_stuff"
+    ],
+    "ingredient_names": [
+      "Lockpick Dart",
+      "Sticky Stuff"
+    ]
+  },
+  {
+    "id": "stingtrap",
+    "result_id": "stingtrap",
+    "result_name": "Stingtrap",
+    "ingredients": [
+      "bite_trap",
+      "thorned_crown"
+    ],
+    "ingredient_names": [
+      "Bite Trap",
+      "Thorned Crown"
+    ]
+  },
+  {
+    "id": "stone_golem",
+    "result_id": "stone_golem",
+    "result_name": "Stone Golem",
+    "ingredients": [
+      "boulder",
+      "boulder"
+    ],
+    "ingredient_names": [
+      "Boulder",
+      "Boulder"
+    ]
+  },
+  {
+    "id": "stormbound_tranquility",
+    "result_id": "stormbound_tranquility",
+    "result_name": "Stormbound Tranquility",
+    "ingredients": [
+      "bronze_bar",
+      "charged_tesseract",
+      "power_cluster"
+    ],
+    "ingredient_names": [
+      "Bronze Bar",
+      "Charged Tesseract",
+      "Power Cluster"
+    ]
+  },
+  {
+    "id": "stormbreaker_armor",
+    "result_id": "stormbreaker_armor",
+    "result_name": "Stormbreaker Armor",
+    "ingredients": [
+      "galvanic_armor",
+      "thunderbolt"
+    ],
+    "ingredient_names": [
+      "Galvanic Armor",
+      "Thunderbolt"
+    ]
+  },
+  {
+    "id": "stormcloud_staff",
+    "result_id": "stormcloud_staff",
+    "result_name": "Stormcloud Staff",
+    "ingredients": [
+      "electrostatic_scroll",
+      "lightning_rod"
+    ],
+    "ingredient_names": [
+      "Electrostatic Scroll",
+      "Lightning Rod"
+    ]
+  },
+  {
+    "id": "stormstrike_gavel",
+    "result_id": "stormstrike_gavel",
+    "result_name": "Stormstrike Gavel",
+    "ingredients": [
+      "mallet",
+      "power_cluster"
+    ],
+    "ingredient_names": [
+      "Mallet",
+      "Power Cluster"
+    ]
+  },
+  {
+    "id": "strong_antivenom",
+    "result_id": "strong_antivenom",
+    "result_name": "Strong Antivenom",
+    "ingredients": [
+      "antivenom",
+      "health_potion"
+    ],
+    "ingredient_names": [
+      "Antivenom",
+      "Health Potion"
+    ]
+  },
+  {
+    "id": "strong_health_potion",
+    "result_id": "strong_health_potion",
+    "result_name": "Strong Health Potion",
+    "ingredients": [
+      "health_potion",
+      "longing_begonia"
+    ],
+    "ingredient_names": [
+      "Health Potion",
+      "Longing Begonia"
+    ]
+  },
+  {
+    "id": "stunbreaker_shield",
+    "result_id": "stunbreaker_shield",
+    "result_name": "Stunbreaker Shield",
+    "ingredients": [
+      "skull_cap",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Skull Cap",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "sturdy_fly_gaff",
+    "result_id": "sturdy_fly_gaff",
+    "result_name": "Sturdy Fly Gaff",
+    "ingredients": [
+      "flotsam",
+      "shoddy_handline"
+    ],
+    "ingredient_names": [
+      "Flotsam",
+      "Shoddy Handline"
+    ]
+  },
+  {
+    "id": "sturdy_targe",
+    "result_id": "sturdy_targe",
+    "result_name": "Sturdy Targe",
+    "ingredients": [
+      "wooden_buckler",
+      "wooden_buckler"
+    ],
+    "ingredient_names": [
+      "Wooden Buckler",
+      "Wooden Buckler"
+    ]
+  },
+  {
+    "id": "subtle_distractor_shield",
+    "result_id": "subtle_distractor_shield",
+    "result_name": "Subtle Distractor Shield",
+    "ingredients": [
+      "noxious_red_mush",
+      "sticky_stuff",
+      "stunbreaker_shield"
+    ],
+    "ingredient_names": [
+      "Noxious Red Mush",
+      "Sticky Stuff",
+      "Stunbreaker Shield"
+    ]
+  },
+  {
+    "id": "succulent_cheese",
+    "result_id": "succulent_cheese",
+    "result_name": "Succulent Cheese",
+    "ingredients": [
+      "cheese",
+      "succulent"
+    ],
+    "ingredient_names": [
+      "Cheese",
+      "Succulent"
+    ]
+  },
+  {
+    "id": "sun_scarab__1",
+    "result_id": "sun_scarab",
+    "result_name": "Sun Scarab",
+    "ingredients": [
+      "gold_scarab",
+      "life_essence"
+    ],
+    "ingredient_names": [
+      "Gold Scarab",
+      "Life Essence"
+    ]
+  },
+  {
+    "id": "sun_scarab__2",
+    "result_id": "sun_scarab",
+    "result_name": "Sun Scarab",
+    "ingredients": [
+      "gold_scarab",
+      "magic_essence"
+    ],
+    "ingredient_names": [
+      "Gold Scarab",
+      "Magic Essence"
+    ]
+  },
+  {
+    "id": "superior_bolts__1",
+    "result_id": "superior_bolts",
+    "result_name": "Superior Bolts",
+    "ingredients": [
+      "bolts",
+      "bolts"
+    ],
+    "ingredient_names": [
+      "Bolts",
+      "Bolts"
+    ]
+  },
+  {
+    "id": "superior_bolts__2",
+    "result_id": "superior_bolts",
+    "result_name": "Superior Bolts",
+    "ingredients": [
+      "steel_bolts",
+      "steel_bolts"
+    ],
+    "ingredient_names": [
+      "Steel Bolts",
+      "Steel Bolts"
+    ]
+  },
+  {
+    "id": "superior_gear",
+    "result_id": "superior_gear",
+    "result_name": "Superior Gear",
+    "ingredients": [
+      "gear",
+      "gear"
+    ],
+    "ingredient_names": [
+      "Gear",
+      "Gear"
+    ]
+  },
+  {
+    "id": "superior_spring",
+    "result_id": "superior_spring",
+    "result_name": "Superior Spring",
+    "ingredients": [
+      "spring",
+      "spring"
+    ],
+    "ingredient_names": [
+      "Spring",
+      "Spring"
+    ]
+  },
+  {
+    "id": "tactical_blowgun",
+    "result_id": "tactical_blowgun",
+    "result_name": "Tactical Blowgun",
+    "ingredients": [
+      "coconut",
+      "simple_blowgun"
+    ],
+    "ingredient_names": [
+      "Coconut",
+      "Simple Blowgun"
+    ]
+  },
+  {
+    "id": "tainted_soulstone",
+    "result_id": "tainted_soulstone",
+    "result_name": "Tainted Soulstone",
+    "ingredients": [
+      "fly_agaric",
+      "magic_essence"
+    ],
+    "ingredient_names": [
+      "Fly Agaric",
+      "Magic Essence"
+    ]
+  },
+  {
+    "id": "tempered_ritual_staff",
+    "result_id": "tempered_ritual_staff",
+    "result_name": "Tempered Ritual Staff",
+    "ingredients": [
+      "ceremonial_lathi",
+      "scroll_of_fire"
+    ],
+    "ingredient_names": [
+      "Ceremonial Lathi",
+      "Scroll of Fire"
+    ]
+  },
+  {
+    "id": "tenacity_potion",
+    "result_id": "tenacity_potion",
+    "result_name": "Tenacity Potion",
+    "ingredients": [
+      "apple",
+      "endurance_potion"
+    ],
+    "ingredient_names": [
+      "Apple",
+      "Endurance Potion"
+    ]
+  },
+  {
+    "id": "the_voidcaller",
+    "result_id": "the_voidcaller",
+    "result_name": "The Voidcaller",
+    "ingredients": [
+      "whispering_conch",
+      "writhing_tentacle",
+      "writhing_tentacle",
+      "writhing_tentacle"
+    ],
+    "ingredient_names": [
+      "Whispering Conch",
+      "Writhing Tentacle",
+      "Writhing Tentacle",
+      "Writhing Tentacle"
+    ]
+  },
+  {
+    "id": "thorned_crown__1",
+    "result_id": "thorned_crown",
+    "result_name": "Thorned Crown",
+    "ingredients": [
+      "bloodthorn",
+      "briarthorn"
+    ],
+    "ingredient_names": [
+      "Bloodthorn",
+      "Briarthorn"
+    ]
+  },
+  {
+    "id": "thorned_crown__2",
+    "result_id": "thorned_crown",
+    "result_name": "Thorned Crown",
+    "ingredients": [
+      "briarthorn",
+      "spiked_shield"
+    ],
+    "ingredient_names": [
+      "Briarthorn",
+      "Spiked Shield"
+    ]
+  },
+  {
+    "id": "thornwall",
+    "result_id": "thornwall",
+    "result_name": "Thornwall",
+    "ingredients": [
+      "cactrio",
+      "spiked_shield"
+    ],
+    "ingredient_names": [
+      "Cactrio",
+      "Spiked Shield"
+    ]
+  },
+  {
+    "id": "thunder_sword",
+    "result_id": "thunder_sword",
+    "result_name": "Thunder Sword",
+    "ingredients": [
+      "iron_sword",
+      "voltaic_shiv"
+    ],
+    "ingredient_names": [
+      "Iron Sword",
+      "Voltaic Shiv"
+    ]
+  },
+  {
+    "id": "thunderstorm_spear",
+    "result_id": "thunderstorm_spear",
+    "result_name": "Thunderstorm Spear",
+    "ingredients": [
+      "stormcloud_staff",
+      "thunder_sword"
+    ],
+    "ingredient_names": [
+      "Stormcloud Staff",
+      "Thunder Sword"
+    ]
+  },
+  {
+    "id": "titanwood_repeater",
+    "result_id": "titanwood_repeater",
+    "result_name": "Titanwood Repeater",
+    "ingredients": [
+      "autotrigger",
+      "ironwood_boltcaster"
+    ],
+    "ingredient_names": [
+      "Autotrigger",
+      "Ironwood Boltcaster"
+    ]
+  },
+  {
+    "id": "toadstool_targe",
+    "result_id": "toadstool_targe",
+    "result_name": "Toadstool Targe",
+    "ingredients": [
+      "rotcap",
+      "sturdy_targe"
+    ],
+    "ingredient_names": [
+      "Rotcap",
+      "Sturdy Targe"
+    ]
+  },
+  {
+    "id": "tonfas",
+    "result_id": "tonfas",
+    "result_name": "Tonfas",
+    "ingredients": [
+      "sturdy_stick",
+      "wooden_club"
+    ],
+    "ingredient_names": [
+      "Sturdy Stick",
+      "Wooden Club"
+    ]
+  },
+  {
+    "id": "toxic_bolt",
+    "result_id": "toxic_bolt",
+    "result_name": "Toxic Bolt",
+    "ingredients": [
+      "nightshade",
+      "razor_bolt"
+    ],
+    "ingredient_names": [
+      "Nightshade",
+      "Razor Bolt"
+    ]
+  },
+  {
+    "id": "trangoblizer_dart",
+    "result_id": "trangoblizer_dart",
+    "result_name": "Trangoblizer Dart",
+    "ingredients": [
+      "pleasant_green_paste",
+      "sticky_dart"
+    ],
+    "ingredient_names": [
+      "Pleasant Green Paste",
+      "Sticky Dart"
+    ]
+  },
+  {
+    "id": "trusty_trench_coat",
+    "result_id": "trusty_trench_coat",
+    "result_name": "Trusty Trench Coat",
+    "ingredients": [
+      "leather_cloak",
+      "pleasant_green_paste"
+    ],
+    "ingredient_names": [
+      "Leather Cloak",
+      "Pleasant Green Paste"
+    ]
+  },
+  {
+    "id": "twinmaw__1",
+    "result_id": "twinmaw",
+    "result_name": "Twinmaw",
+    "ingredients": [
+      "double_ender",
+      "fanged_axe"
+    ],
+    "ingredient_names": [
+      "Double-ender",
+      "Fanged Axe"
+    ]
+  },
+  {
+    "id": "twinmaw__2",
+    "result_id": "twinmaw",
+    "result_name": "Twinmaw",
+    "ingredients": [
+      "fanged_blade",
+      "fanged_blade"
+    ],
+    "ingredient_names": [
+      "Fanged Blade",
+      "Fanged Blade"
+    ]
+  },
+  {
+    "id": "unbreakable_wall",
+    "result_id": "unbreakable_wall",
+    "result_name": "Unbreakable Wall",
+    "ingredients": [
+      "defender_s_shield",
+      "knight_s_aegis"
+    ],
+    "ingredient_names": [
+      "Defender's Shield",
+      "Knight's Aegis"
+    ]
+  },
+  {
+    "id": "unholy_skull",
+    "result_id": "unholy_skull",
+    "result_name": "Unholy Skull",
+    "ingredients": [
+      "death_essence",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Death Essence",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "unholy_sword",
+    "result_id": "unholy_sword",
+    "result_name": "Unholy Sword",
+    "ingredients": [
+      "fine_sword",
+      "unholy_skull"
+    ],
+    "ingredient_names": [
+      "Fine Sword",
+      "Unholy Skull"
+    ]
+  },
+  {
+    "id": "unsafe_safe_cracker",
+    "result_id": "unsafe_safe_cracker",
+    "result_name": "Unsafe Safe Cracker",
+    "ingredients": [
+      "bolt_cutter",
+      "spiked_shield",
+      "weathered_skull"
+    ],
+    "ingredient_names": [
+      "Bolt Cutter",
+      "Spiked Shield",
+      "Weathered Skull"
+    ]
+  },
+  {
+    "id": "vampire_bat",
+    "result_id": "vampire_bat",
+    "result_name": "Vampire Bat",
+    "ingredients": [
+      "bat",
+      "life_essence"
+    ],
+    "ingredient_names": [
+      "Bat",
+      "Life Essence"
+    ]
+  },
+  {
+    "id": "vampire_s_scepter",
+    "result_id": "vampire_s_scepter",
+    "result_name": "Vampire's Scepter",
+    "ingredients": [
+      "amethyst_pendant",
+      "staff_of_wisdom"
+    ],
+    "ingredient_names": [
+      "Amethyst Pendant",
+      "Staff of Wisdom"
+    ]
+  },
+  {
+    "id": "vanguard_belt",
+    "result_id": "vanguard_belt",
+    "result_name": "Vanguard Belt",
+    "ingredients": [
+      "armor_kit",
+      "leather_belt"
+    ],
+    "ingredient_names": [
+      "Armor Kit",
+      "Leather Belt"
+    ]
+  },
+  {
+    "id": "viperskin_strap",
+    "result_id": "viperskin_strap",
+    "result_name": "Viperskin Strap",
+    "ingredients": [
+      "leather_belt",
+      "snake_oil"
+    ],
+    "ingredient_names": [
+      "Leather Belt",
+      "Snake Oil"
+    ]
+  },
+  {
+    "id": "viridian_warbler",
+    "result_id": "viridian_warbler",
+    "result_name": "Viridian Warbler",
+    "ingredients": [
+      "goldcrest",
+      "lucky_clover"
+    ],
+    "ingredient_names": [
+      "Goldcrest",
+      "Lucky Clover"
+    ]
+  },
+  {
+    "id": "vitri_oil_vault_drill",
+    "result_id": "vitri_oil_vault_drill",
+    "result_name": "Vitri-Oil Vault Drill",
+    "ingredients": [
+      "oil_of_vitriol",
+      "unsafe_safe_cracker"
+    ],
+    "ingredient_names": [
+      "Oil of Vitriol",
+      "Unsafe Safe Cracker"
+    ]
+  },
+  {
+    "id": "voltaic_shiv",
+    "result_id": "voltaic_shiv",
+    "result_name": "Voltaic Shiv",
+    "ingredients": [
+      "elemental_whetstone",
+      "thunderfork"
+    ],
+    "ingredient_names": [
+      "Elemental Whetstone",
+      "Thunderfork"
+    ]
+  },
+  {
+    "id": "walkermelon",
+    "result_id": "walkermelon",
+    "result_name": "Walkermelon",
+    "ingredients": [
+      "fleshcap",
+      "watermelon"
+    ],
+    "ingredient_names": [
+      "Fleshcap",
+      "Watermelon"
+    ]
+  },
+  {
+    "id": "warbringer",
+    "result_id": "warbringer",
+    "result_name": "Warbringer",
+    "ingredients": [
+      "fury_edge",
+      "ironhowl"
+    ],
+    "ingredient_names": [
+      "Fury Edge",
+      "Ironhowl"
+    ]
+  },
+  {
+    "id": "weightless_stone",
+    "result_id": "weightless_stone",
+    "result_name": "Weightless Stone",
+    "ingredients": [
+      "scroll_of_air",
+      "scroll_of_earth"
+    ],
+    "ingredient_names": [
+      "Scroll of Air",
+      "Scroll of Earth"
+    ]
+  },
+  {
+    "id": "welding_torch",
+    "result_id": "welding_torch",
+    "result_name": "Welding Torch",
+    "ingredients": [
+      "infernal_cog",
+      "runesmith_goniometer"
+    ],
+    "ingredient_names": [
+      "Infernal Cog",
+      "Runesmith Goniometer"
+    ]
+  },
+  {
+    "id": "whirling_nunchucks",
+    "result_id": "whirling_nunchucks",
+    "result_name": "Whirling Nunchucks",
+    "ingredients": [
+      "scroll_of_air",
+      "tonfas"
+    ],
+    "ingredient_names": [
+      "Scroll of Air",
+      "Tonfas"
+    ]
+  },
+  {
+    "id": "wicked_stick",
+    "result_id": "wicked_stick",
+    "result_name": "Wicked Stick",
+    "ingredients": [
+      "starbloom",
+      "wooden_stick"
+    ],
+    "ingredient_names": [
+      "Starbloom",
+      "Wooden Stick"
+    ]
+  },
+  {
+    "id": "wild_magic_scroll",
+    "result_id": "wild_magic_scroll",
+    "result_name": "Wild Magic Scroll",
+    "ingredients": [
+      "arcane_scroll",
+      "frost_scroll",
+      "phoenix_scroll"
+    ],
+    "ingredient_names": [
+      "Arcane Scroll",
+      "Frost Scroll",
+      "Phoenix Scroll"
+    ]
+  },
+  {
+    "id": "wilderness_potion",
+    "result_id": "wilderness_potion",
+    "result_name": "Wilderness Potion",
+    "ingredients": [
+      "dragonleaf",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Dragonleaf",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "wildflower_symphony",
+    "result_id": "wildflower_symphony",
+    "result_name": "Wildflower Symphony",
+    "ingredients": [
+      "beautiful_bouquet",
+      "buzzing_bouquet"
+    ],
+    "ingredient_names": [
+      "Beautiful Bouquet",
+      "Buzzing Bouquet"
+    ]
+  },
+  {
+    "id": "willow_wand",
+    "result_id": "willow_wand",
+    "result_name": "Willow Wand",
+    "ingredients": [
+      "wooden_stick",
+      "wooden_stick"
+    ],
+    "ingredient_names": [
+      "Wooden Stick",
+      "Wooden Stick"
+    ]
+  },
+  {
+    "id": "wizard_robe__1",
+    "result_id": "wizard_robe",
+    "result_name": "Wizard Robe",
+    "ingredients": [
+      "hooded_cowl",
+      "night_dahlia"
+    ],
+    "ingredient_names": [
+      "Hooded Cowl",
+      "Night Dahlia"
+    ]
+  },
+  {
+    "id": "wizard_robe__2",
+    "result_id": "wizard_robe",
+    "result_name": "Wizard Robe",
+    "ingredients": [
+      "leather_cloak",
+      "traveler_s_hat"
+    ],
+    "ingredient_names": [
+      "Leather Cloak",
+      "Traveler's Hat"
+    ]
+  },
+  {
+    "id": "wolfstrike",
+    "result_id": "wolfstrike",
+    "result_name": "Wolfstrike",
+    "ingredients": [
+      "bonesaw",
+      "rusty_sword"
+    ],
+    "ingredient_names": [
+      "Bonesaw",
+      "Rusty Sword"
+    ]
+  },
+  {
+    "id": "worker_bee",
+    "result_id": "worker_bee",
+    "result_name": "Worker Bee",
+    "ingredients": [
+      "honey_bee",
+      "manuka_honey"
+    ],
+    "ingredient_names": [
+      "Honey Bee",
+      "Manuka Honey"
+    ]
+  },
+  {
+    "id": "world_s_end",
+    "result_id": "world_s_end",
+    "result_name": "World's End",
+    "ingredients": [
+      "doombringer",
+      "warbringer"
+    ],
+    "ingredient_names": [
+      "Doombringer",
+      "Warbringer"
+    ]
+  },
+  {
+    "id": "wrath_potion",
+    "result_id": "wrath_potion",
+    "result_name": "Wrath Potion",
+    "ingredients": [
+      "tenacity_potion",
+      "tender_sausage"
+    ],
+    "ingredient_names": [
+      "Tenacity Potion",
+      "Tender Sausage"
+    ]
+  },
+  {
+    "id": "young_oakheart",
+    "result_id": "young_oakheart",
+    "result_name": "Young Oakheart",
+    "ingredients": [
+      "oakheart_sapling",
+      "water_potion",
+      "water_potion"
+    ],
+    "ingredient_names": [
+      "Oakheart Sapling",
+      "Water Potion",
+      "Water Potion"
+    ]
+  },
+  {
+    "id": "zap_rat",
+    "result_id": "zap_rat",
+    "result_name": "Zap Rat",
+    "ingredients": [
+      "brown_rat",
+      "spark"
+    ],
+    "ingredient_names": [
+      "Brown Rat",
+      "Spark"
+    ]
+  },
+  {
+    "id": "zenpanzee",
+    "result_id": "zenpanzee",
+    "result_name": "Zenpanzee",
+    "ingredients": [
+      "coconut",
+      "martial_monkey"
+    ],
+    "ingredient_names": [
+      "Coconut",
+      "Martial Monkey"
+    ]
+  },
+  {
+    "id": "zephyr_s_edge",
+    "result_id": "zephyr_s_edge",
+    "result_name": "Zephyr's Edge",
+    "ingredients": [
+      "moonlit_blade",
+      "refined_jade",
+      "refined_jade"
+    ],
+    "ingredient_names": [
+      "Moonlit Blade",
+      "Refined Jade",
+      "Refined Jade"
+    ]
+  }
+]
