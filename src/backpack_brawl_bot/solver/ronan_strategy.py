@@ -165,7 +165,6 @@ _JUNK_ITEMS = (
     "mars flytrap",
     "nightshade",
     "sausage",
-    "skull cap",
     "brain",
     "branch",
     "feather",
