@@ -311,7 +311,10 @@ def _handle_unknown_screen(
                 return f"ocr_tap:{b.text}", False, texts
 
     # 3. Launcher / Off-app / Play Games Sidekick recovery
-    if "sidekick" in joined or "play games" in joined:
+    if any(
+        kw in joined
+        for kw in ("sidekick", "play games", "achievements", "see quest", "streaks", "prodigy")
+    ):
         h_sk, w_sk = frame.shape[:2]
         ctrl.click(int(w_sk * 0.93), int(h_sk * 0.032))
         return "dismiss_sidekick", False, texts
