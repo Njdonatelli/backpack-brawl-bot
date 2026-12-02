@@ -339,12 +339,13 @@ def score_ronan_offer(
     ):
         score -= 16.0
         reasons.append("late_small_craft_clutter(-16)")
-    # Avoid low-tier stamina-hog starter weapons once we already have 2+ weapons (R3+) or past R5.
-    if any(k in low for k in ("training blade", "wooden sword", "wooden club", "broom")) and (
-        round_num >= 6 or (round_num >= 3 and weapons_count >= 2)
-    ):
-        score -= 20.0
-        reasons.append("late_starter_weapon(-20)")
+    # Hard-reject low-tier stamina-hog starter weapons past R5 (and penalize duplicates at R3+ when wpn>=2).
+    if any(k in low for k in ("training blade", "wooden sword", "wooden club", "broom")):
+        if round_num >= 6:
+            return -20.0, f"{label} ({cost}g): hard_reject_late_starter_weapon(-20)"
+        if round_num >= 3 and weapons_count >= 2:
+            score -= 20.0
+            reasons.append("late_starter_weapon(-20)")
     if round_num >= 8 and rarity == "common" and "dagger" in low:
         return -20.0, f"{label} ({cost}g): hard_reject_late_common_dagger(-20)"
 

@@ -211,7 +211,7 @@ class BagOpsMixin:
             if hasattr(self._recognizer, "detect_occupied_cells")
             else before_occ
         )
-        ok = dst_unlocked and 10 <= new_cnt <= 48 and new_cnt >= old_cnt - 1 and after_occ >= before_occ - 1
+        ok = dst_unlocked and 10 <= new_cnt <= 54 and new_cnt >= old_cnt - 1 and after_occ >= before_occ - 1
         executed_ops.append(
             {
                 "kind": "reconfig_bag",

@@ -352,7 +352,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             and len(observed.grid.unlocked_mask[2]) > 4
             and observed.grid.unlocked_mask[2][4]
         )
-        use_live_mask = self._settle_delay_s > 0 and 10 <= obs_cnt <= 48 and anchor_ok
+        use_live_mask = self._settle_delay_s > 0 and 10 <= obs_cnt <= 54 and anchor_ok
         if use_live_mask:
             union_mask = [[False] * cols for _ in range(rows)]
             for r in range(obs_rows):
@@ -372,8 +372,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             else None
         )
         observed_grid = observed.grid
+        # Only run legacy template BoardItemRecognizer in offline/dry-run tests: on live runs it
+        # falsely matches Leather Armor/Banana/Shields as phantom wooden_sword/fanged_axe, inflating
+        # weapons_tracked to 4-5 and locking Ronan out of real carry weapons.
         if (
-            frame is not None
+            self._settle_delay_s <= 0
+            and frame is not None
             and occ
             and self._board_matcher is not None
             and self._board_matcher.sprite_count > 0
