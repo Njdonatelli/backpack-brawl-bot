@@ -11,6 +11,7 @@ from backpack_brawl_bot.automation.actions import (
     _cell_center,
     _find_storage_item_blobs,
     _has_contiguous_pocket,
+    _is_dimmed_modal_open,
     _is_storage_drawer_open,
 )
 from backpack_brawl_bot.models.schemas import Coord, ItemDef
@@ -460,3 +461,14 @@ def test_bag_candidate_targets_rejects_2x2_bag_when_only_1x2_strips_remain() -> 
     assert _bag_min_dims("Fanny Pack") == (1, 2)
     assert _bag_min_dims("Stamina Sack") == (1, 2)
     assert _bag_min_dims("Pouch") == (1, 1)
+
+
+def test_dimmed_modal_detector_distinguishes_recipe_overlay_from_normal_shop() -> None:
+    normal_shop = np.full((1600, 720, 3), 138, dtype=np.uint8)
+    assert _is_dimmed_modal_open(normal_shop) is False
+
+    dimmed_modal = np.full((1600, 720, 3), 34, dtype=np.uint8)
+    assert _is_dimmed_modal_open(dimmed_modal) is True
+
+    blank_frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    assert _is_dimmed_modal_open(blank_frame) is False

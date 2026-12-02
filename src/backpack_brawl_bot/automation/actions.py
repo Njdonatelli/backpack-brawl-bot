@@ -219,7 +219,7 @@ def _find_storage_item_blobs(
     n_bag, bag_labels, bag_stats, _ = cv2.connectedComponentsWithStats(bag_fg)
     blobs: list[dict[str, Any]] = []
     bag_boxes: list[tuple[int, int, int, int]] = []
-    bag_min_area = int(cell_h * cell_h * 1.35)
+    bag_min_area = int(cell_h * cell_h * 0.82)
     for b_idx in range(1, n_bag):
         b_area = int(bag_stats[b_idx, cv2.CC_STAT_AREA])
         if b_area < bag_min_area:
@@ -228,11 +228,16 @@ def _find_storage_item_blobs(
         by = int(bag_stats[b_idx, cv2.CC_STAT_TOP]) + y0
         bw = int(bag_stats[b_idx, cv2.CC_STAT_WIDTH])
         bh = int(bag_stats[b_idx, cv2.CC_STAT_HEIGHT])
-        b_fill = float(b_area) / max(1, bw * bh)
-        if b_fill < 0.54 and not (b_fill >= 0.46 and b_area >= int(cell_h * cell_h * 2.6)):
+        pts_xy = np.argwhere(bag_labels == b_idx)[:, ::-1].astype(np.float32)
+        (_, _), (rw, rh), _ = cv2.minAreaRect(pts_xy)
+        rot_fill = float(b_area) / max(1.0, float(rw * rh))
+        if rot_fill < 0.63:
             continue
+        short_cells = min(float(rw), float(rh)) / cell_h
+        long_cells = max(float(rw), float(rh)) / cell_h
         b_mask = (bag_labels == b_idx).astype(np.uint8)
-        b_dist = cv2.distanceTransform(b_mask, cv2.DIST_L2, 5)
+        b_pad = cv2.copyMakeBorder(b_mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        b_dist = cv2.distanceTransform(b_pad, cv2.DIST_L2, 5)[1:-1, 1:-1]
         _, _, _, b_loc = cv2.minMaxLoc(b_dist)
         px = int(b_loc[0])
         py = int(b_loc[1]) + y0
@@ -247,8 +252,8 @@ def _find_storage_item_blobs(
                 "h": bh,
                 "area": b_area,
                 "is_likely_bag": True,
-                "est_width_cells": 1 if bw < 1.35 * cell_w else 2,
-                "est_height_cells": 1 if bh < 1.35 * cell_h else 2,
+                "est_width_cells": 2 if short_cells >= 1.45 else 1,
+                "est_height_cells": 2 if long_cells >= 1.45 else 1,
             }
         )
 
@@ -273,7 +278,8 @@ def _find_storage_item_blobs(
         bw = int(stats[idx, cv2.CC_STAT_WIDTH])
         bh = int(stats[idx, cv2.CC_STAT_HEIGHT])
         comp_mask = (labels == idx).astype(np.uint8)
-        dist = cv2.distanceTransform(comp_mask, cv2.DIST_L2, 5)
+        comp_pad = cv2.copyMakeBorder(comp_mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        dist = cv2.distanceTransform(comp_pad, cv2.DIST_L2, 5)[1:-1, 1:-1]
         _, _, _, max_loc = cv2.minMaxLoc(dist)
         px = int(max_loc[0])
         py = int(max_loc[1]) + y0
@@ -349,6 +355,22 @@ def _is_storage_drawer_open(frame: Any) -> bool:
     mean_val = float(roi.mean())
     std_val = float(roi.std())
     return 10.0 < mean_val < 72.0 and std_val < 15.0
+
+
+def _is_dimmed_modal_open(frame: Any) -> bool:
+    """Return True if a dimmed popup/craft-recipe modal covers the Shop (mean ~33 vs ~136 normal)."""
+    if frame is None or not hasattr(frame, "shape") or frame.ndim < 3:
+        return False
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 200 or fw < 200:
+        return False
+    top_right = frame[int(fh * 0.13) : int(fh * 0.20), int(fw * 0.88) : int(fw * 0.97)]
+    left_strip = frame[int(fh * 0.18) : int(fh * 0.35), int(fw * 0.02) : int(fw * 0.10)]
+    if top_right.size == 0 or left_strip.size == 0:
+        return False
+    tr_mean = float(top_right.mean())
+    ls_mean = float(left_strip.mean())
+    return 10.0 < tr_mean < 65.0 and 10.0 < ls_mean < 65.0
 
 
 def _diff_newly_unlocked(
@@ -1069,30 +1091,46 @@ class BackpackShopTurnAction(CustomAction):
         if not cands:
             return False, None
         cur_sx, cur_sy = sx, sy
+        can_rotate = min_w != min_h and hasattr(self._controller, "drag_and_rotate")
+        tap_x, tap_y = _rotate_tap_xy(cal)
+        rot_plan = (0, 1) if can_rotate else (0,)
         for dx, dy in cands:
             dst_y = min(cal.resolution.height - 110, dy + dy_off)
-            self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=260)
-            if self._settle_delay_s > 0:
-                time.sleep(0.25)
-            frame = self._controller.screencap()
-            new_mask = self._recognizer.detect_unlocked_mask(frame)
-            newly = _diff_newly_unlocked(unlocked_mask, new_mask)
-            if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
-                return True, frame
-            # Only switch pickup to Storage if the bag left the shop (gold dropped) or came from Storage.
-            left_shop = False
-            if before_gold is not None and hasattr(self._recognizer, "parse_hud_int"):
-                after_gold = self._recognizer.parse_hud_int(frame, "gold")
-                if after_gold is not None and after_gold < before_gold:
-                    left_shop = True
-            if left_shop:
-                blobs = _find_storage_item_blobs(frame, cal)
-                bag_blob = next((b for b in blobs if b["is_likely_bag"]), None)
-                if bag_blob is not None:
-                    cur_sx, cur_sy = int(bag_blob["x"]), int(bag_blob["y"])
+            for rot_steps in rot_plan:
+                if rot_steps > 0:
+                    self._controller.drag_and_rotate(
+                        cur_sx,
+                        cur_sy,
+                        dx,
+                        dst_y,
+                        rotation_steps=rot_steps,
+                        tap_x=tap_x,
+                        tap_y=tap_y,
+                        duration_ms=280,
+                    )
                 else:
-                    cur_sx = int(cal.resolution.width * 0.50)
-                    cur_sy = int(cal.resolution.height * 2220 / 2400)
+                    self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=260)
+                if self._settle_delay_s > 0:
+                    time.sleep(0.25)
+                frame = self._controller.screencap()
+                new_mask = self._recognizer.detect_unlocked_mask(frame)
+                newly = _diff_newly_unlocked(unlocked_mask, new_mask)
+                if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
+                    return True, frame
+                # Only switch pickup to Storage if the bag left the shop (gold dropped) or came from Storage.
+                left_shop = False
+                if before_gold is not None and hasattr(self._recognizer, "parse_hud_int"):
+                    after_gold = self._recognizer.parse_hud_int(frame, "gold")
+                    if after_gold is not None and after_gold < before_gold:
+                        left_shop = True
+                if left_shop:
+                    blobs = _find_storage_item_blobs(frame, cal)
+                    bag_blob = next((b for b in blobs if b["is_likely_bag"]), None)
+                    if bag_blob is not None:
+                        cur_sx, cur_sy = int(bag_blob["x"]), int(bag_blob["y"])
+                    else:
+                        cur_sx = int(cal.resolution.width * 0.50)
+                        cur_sy = int(cal.resolution.height * 2220 / 2400)
         return False, None
 
     def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
@@ -1353,9 +1391,10 @@ class BackpackShopTurnAction(CustomAction):
             "feather",
             "jellybeans",
         )
+        # Safe empty left wood margin (outside all shop/board tooltips & Craft Recipe icons).
         dismiss_xy = (
-            int(cal.resolution.width * 0.46),
-            int(cal.resolution.height * 0.48),
+            int(cal.resolution.width * 0.05),
+            int(cal.resolution.height * 0.22),
         )
         sell_x, sell_y = _sell_drop_xy(cal)
         scan_deadline = time.monotonic() + 4.5
@@ -1880,9 +1919,9 @@ class BackpackShopTurnAction(CustomAction):
                 {"kind": "lock_offer", "slot_index": offer.slot_index, "name": label}
             )
             locked = True
-        # Dismiss tooltip cleanly via safe center Gold strip (outside all shop/board tooltips).
+        # Dismiss tooltip cleanly via safe left wood margin (outside all tooltips & Craft Recipe icons).
         self._controller.click(
-            int(cal.resolution.width * 0.46), int(cal.resolution.height * 0.48)
+            int(cal.resolution.width * 0.05), int(cal.resolution.height * 0.22)
         )
         if self._settle_delay_s > 0:
             time.sleep(0.10)
@@ -2145,8 +2184,8 @@ class BackpackShopTurnAction(CustomAction):
 
         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
         dismiss_xy = (
-            int(cal.resolution.width * 0.46),
-            int(cal.resolution.height * 0.48),
+            int(cal.resolution.width * 0.05),
+            int(cal.resolution.height * 0.22),
         )
         _STORAGE_PROTECTED_WORDS = (
             "sword",
@@ -2316,6 +2355,26 @@ class BackpackShopTurnAction(CustomAction):
         time.sleep(0.45)
         return self._controller.screencap()
 
+    def _dismiss_dimmed_modal_if_open(
+        self,
+        last_frame: Any,
+        executed_ops: list[dict[str, Any]],
+    ) -> Any:
+        """Dismiss any dimmed popup/craft-recipe modal before inspecting or clicking Fight!."""
+        if self._settle_delay_s <= 0 or not _is_dimmed_modal_open(last_frame):
+            return last_frame
+        fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
+        # First tap safe dimmed left margin; if modal remains open, tap its top-right X button.
+        self._controller.click(int(fw * 0.05), int(fh * 0.22))
+        executed_ops.append({"kind": "dismiss_dimmed_modal"})
+        time.sleep(0.22)
+        refreshed = self._controller.screencap()
+        if _is_dimmed_modal_open(refreshed):
+            self._controller.click(int(fw * 0.785), int(fh * 0.298))
+            time.sleep(0.22)
+            refreshed = self._controller.screencap()
+        return refreshed
+
     def execute_turn(
         self,
         state: GameState,
@@ -2340,7 +2399,12 @@ class BackpackShopTurnAction(CustomAction):
         tried_slots: set[int] = set()
         slot_tooltips: dict[int, ItemTooltip | None] = {}
 
-        # Close expanded Storage drawer immediately if accidentally left open.
+        # Dismiss dimmed modals (e.g. Craft Recipe) & close expanded Storage drawer at start of turn.
+        if last_frame is not None and _is_dimmed_modal_open(last_frame):
+            last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
+            refreshed_m = _recognize_game_state(self._recognizer, last_frame)
+            if refreshed_m.screen == ScreenState.SHOP:
+                current_state = refreshed_m
         if last_frame is not None and _is_storage_drawer_open(last_frame):
             last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
             refreshed_st = _recognize_game_state(self._recognizer, last_frame)
@@ -2350,7 +2414,7 @@ class BackpackShopTurnAction(CustomAction):
         # Tooltip-open safety guard: if <6 unlocked cells detected, dismiss stray overlay.
         if last_frame is not None and sum(sum(r) for r in current_state.grid.unlocked_mask) < 6:
             fw_g, fh_g = int(last_frame.shape[1]), int(last_frame.shape[0])
-            self._controller.click(int(fw_g * 0.46), int(fh_g * 0.48))
+            self._controller.click(int(fw_g * 0.05), int(fh_g * 0.22))
             if self._settle_delay_s > 0:
                 time.sleep(0.4)
             last_frame = self._controller.screencap()
@@ -3761,9 +3825,11 @@ class BackpackShopTurnAction(CustomAction):
                 last_frame = self._controller.screencap()
 
         # Capture exact pre-fight Shop + Inventory + Storage frame before tapping Fight!.
-        # Pre-Fight Storage Gate: if >= 2 Storage items remain while >= 3 empty unlocked cells exist,
-        # run one final 8s drain sweep BEFORE taking the prefight screenshot and clicking Fight!.
+        # Pre-Fight Storage Gate: dismiss any stray dimmed modal first, then if >= 2 Storage items
+        # remain while >= 3 empty cells exist (or any fittable Storage bag remains), run one final
+        # 8s drain sweep BEFORE taking the prefight screenshot and clicking Fight!.
         if self._settle_delay_s > 0 and last_frame is not None:
+            last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
             gate_blobs = _find_storage_item_blobs(last_frame, cal)
             gate_occ = (
                 self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
@@ -3771,7 +3837,17 @@ class BackpackShopTurnAction(CustomAction):
                 else set()
             )
             gate_empty = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, gate_occ)
-            if len(gate_blobs) >= 2 and len(gate_empty) >= 3:
+            has_fittable_bag = any(
+                b["is_likely_bag"]
+                and _bag_candidate_targets(
+                    cal,
+                    current_state.grid.unlocked_mask,
+                    min_w=int(b.get("est_width_cells", 2)),
+                    min_h=int(b.get("est_height_cells", 2)),
+                )
+                for b in gate_blobs
+            )
+            if (len(gate_blobs) >= 2 and len(gate_empty) >= 3) or has_fittable_bag:
                 last_frame, current_state = self._rescue_storage_sweep(
                     last_frame,
                     current_state,
@@ -3781,6 +3857,7 @@ class BackpackShopTurnAction(CustomAction):
                     deadline_ts=time.monotonic() + 8.0,
                 )
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
+                last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
 
         if self._settle_delay_s > 0:
             self.last_prefight_frame = self._controller.screencap()
