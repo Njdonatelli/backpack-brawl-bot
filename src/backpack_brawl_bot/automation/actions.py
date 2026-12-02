@@ -551,7 +551,13 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 sells += storage_sells
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
-        for _ in range(self._max_shop_steps):
+        banishes = 0
+        eff_shop_steps = (
+            max(self._max_shop_steps, 14)
+            if init_gold >= 20
+            else (max(self._max_shop_steps, 11) if init_gold >= 12 else self._max_shop_steps)
+        )
+        for _ in range(eff_shop_steps):
             if time.monotonic() >= turn_deadline:
                 break
             if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells"):
@@ -1499,12 +1505,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     if self._try_lock_offer(lock_offer, lock_lbl, cal, executed_ops):
                         tried_slots.add(lock_offer.slot_index)
 
-                # 2. Thin the run pool with a cheap 1g-2g Banishing Stone on hard-rejected junk.
-                if banish_candidates and initial_frame is not None:
+                # 2. Thin the run pool with at most 1 Banishing Stone per turn (skip when rich >=15g;
+                # rerolling 5 fresh slots in 0.6s beats spending 5s banishing one junk item).
+                if (
+                    banish_candidates
+                    and initial_frame is not None
+                    and banishes < 1
+                    and gold < 15
+                ):
                     banish_candidates.sort(key=lambda item: item[0])
                     _bsc, b_offer = banish_candidates[0]
                     did_banish, b_cost = self._try_banish_junk(b_offer, cal, gold, executed_ops)
                     if did_banish:
+                        banishes += 1
                         if self._tracker is not None:
                             self._tracker.gold = max(0, self._tracker.gold - b_cost)
                         if current_state.gold is not None:
@@ -1531,18 +1544,22 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     # Economy discipline for Ronan informed by optimized_strategies.json.
                     opt_rr = int(self._opt_strategy.get("max_rerolls_per_round", 1))
                     max_rr = (
-                        max(opt_rr, 5)
-                        if gold >= 18
+                        max(opt_rr, 7)
+                        if gold >= 25
                         else (
-                            max(opt_rr, 3)
-                            if gold >= 12
-                            else (max(opt_rr, 2) if gold >= 8 else max(1, opt_rr))
+                            max(opt_rr, 5)
+                            if gold >= 18
+                            else (
+                                max(opt_rr, 3)
+                                if gold >= 12
+                                else (max(opt_rr, 2) if gold >= 8 else max(1, opt_rr))
+                            )
                         )
                     )
                     min_gold = 4 if (current_state.round_num or 1) <= 2 else 6
                     should_reroll = gold >= min_gold and rerolls < max_rr
                 if should_reroll and (
-                    self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 10.0
+                    self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 6.0
                 ):
                     btn = _button_center(cal, "reroll")
                     if btn is None:
