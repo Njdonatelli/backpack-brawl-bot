@@ -377,11 +377,15 @@ def _handle_unknown_screen(
     ):
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         return "relaunch_app", False, texts
-    # 3b. Post-battle Board Review / inspection screen (timer e.g. "22.4s" + HP/stamina "/" bars,
-    # no Victory/Defeat/Next fight overlay) -> tap top-left Back Arrow to return to round summary.
+    # 3b. Post-battle Board Review / inspection screen (non-zero timer e.g. "22.4s" + HP/stamina "/"
+    # bars, NOT the "0.0s"/"0.0x" pre-battle VS splash, and no Victory/Defeat/Next fight overlay)
+    # -> tap top-left Back Arrow to return to round summary.
+    timer_m = re.search(r"\b(\d+\.\d+)s\b", joined)
     if (
         idle_polls >= 2
-        and re.search(r"\b\d+\.\d+s\b", joined)
+        and timer_m is not None
+        and float(timer_m.group(1)) > 0.0
+        and "0.0x" not in joined
         and "/" in joined
         and not any(
             kw in joined for kw in ("fight!", "gold", "next fight", "finish", "defeat", "victory")
@@ -684,6 +688,7 @@ class BotRunner:
                 if (
                     poll_delay_s > 0
                     and screen != ScreenState.HOME
+                    and not (screen == ScreenState.SHOP and saw_battle_this_round)
                     and (match_turns > 0 or consecutive_shop_turns >= 3)
                 ):
                     elapsed_s = time.monotonic() - round_start_ts

@@ -176,6 +176,7 @@ _JUNK_ITEMS = (
     "creepy doll",
     "bronze bar",
     "iron bar",
+    "tron bar",
     "steel bar",
     "apple",
     "torch",
