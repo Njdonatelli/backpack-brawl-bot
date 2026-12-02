@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.6] - 2026-12-02
+
+### Fixed
+- Unlocked Ronan's Legendary/Mythic forge-crafting weapon tree: removed `Iron Bar` / `Steel Bar` from `_JUNK_ITEMS` and added partner-gated forge scoring (`+24` `forge_upgrade_bar` when `Jagged Blade`, `Wooden Sword`, `Leather Armor`, `Heater Shield`, or `Leather Cap` is on board, `-16` if orphan/duplicate), plus `+18` `Whetstone` & `+22` `Knight's Sigil` craft boosts and `iron_bar` adjacency wiring in `_RONAN_CRAFT_PARTNERS`.
+- Prevented `stamina_curve` penalties from suppressing carry weapons when Ronan already has `>=2` sustain items (e.g., 2 Bananas + Stamina Sacks) and `<=3` weapons.
+- Blocked `"Witd Rose"` OCR typos (and `rose`/`dahlia`/`begonia`/`tulip`/`lavender`) in `_JUNK_ITEMS`, protected `Iron Bar` from accidental R9+ visual sell, lowered post-shop Storage overflow cleanup from `>=6` to `>=4` non-bag items, and expanded final Storage rescue budget to `20s` when `>=3` blobs remain.
+
 ## [0.9.5] - 2026-12-02
 
 ### Added

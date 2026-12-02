@@ -141,8 +141,14 @@ _JUNK_ITEMS = (
     "ginseng",
     "coconut",
     "night dahlia",
+    "dahlia",
     "longing begonia",
+    "begonia",
     "wild rose",
+    "witd rose",
+    "rose",
+    "tulip",
+    "lavender",
     "cheese",
     "carp",
     "fish",
@@ -178,9 +184,6 @@ _JUNK_ITEMS = (
     "leather cloak",
     "creepy doll",
     "bronze bar",
-    "iron bar",
-    "tron bar",
-    "steel bar",
     "apple",
     "torch",
     "seeds",
@@ -542,6 +545,65 @@ def score_ronan_offer(
             score -= 12.0
             reasons.append("orphan_armor_kit(-12)")
 
+    # Forge bars (Iron Bar / Steel Bar) are Ronan's core Tier-3/4/5 upgrade engine:
+    # Jagged Blade + Iron Bar -> Champion's Ripper -> Excalibur; Wooden Sword + Iron Bar -> Knight's Razor;
+    # Leather Armor + Iron Bar -> Chainmail; Heater Shield + Iron Bar -> Reinforced Shield.
+    if any(bk in low for bk in ("iron bar", "tron bar", "steel bar")):
+        if board_item_ids is not None:
+            has_bar_already = any(
+                any(bk in bid.lower().replace("_", " ") for bk in ("iron bar", "steel bar"))
+                for bid in board_item_ids
+            )
+            has_forge_partner = any(
+                any(
+                    fp in bid.lower().replace("_", " ")
+                    for fp in (
+                        "jagged blade",
+                        "wooden sword",
+                        "iron sword",
+                        "fine sword",
+                        "leather armor",
+                        "chainmail",
+                        "heater shield",
+                        "leather cap",
+                    )
+                )
+                for bid in board_item_ids
+            )
+            if has_forge_partner and not has_bar_already:
+                score += 24.0
+                reasons.append("forge_upgrade_bar(+24)")
+            else:
+                return -16.0, f"{label} ({cost}g): orphan_forge_bar(-16)"
+        else:
+            return -16.0, f"{label} ({cost}g): orphan_forge_bar(-16)"
+
+    if "whetstone" in low and board_item_ids is not None:
+        has_whet_partner = any(
+            any(
+                wp in bid.lower().replace("_", " ")
+                for wp in ("training blade", "iron sword", "wooden sword", "fine sword", "gleaming kunai")
+            )
+            for bid in board_item_ids
+        )
+        if has_whet_partner:
+            score += 18.0
+            reasons.append("forge_whetstone_upgrade(+18)")
+
+    if (
+        ("knight's sigil" in low or "knights sigil" in low)
+        and board_item_ids is not None
+        and any(
+            any(
+                sp in bid.lower().replace("_", " ")
+                for sp in ("champion", "ripper", "errant lance", "jagged blade")
+            )
+            for bid in board_item_ids
+        )
+    ):
+        score += 22.0
+        reasons.append("mythic_sigil_craft(+22)")
+
     if (
         weapons_count >= 1
         and not is_bag
@@ -592,7 +654,15 @@ def score_ronan_offer(
             overdraft_penalty=stamina_overdraft_penalty,
             weapons_count=weapons_count,
         )
-        if stam_delta != 0.0 and stam_reason is not None:
+        # With 2+ stamina sustain items (e.g. 2 Bananas / Stamina Sacks), never suppress
+        # carry weapons when at <=3 weapons (Ronan had 0 OoS & full stamina bar on R15-R18).
+        if (
+            stam_delta != 0.0
+            and stam_reason is not None
+            and not (
+                stam_delta < 0.0 and is_carry_weapon and sustain_count >= 2 and weapons_count <= 3
+            )
+        ):
             score += stam_delta
             reasons.append(stam_reason)
 

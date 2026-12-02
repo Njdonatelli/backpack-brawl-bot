@@ -443,12 +443,13 @@ class ShopOpsMixin:
                             "tusk",
                             "leather cloak",
                             "creepy doll",
-                            "iron bar",
                             "bronze bar",
-                            "steel bar",
                             "seeds",
                             "cherry",
                             "wooden spoon",
+                            "wild rose",
+                            "witd rose",
+                            "coal",
                         )
                     )
                 )

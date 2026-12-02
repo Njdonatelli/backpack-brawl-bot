@@ -765,3 +765,66 @@ def test_ronan_rich_gold_scores_mythic_cleansing_crown_and_speed_essence_strongl
         gold=30,
     )
     assert sc_spd >= 20.0
+
+
+def test_ronan_forge_iron_bar_scores_with_jagged_blade_and_rejects_orphan_or_witd_rose() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    bar = ItemTooltip(
+        name="Iron Bar",
+        category="accessory",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=True,
+    )
+    sc_partner, r_partner = score_ronan_offer(
+        bar,
+        "iron_bar",
+        cost=5,
+        on_sale=False,
+        round_num=10,
+        unlocked_cells=40,
+        weapons_count=3,
+        empty_cells=4,
+        board_item_ids=["jagged_blade", "leather_armor", "banana"],
+        gold=25,
+    )
+    assert sc_partner >= 25.0, f"Expected Iron Bar + Jagged Blade strong forge buy, got {sc_partner} ({r_partner})"
+    assert "forge_upgrade_bar" in r_partner
+
+    sc_orphan, r_orphan = score_ronan_offer(
+        bar,
+        "iron_bar",
+        cost=5,
+        on_sale=False,
+        round_num=10,
+        unlocked_cells=40,
+        weapons_count=3,
+        empty_cells=4,
+        board_item_ids=["banana", "lucky_clover"],
+        gold=25,
+    )
+    assert sc_orphan < 0.0 and "orphan_forge_bar" in r_orphan
+
+    rose = ItemTooltip(
+        name="Witd Rose",
+        category="accessory",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc_rose, _ = score_ronan_offer(
+        rose,
+        "witd_rose",
+        cost=4,
+        on_sale=False,
+        round_num=14,
+        unlocked_cells=45,
+        weapons_count=3,
+        empty_cells=4,
+        gold=40,
+    )
+    assert sc_rose <= -20.0

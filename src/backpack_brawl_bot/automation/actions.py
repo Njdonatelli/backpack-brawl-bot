@@ -1144,9 +1144,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 "fanged_axe": 2,
                                 "jagged_blade": 2,
                                 "tournament_lance": 1,
-                                "woodsmans_axe": 1,
-                                "woodsman_s_axe": 1,
-                                "iron_bar": 2,
+                                "woodsmans_axe": 2,
+                                "woodsman_s_axe": 2,
+                                "iron_bar": 1,
                                 "bronze_bar": 1,
                                 "whetstone": 1,
                                 "armor_kit": 2,
@@ -2074,12 +2074,13 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             else []
         )
         if buys > 0 or sells > 0 or repacked_any or bool(pre_final_blobs) or self._settle_delay_s <= 0:
-            post_rescue_dl = time.monotonic() + 14.0 if self._settle_delay_s > 0 else None
+            rescue_budget_s = 20.0 if len(pre_final_blobs) >= 3 else 14.0
+            post_rescue_dl = time.monotonic() + rescue_budget_s if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
 
-        # Post-shop Storage overflow cleanup: if 6+ non-bag items remain stranded in Storage
+        # Post-shop Storage overflow cleanup: if 4+ non-bag items remain stranded in Storage
         # after final rescue, sell up to 2 verified clutter items so Storage never overflows.
         if (
             self._settle_delay_s > 0
@@ -2089,7 +2090,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 for b in _find_storage_item_blobs(last_frame, cal)
                 if not b["is_likely_bag"]
             )
-            >= 6
+            >= 4
         ):
             last_frame, current_state, post_storage_sells = self._sell_storage_sweep(
                 last_frame,
