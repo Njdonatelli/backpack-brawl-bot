@@ -552,6 +552,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
         banishes = 0
+        repacks_this_turn = 0
         eff_shop_steps = (
             max(self._max_shop_steps, 14)
             if init_gold >= 20
@@ -1222,6 +1223,53 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                             occupied_cells=occupied,
                                             bag_bonuses=current_state.grid.bag_bonuses,
                                         )
+                            # On live runs, when scattered empty cells exist (e.g. 12 empty cells, 0 2x2
+                            # pockets), run OR-Tools CP-SAT minimum-move repacker to carve the exact pocket!
+                            if (
+                                not fit_targets
+                                and self._settle_delay_s > 0
+                                and last_frame is not None
+                                and len(cat_item.cells) >= 2
+                                and len(empty_cells) >= len(cat_item.cells)
+                                and _sc >= 8.0
+                                and repacks_this_turn < 2
+                                and time.monotonic() < turn_deadline - 8.0
+                            ):
+                                item_w = max(1, len({c.col for c in cat_item.cells}))
+                                item_h = max(1, len({c.row for c in cat_item.cells}))
+                                ok_rp, last_frame, rp_xy, rp_rot, _rp_h = self._repack_board_for_dims(
+                                    last_frame,
+                                    current_state,
+                                    cal,
+                                    dy_off,
+                                    item_w,
+                                    item_h,
+                                    executed_ops,
+                                    deadline_ts=turn_deadline,
+                                    allow_zero_moves=False,
+                                )
+                                if ok_rp:
+                                    repacks_this_turn += 1
+                                    if hasattr(self._recognizer, "detect_occupied_cells"):
+                                        occupied = self._recognizer.detect_occupied_cells(
+                                            last_frame, current_state.grid.unlocked_mask
+                                        )
+                                    empty_cells = _find_empty_unlocked_cells(
+                                        current_state.grid.unlocked_mask, occupied
+                                    )
+                                    fit_targets = self._find_fitting_targets_for_item(
+                                        cal,
+                                        current_state.grid.unlocked_mask,
+                                        empty_cells,
+                                        cat_item,
+                                        partner_cells=p_cells or None,
+                                        placed_items=current_state.grid.placed_items,
+                                        occupied_cells=occupied,
+                                        bag_bonuses=current_state.grid.bag_bonuses,
+                                    )
+                                    if not fit_targets and rp_xy is not None:
+                                        rp_deg: Rotation = ((rp_rot * 90) % 360)  # type: ignore[assignment]
+                                        fit_targets = [(rp_xy, rp_deg)]
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
                     sell_weak_cap = 6 if gold >= 30 else (4 if gold >= 20 else (3 if gold >= 10 else 2))
@@ -1289,7 +1337,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     or (
                                         fit_targets is not None
                                         and not fit_targets
-                                        and len(empty_cells) <= 8
+                                        and len(empty_cells) <= 12
                                     )
                                 )
                                 and time.monotonic() < turn_deadline - 10.0

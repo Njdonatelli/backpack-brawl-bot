@@ -552,3 +552,45 @@ def test_live_repacker_slides_single_cactus_to_open_2x2_pocket_like_image_2() ->
         Coord(row=3, col=7),
         Coord(row=3, col=8),
     }
+
+
+def test_exact_pocket_targets_rotates_1x3_item_into_horizontal_3x1_strip() -> None:
+    from backpack_brawl_bot.automation.board_geometry import _exact_pocket_targets
+
+    cal = _make_cal()
+    empty = [Coord(row=0, col=3), Coord(row=0, col=4), Coord(row=0, col=5)]
+    targets = _exact_pocket_targets(cal, empty, w=1, h=3)
+    assert len(targets) == 1
+    xy, rot_steps, row_span = targets[0]
+    assert rot_steps == 1
+    assert row_span == 1
+    expected_mid = cal.cell_center(0, 4)
+    assert abs(xy[0] - expected_mid[0]) <= 2
+    assert abs(xy[1] - expected_mid[1]) <= 2
+
+
+def test_ronan_upgrades_to_fanged_axe_when_only_starter_weapons_on_board() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    fanged_tip = ItemTooltip(
+        name="Fanged Axe",
+        category="weapon",
+        rarity="common",  # OCR rarity drop fallback
+        is_bag=False,
+        stamina_cost=1.0,
+        has_craft=True,
+    )
+    sc, reason = score_ronan_offer(
+        fanged_tip,
+        "fanged_axe",
+        cost=4,
+        on_sale=False,
+        round_num=5,
+        unlocked_cells=26,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["wooden_sword", "training_blade", "cactus", "tusk"],
+    )
+    assert sc >= 15.0, f"Expected Fanged Axe carry upgrade to score strongly, got {sc} ({reason})"
+    assert "upgrade_to_carry_weapon" in reason

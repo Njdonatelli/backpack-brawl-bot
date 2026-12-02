@@ -349,22 +349,31 @@ class ShopOpsMixin:
             if any(pw in low_name for pw in _PROTECTED_WORDS):
                 continue
 
-            is_known_junk = any(jw in low_name for jw in _JUNK_BOARD_WORDS) or (
-                round_num >= 9
-                and any(
-                    w in low_name
-                    for w in (
-                        "wooden sword",
-                        "dagger",
-                        "cactus",
-                        "whetstone",
-                        "treasure chest",
-                        "tusk",
-                        "leather cloak",
-                        "creepy doll",
-                        "iron bar",
-                        "bronze bar",
-                        "steel bar",
+            is_known_junk = (
+                any(jw in low_name for jw in _JUNK_BOARD_WORDS)
+                or (
+                    round_num >= 7
+                    and offer_rarity in ("rare", "epic", "legendary", "mythic")
+                    and any(w in low_name for w in ("wooden sword", "training blade"))
+                )
+                or (
+                    round_num >= 9
+                    and any(
+                        w in low_name
+                        for w in (
+                            "wooden sword",
+                            "training blade",
+                            "dagger",
+                            "cactus",
+                            "whetstone",
+                            "treasure chest",
+                            "tusk",
+                            "leather cloak",
+                            "creepy doll",
+                            "iron bar",
+                            "bronze bar",
+                            "steel bar",
+                        )
                     )
                 )
             )

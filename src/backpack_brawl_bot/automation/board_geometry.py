@@ -381,6 +381,83 @@ def _has_contiguous_pocket(empty_cells: list[Coord], w: int, h: int) -> bool:
     return False
 
 
+def _exact_pocket_targets(
+    cal: CalibrationConfig,
+    empty_cells: list[Coord],
+    w: int,
+    h: int,
+    *,
+    limit: int = 4,
+) -> list[tuple[tuple[int, int], int, int]]:
+    """Return up to `limit` exact `((cx, cy), rot_steps, row_span)` targets for a `w×h` item.
+
+    Supports upright `(w, h)` (`rot_steps=0`) and 90°-rotated `(h, w)` (`rot_steps=1`)
+    rectangles of any dimension (including `1×3`, `3×1`, `2×2`, `2×3`, `1×2`, `2×1`).
+    """
+    w = max(1, int(w))
+    h = max(1, int(h))
+    if len(empty_cells) < w * h:
+        return []
+    empty_set = set(empty_cells)
+
+    cells_in_2x2: set[Coord] = set()
+    if w * h < 4:
+        for c0 in empty_cells:
+            blk = (
+                c0,
+                Coord(row=c0.row + 1, col=c0.col),
+                Coord(row=c0.row, col=c0.col + 1),
+                Coord(row=c0.row + 1, col=c0.col + 1),
+            )
+            if all(c in empty_set for c in blk[1:]):
+                cells_in_2x2.update(blk)
+
+    orientations: list[tuple[int, int, int]] = [(h, w, 0)]
+    if w != h:
+        orientations.append((w, h, 1))
+
+    scored: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, int]]] = []
+    seen: set[tuple[tuple[int, int], int]] = set()
+    for r_span, c_span, rot_steps in orientations:
+        for c0 in empty_cells:
+            rect = tuple(
+                Coord(row=c0.row + dr, col=c0.col + dc)
+                for dr in range(r_span)
+                for dc in range(c_span)
+            )
+            if not all(c in empty_set for c in rect):
+                continue
+            pts = [_cell_center(cal, c) for c in rect]
+            xy = (
+                round(sum(p[0] for p in pts) / len(pts)),
+                round(sum(p[1] for p in pts) / len(pts)),
+            )
+            key = (xy, rot_steps)
+            if key in seen:
+                continue
+            seen.add(key)
+            rect_set = set(rect)
+            wall_contact = sum(
+                1
+                for c in rect
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if Coord(row=c.row + dr, col=c.col + dc) not in empty_set
+                and Coord(row=c.row + dr, col=c.col + dc) not in rect_set
+            )
+            preserves_2x2 = 1 if (w * h >= 4 or not any(c in cells_in_2x2 for c in rect)) else 0
+            safe_row = 1 if max(c.row for c in rect) <= 4 else 0
+            prefer_upright = 1 if rot_steps == 0 else 0
+            scored.append(
+                (
+                    (preserves_2x2, safe_row, wall_contact, prefer_upright),
+                    (xy, rot_steps, r_span),
+                )
+            )
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [entry for _, entry in scored[:limit]]
+
+
 def _board_candidate_targets(
     cal: CalibrationConfig,
     unlocked_mask: list[list[bool]],

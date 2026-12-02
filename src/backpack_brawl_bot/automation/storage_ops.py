@@ -13,6 +13,7 @@ from backpack_brawl_bot.automation.board_geometry import (
     _cell_center,
     _diff_newly_unlocked,
     _drag_offset_y,
+    _exact_pocket_targets,
     _find_empty_unlocked_cells,
     _has_contiguous_pocket,
     _rotate_tap_xy,
@@ -149,40 +150,55 @@ class StorageOpsMixin:
             blob = item_blobs[0]
             sx, sy = int(blob["x"]), int(blob["y"])
             est_w = int(blob.get("est_width_cells", 1))
-            est_h = int(blob["est_height_cells"])
+            est_h = int(blob.get("est_height_cells", 1))
             is_square_1x1 = est_w == 1 and est_h == 1
-            # Every multi-cell Storage item (>= 2 cells) gets open 2x2 pockets FIRST so 2x2 Boots/Shields
-            # or 1x3 Swords never get starved by 1x2 scraps; cap each blob at 2 tries (upright + rotated).
-            cands = _board_candidate_targets(
-                cal,
-                current_state.grid.unlocked_mask,
-                empty_now,
-                is_2x2=(not is_square_1x1),
-                is_1x1=is_square_1x1,
-            )
-            if not cands:
-                break
 
             before_occ = len(occ_now)
             placed_this = False
-            if is_square_1x1:
-                trial_plan: list[tuple[int, int, int]] = [
-                    (0, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0),
-                ]
-                if len(cands) >= 2:
-                    trial_plan.append((1, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0))
+            exact_targets = (
+                _exact_pocket_targets(cal, empty_now, est_w, est_h, limit=3)
+                if not is_square_1x1
+                else []
+            )
+            # Every multi-cell Storage item (>= 2 cells) gets exact pocket centers (upright + 90° rotated)
+            # first so 1x3 swords / 2x2 shields land cleanly on the right orientation; fall back to generic targets.
+            trial_targets: list[tuple[tuple[int, int], int, int]] = []
+            if exact_targets:
+                for xy, rot_steps, row_span in exact_targets:
+                    trial_targets.append(
+                        (xy, rot_steps, _drag_offset_y(cal, row_span) if dy_off > 0 else 0)
+                    )
             else:
-                trial_plan = [
-                    (0, 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0),
-                    (1 % len(cands), 1, _drag_offset_y(cal, 3 - est_h) if dy_off > 0 else 0),
-                ]
+                cands = _board_candidate_targets(
+                    cal,
+                    current_state.grid.unlocked_mask,
+                    empty_now,
+                    is_2x2=(not is_square_1x1),
+                    is_1x1=is_square_1x1,
+                )
+                if not cands:
+                    break
+                if is_square_1x1:
+                    for xy in cands[:2]:
+                        trial_targets.append((xy, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0))
+                else:
+                    trial_targets.append(
+                        (cands[0], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0)
+                    )
+                    if est_w != est_h:
+                        trial_targets.append(
+                            (cands[0], 1, _drag_offset_y(cal, est_w) if dy_off > 0 else 0)
+                        )
+                    elif len(cands) >= 2:
+                        trial_targets.append(
+                            (cands[1], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0)
+                        )
 
-            for c_idx, rot_steps, eff_dy in trial_plan:
+            for (dx, dy), rot_steps, eff_dy in trial_targets:
                 if attempts >= max_attempts or (
                     deadline_ts is not None and time.monotonic() >= deadline_ts
                 ):
                     break
-                dx, dy = cands[c_idx]
                 dst_y = min(fh - 110, dy + eff_dy)
                 attempts += 1
                 if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
@@ -247,7 +263,8 @@ class StorageOpsMixin:
             and (deadline_ts is None or time.monotonic() < deadline_ts - 2.0)
             and hasattr(self._recognizer, "detect_occupied_cells")
         ):
-            for _repack_round in range(2):
+            skipped_repack: list[tuple[int, int]] = []
+            for _repack_round in range(4):
                 if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.5:
                     break
                 occ_now = self._recognizer.detect_occupied_cells(
@@ -259,8 +276,10 @@ class StorageOpsMixin:
                     b
                     for b in blobs_now
                     if not b["is_likely_bag"]
+                    and not _is_skipped(int(b["x"]), int(b["y"]), skipped_repack)
                     and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)) >= 2
-                    and len(empty_now) >= int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
+                    and len(empty_now)
+                    >= int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
                 ]
                 if not repack_cands:
                     break
@@ -269,88 +288,37 @@ class StorageOpsMixin:
                     reverse=True,
                 )
                 target_blob = repack_cands[0]
+                sx_r, sy_r = int(target_blob["x"]), int(target_blob["y"])
                 tw = int(target_blob.get("est_width_cells", 1))
                 th = int(target_blob.get("est_height_cells", 2))
-                board_objs = obb_det.detect_board_objects(
+                ok_repack, last_frame, tgt_xy, tgt_rot, tgt_h = self._repack_board_for_dims(
                     last_frame,
+                    current_state,
                     cal,
-                    current_state.grid.unlocked_mask,
-                    occupied_cells=occ_now,
+                    dy_off,
+                    tw,
+                    th,
+                    executed_ops,
+                    deadline_ts=deadline_ts,
+                    allow_zero_moves=True,
                 )
-                plan = plan_minimum_move_repack(
-                    current_state.grid.unlocked_mask,
-                    board_objs,
-                    occupied_all=occ_now,
-                    target_w=tw,
-                    target_h=th,
-                    max_moves=3,
-                    time_limit_s=0.35,
-                )
-                if plan is None or not plan.moves:
-                    break
+                if not ok_repack or tgt_xy is None:
+                    skipped_repack.append((sx_r, sy_r))
+                    continue
 
-                repack_ok = True
-                for mv in plan.moves:
-                    if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.0:
-                        repack_ok = False
-                        break
-                    dst_pts = [_cell_center(cal, c) for c in mv.dst_cells]
-                    dst_x = round(sum(p[0] for p in dst_pts) / len(dst_pts))
-                    dst_y_raw = round(sum(p[1] for p in dst_pts) / len(dst_pts))
-                    dst_h = max(c.row for c in mv.dst_cells) - min(c.row for c in mv.dst_cells) + 1
-                    dst_y = min(fh - 110, dst_y_raw + (_drag_offset_y(cal, dst_h) if dy_off > 0 else 0))
-                    occ_before_mv = len(
-                        self._recognizer.detect_occupied_cells(
-                            last_frame, current_state.grid.unlocked_mask
-                        )
-                    )
-                    if mv.rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
-                        self._controller.drag_and_rotate(
-                            mv.src_cx,
-                            mv.src_cy,
-                            dst_x,
-                            dst_y,
-                            rotation_steps=mv.rotation_steps,
-                            tap_x=tap_x,
-                            tap_y=tap_y,
-                            duration_ms=280,
-                        )
-                    else:
-                        self._controller.drag(mv.src_cx, mv.src_cy, dst_x, dst_y, duration_ms=260)
-                    executed_ops.append(
-                        {"kind": "cpsat_live_repack_slide", "obj": mv.obj_id, "rot": mv.rotation_steps}
-                    )
-                    time.sleep(0.22)
-                    last_frame = self._controller.screencap()
-                    occ_after_mv = len(
-                        self._recognizer.detect_occupied_cells(
-                            last_frame, current_state.grid.unlocked_mask
-                        )
-                    )
-                    if occ_after_mv < occ_before_mv - 1:
-                        repack_ok = False
-                        break
-
-                if not repack_ok:
-                    break
-
-                # Seat the Storage item directly into the freshly carved contiguous pocket!
-                tgt_pts = [_cell_center(cal, c) for c in plan.target_cells]
-                tx = round(sum(p[0] for p in tgt_pts) / len(tgt_pts))
-                ty_raw = round(sum(p[1] for p in tgt_pts) / len(tgt_pts))
-                tgt_h = max(c.row for c in plan.target_cells) - min(c.row for c in plan.target_cells) + 1
+                # Seat the Storage item directly into the CP-SAT target pocket!
+                tx, ty_raw = tgt_xy
                 ty = min(fh - 110, ty_raw + (_drag_offset_y(cal, tgt_h) if dy_off > 0 else 0))
-                sx_r, sy_r = int(target_blob["x"]), int(target_blob["y"])
                 occ_pre_seat = len(
                     self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
                 )
-                if plan.target_rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
+                if tgt_rot > 0 and hasattr(self._controller, "drag_and_rotate"):
                     self._controller.drag_and_rotate(
                         sx_r,
                         sy_r,
                         tx,
                         ty,
-                        rotation_steps=plan.target_rotation_steps,
+                        rotation_steps=tgt_rot,
                         tap_x=tap_x,
                         tap_y=tap_y,
                         duration_ms=280,
@@ -361,7 +329,7 @@ class StorageOpsMixin:
                     {
                         "kind": "cpsat_live_repack_seat",
                         "dims": (tw, th),
-                        "rot": plan.target_rotation_steps,
+                        "rot": tgt_rot,
                     }
                 )
                 time.sleep(0.22)
@@ -370,10 +338,103 @@ class StorageOpsMixin:
                     self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
                 )
                 if occ_post_seat <= occ_pre_seat:
-                    break
+                    skipped_repack.append((sx_r, sy_r))
+                    continue
                 moved += 1
 
         return last_frame, current_state
+
+    def _repack_board_for_dims(
+        self,
+        last_frame: Any,
+        current_state: GameState,
+        cal: CalibrationConfig,
+        dy_off: int,
+        target_w: int,
+        target_h: int,
+        executed_ops: list[dict[str, Any]],
+        *,
+        deadline_ts: float | None = None,
+        allow_zero_moves: bool = False,
+    ) -> tuple[bool, Any, tuple[int, int] | None, int, int]:
+        """Slide <= 3 OBB-detected board items via OR-Tools CP-SAT to open a `(target_w, target_h)` pocket.
+
+        Returns `(ok, updated_frame, target_center_xy, target_rotation_steps, target_row_span)`.
+        """
+        obb_det = get_default_obb_detector()
+        if (
+            self._settle_delay_s <= 0
+            or not obb_det.is_available
+            or last_frame is None
+            or not hasattr(self._recognizer, "detect_occupied_cells")
+        ):
+            return False, last_frame, None, 0, target_h
+        if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.5:
+            return False, last_frame, None, 0, target_h
+
+        fh = int(last_frame.shape[0])
+        tap_x, tap_y = _rotate_tap_xy(cal)
+        occ_now = self._recognizer.detect_occupied_cells(
+            last_frame, current_state.grid.unlocked_mask
+        )
+        board_objs = obb_det.detect_board_objects(
+            last_frame,
+            cal,
+            current_state.grid.unlocked_mask,
+            occupied_cells=occ_now,
+        )
+        plan = plan_minimum_move_repack(
+            current_state.grid.unlocked_mask,
+            board_objs,
+            occupied_all=occ_now,
+            target_w=target_w,
+            target_h=target_h,
+            max_moves=3,
+            time_limit_s=0.35,
+        )
+        if plan is None or (not plan.moves and not allow_zero_moves):
+            return False, last_frame, None, 0, target_h
+
+        for mv in plan.moves:
+            if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.0:
+                return False, last_frame, None, 0, target_h
+            dst_pts = [_cell_center(cal, c) for c in mv.dst_cells]
+            dst_x = round(sum(p[0] for p in dst_pts) / len(dst_pts))
+            dst_y_raw = round(sum(p[1] for p in dst_pts) / len(dst_pts))
+            dst_h = max(c.row for c in mv.dst_cells) - min(c.row for c in mv.dst_cells) + 1
+            dst_y = min(fh - 110, dst_y_raw + (_drag_offset_y(cal, dst_h) if dy_off > 0 else 0))
+            occ_before_mv = len(
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+            )
+            if mv.rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
+                self._controller.drag_and_rotate(
+                    mv.src_cx,
+                    mv.src_cy,
+                    dst_x,
+                    dst_y,
+                    rotation_steps=mv.rotation_steps,
+                    tap_x=tap_x,
+                    tap_y=tap_y,
+                    duration_ms=280,
+                )
+            else:
+                self._controller.drag(mv.src_cx, mv.src_cy, dst_x, dst_y, duration_ms=260)
+            executed_ops.append(
+                {"kind": "cpsat_live_repack_slide", "obj": mv.obj_id, "rot": mv.rotation_steps}
+            )
+            time.sleep(0.22)
+            last_frame = self._controller.screencap()
+            occ_after_mv = len(
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+            )
+            if occ_after_mv < occ_before_mv - 1:
+                return False, last_frame, None, 0, target_h
+
+        tgt_pts = [_cell_center(cal, c) for c in plan.target_cells]
+        tx = round(sum(p[0] for p in tgt_pts) / len(tgt_pts))
+        ty_raw = round(sum(p[1] for p in tgt_pts) / len(tgt_pts))
+        tgt_h = max(c.row for c in plan.target_cells) - min(c.row for c in plan.target_cells) + 1
+        return True, last_frame, (tx, ty_raw), plan.target_rotation_steps, tgt_h
 
     def _sell_storage_sweep(
         self,

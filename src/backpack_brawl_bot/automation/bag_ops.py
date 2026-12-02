@@ -433,7 +433,11 @@ class BagOpsMixin:
             frame = self._controller.screencap()
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now_set = self._recognizer.detect_occupied_cells(frame, unlocked_mask)
-                if len(occ_now_set) > before_occ:
+                expected_cells = (
+                    len(item_def.cells) if item_def is not None and item_def.cells else 1
+                )
+                min_occ_delta = 2 if (self._settle_delay_s > 0 and expected_cells >= 3) else 1
+                if len(occ_now_set) >= before_occ + min_occ_delta:
                     new_cells = occ_now_set - before_occ_set
                     origin = (
                         Coord(

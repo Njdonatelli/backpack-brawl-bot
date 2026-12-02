@@ -117,7 +117,6 @@ _AVOID_ALWAYS = (
     "holy essence",
     "magic essence",
     "death essence",
-    "speed essence",
     "cave bat",
     "werewolf",
     "quiver",
@@ -173,7 +172,6 @@ _JUNK_ITEMS = (
     "ethereal cloak",
     "leather cloak",
     "creepy doll",
-    "water potion",
     "bronze bar",
     "iron bar",
     "steel bar",
@@ -322,8 +320,11 @@ def score_ronan_offer(
     if round_num >= 6 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
         score -= 18.0
         reasons.append("late_econ_trap(-18)")
-    # Stop buying single Cactus / Tusk clutter past R5 once early crafts are done.
-    if round_num >= 6 and any(k in low for k in ("cactus", "tusk")) and "cactrio" not in low:
+    # Stop buying single Cactus / Tusk / Water Potion clutter past R5 once early crafts are done.
+    if round_num >= 6 and (
+        (any(k in low for k in ("cactus", "tusk")) and "cactrio" not in low)
+        or "water potion" in low
+    ):
         score -= 16.0
         reasons.append("late_small_craft_clutter(-16)")
     # Avoid low-tier stamina-hog starter weapons past R6 (and common Dagger past R8).
@@ -350,16 +351,80 @@ def score_ronan_offer(
     )
     weapon_cap = 2 if (round_num <= 4 or (board_item_ids is not None and sustain_count == 0)) else (3 if sustain_count <= 1 else 4)
     carry_cap = 3 if sustain_count <= 1 else 4
+    _ronan_carry_names = (
+        "fanged axe",
+        "jagged blade",
+        "hooked blade",
+        "fanged blade",
+        "iron sword",
+        "fine sword",
+        "hero sword",
+        "excalibur",
+        "rhongomiant",
+        "errant lance",
+        "tournament lance",
+        "twinblade",
+        "twinmaw",
+        "bloodletter",
+        "abraxas",
+        "knight's razor",
+        "champion's ripper",
+        "double axe",
+        "battle axe",
+        "great axe",
+        "wing clipper",
+        "wingclipper",
+    )
     is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
     is_carry_weapon = (
         category == "weapon"
         and not is_off_class
         and not is_junk
-        and rarity in ("epic", "legendary", "mythic")
+        and (
+            rarity in ("epic", "legendary", "mythic")
+            or any(k in low for k in _ronan_carry_names)
+        )
     )
+    has_carry_weapon = bool(
+        board_item_ids
+        and any(
+            any(
+                ck in bid.lower().replace("_", " ")
+                for ck in (
+                    "fanged axe",
+                    "jagged blade",
+                    "hooked blade",
+                    "fanged blade",
+                    "iron sword",
+                    "fine sword",
+                    "hero sword",
+                    "excalibur",
+                    "rhongomiant",
+                    "errant lance",
+                    "tournament lance",
+                    "twinblade",
+                    "twinmaw",
+                    "bloodletter",
+                    "abraxas",
+                    "knight s razor",
+                    "champion s ripper",
+                    "double axe",
+                    "battle axe",
+                    "great axe",
+                    "wing clipper",
+                    "wingclipper",
+                )
+            )
+            for bid in board_item_ids
+        )
+    )
+    needs_carry_upgrade = is_carry_weapon and round_num >= 4 and not has_carry_weapon and weapons_count <= carry_cap
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
+    elif needs_carry_upgrade:
+        score += 24.0
+        reasons.append("upgrade_to_carry_weapon(+24)")
     elif is_carry_weapon and weapons_count < carry_cap or is_stamina_weapon and is_high_tier and weapons_count < weapon_cap:
         score += 20.0
         reasons.append("high_tier_weapon(+20)")
@@ -377,7 +442,7 @@ def score_ronan_offer(
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
 
-    if is_carry_weapon and round_num >= 6 and weapons_count < carry_cap:
+    if is_carry_weapon and round_num >= 6 and (weapons_count < carry_cap or not has_carry_weapon):
         score += 18.0
         reasons.append("late_carry_weapon(+18)")
 
