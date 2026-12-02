@@ -29,6 +29,7 @@ from backpack_brawl_bot.automation.board_geometry import (
     _footprint_center,
     _has_contiguous_pocket,
     _item_row_span,
+    _live_footprint_item_def,
     _rotate_tap_xy,
     _sell_drop_xy,
     _shop_center,
@@ -1211,13 +1212,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     label = (tip.name if tip is not None else None) or go.item_id or "item"
                     resolved_id = self._resolve_catalog_item_id(go.item_id, label)
                     cat_item = self._catalog.items.get(resolved_id)
+                    place_item = (
+                        _live_footprint_item_def(resolved_id, cat_item)
+                        if self._settle_delay_s > 0
+                        else cat_item
+                    )
                     is_bag_offer = (tip is not None and tip.is_bag) or (
                         cat_item is not None and cat_item.is_bag
                     )
                     is_2x2_offer = (
-                        cat_item is not None
-                        and len({c.row for c in cat_item.cells}) >= 2
-                        and len({c.col for c in cat_item.cells}) >= 2
+                        place_item is not None
+                        and len({c.row for c in place_item.cells}) >= 2
+                        and len({c.col for c in place_item.cells}) >= 2
                     )
 
                     fit_targets: list[tuple[tuple[int, int], Rotation]] | None = None
@@ -1229,12 +1235,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             for ti in self._tracker.placed_items:
                                 if ti.item_id in partner_ids:
                                     p_cells.update(ti.occupied_cells(self._catalog))
-                        if cat_item is not None:
+                        if place_item is not None:
                             fit_targets = self._find_fitting_targets_for_item(
                                 cal,
                                 current_state.grid.unlocked_mask,
                                 empty_cells,
-                                cat_item,
+                                place_item,
                                 partner_cells=p_cells or None,
                                 placed_items=current_state.grid.placed_items,
                                 occupied_cells=occupied,
@@ -1246,14 +1252,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 not fit_targets
                                 and initial_frame is None
                                 and last_frame is not None
-                                and len(empty_cells) >= len(cat_item.cells)
+                                and len(empty_cells) >= len(place_item.cells)
                                 and _sc >= 8.0
                                 and time.monotonic() < turn_deadline - 10.0
                             ):
                                 reconfig_mv = plan_bag_reconfiguration(
                                     current_state.grid.unlocked_mask,
                                     occupied,
-                                    target_shape=cat_item.cells,
+                                    target_shape=place_item.cells,
                                 )
                                 if reconfig_mv is not None:
                                     ok_rc, last_frame, current_state = self._execute_bag_reconfig(
@@ -1271,7 +1277,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                             cal,
                                             current_state.grid.unlocked_mask,
                                             empty_cells,
-                                            cat_item,
+                                            place_item,
                                             partner_cells=p_cells or None,
                                             placed_items=current_state.grid.placed_items,
                                             occupied_cells=occupied,
@@ -1283,14 +1289,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 not fit_targets
                                 and self._settle_delay_s > 0
                                 and last_frame is not None
-                                and len(cat_item.cells) >= 2
-                                and len(empty_cells) >= len(cat_item.cells)
+                                and len(place_item.cells) >= 2
+                                and len(empty_cells) >= len(place_item.cells)
                                 and _sc >= 8.0
                                 and repacks_this_turn < 2
                                 and time.monotonic() < turn_deadline - 8.0
                             ):
-                                item_w = max(1, len({c.col for c in cat_item.cells}))
-                                item_h = max(1, len({c.row for c in cat_item.cells}))
+                                item_w = max(1, len({c.col for c in place_item.cells}))
+                                item_h = max(1, len({c.row for c in place_item.cells}))
                                 ok_rp, last_frame, rp_xy, rp_rot, _rp_h = self._repack_board_for_dims(
                                     last_frame,
                                     current_state,
@@ -1315,7 +1321,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         cal,
                                         current_state.grid.unlocked_mask,
                                         empty_cells,
-                                        cat_item,
+                                        place_item,
                                         partner_cells=p_cells or None,
                                         placed_items=current_state.grid.placed_items,
                                         occupied_cells=occupied,
@@ -1432,9 +1438,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         empty_cells = _find_empty_unlocked_cells(
                                             current_state.grid.unlocked_mask, occupied
                                         )
-                                        if cat_item is not None:
+                                        if place_item is not None:
                                             fit_targets = self._find_fitting_targets_for_item(
-                                                cal, current_state.grid.unlocked_mask, empty_cells, cat_item
+                                                cal, current_state.grid.unlocked_mask, empty_cells, place_item
                                             )
                                             if fit_targets:
                                                 break
@@ -1479,9 +1485,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 empty_cells = _find_empty_unlocked_cells(
                                     current_state.grid.unlocked_mask, occupied
                                 )
-                                if cat_item is not None:
+                                if place_item is not None:
                                     fit_targets = self._find_fitting_targets_for_item(
-                                        cal, current_state.grid.unlocked_mask, empty_cells, cat_item
+                                        cal, current_state.grid.unlocked_mask, empty_cells, place_item
                                     )
 
                     landed_origin: Coord | None = None
@@ -1508,10 +1514,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             empty_cells,
                             dy_off,
                             before_frame=last_frame,
-                            is_2x2=is_2x2_offer or (cat_item is None),
+                            is_2x2=is_2x2_offer or (place_item is None),
                             preferred_targets=fit_targets,
                             partner_cells=p_cells or None,
-                            item_def=cat_item,
+                            item_def=place_item,
                             before_gold=gold,
                         )
                     else:

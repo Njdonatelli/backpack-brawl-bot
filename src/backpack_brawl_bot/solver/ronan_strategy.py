@@ -442,7 +442,6 @@ def score_ronan_offer(
                     "broom",
                     "torch",
                     "wooden_club",
-                    "dagger",
                 )
             )
             for bid in board_item_ids
@@ -451,14 +450,9 @@ def score_ronan_offer(
     is_endgame_carry = is_carry_weapon and rarity in ("epic", "legendary", "mythic")
     needs_carry_upgrade = is_carry_weapon and round_num >= 4 and not has_carry_weapon and weapons_count <= carry_cap
     wants_endgame_swap = (
-        is_carry_weapon
+        is_endgame_carry
         and round_num >= 8
-        and weapons_count <= 4
-        and (
-            weapons_count < carry_cap
-            or has_starter_weapon
-            or (is_endgame_carry and round_num >= 10)
-        )
+        and (weapons_count < carry_cap or (has_starter_weapon and weapons_count <= 3))
     )
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
@@ -500,7 +494,7 @@ def score_ronan_offer(
                 for bid in board_item_ids
             )
         )
-        sh_bonus = 22.0 if not has_shield_already else 14.0
+        sh_bonus = 26.0 if not has_shield_already else 14.0
         score += sh_bonus
         reasons.append(f"ronan_shield(+{sh_bonus:.0f})")
     elif (
@@ -557,9 +551,9 @@ def score_ronan_offer(
         )
     ):
         stam_boost = (
-            18.0
+            24.0
             if (weapons_count >= 2 and sustain_count < 2)
-            else (12.0 if ("banana" in low and weapons_count >= 2) else 8.0)
+            else (16.0 if (weapons_count >= 1 and sustain_count == 0) else 10.0)
         )
         score += stam_boost
         reasons.append(f"stamina_sustain(+{stam_boost:.0f})")

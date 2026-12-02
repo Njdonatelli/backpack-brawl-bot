@@ -41,6 +41,40 @@ _RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Exact in-game (width_cols, height_rows) footprints verified against live 8.0.1 & wiki.gg sprites
+# where catalog JSON defaulted to 1x2 or lacked an entry (e.g., Platemail).
+_LIVE_FOOTPRINT_OVERRIDES: dict[str, tuple[int, int]] = {
+    "berserker_helmet": (2, 2),
+    "skull_cap": (2, 2),
+    "leather_boots": (2, 2),
+    "steadfast_boots": (2, 2),
+    "jagged_blade": (1, 3),
+    "hooked_blade": (1, 3),
+    "wing_clipper": (1, 3),
+    "champion_s_ripper": (1, 4),
+    "platemail": (2, 3),
+    "plate_armor": (2, 3),
+}
+
+
+def _live_footprint_item_def(resolved_id: str, cat_item: ItemDef | None) -> ItemDef | None:
+    """Return an ItemDef carrying the verified live in-game cell rectangle for placement & CP-SAT."""
+    dims = _LIVE_FOOTPRINT_OVERRIDES.get(resolved_id)
+    if dims is None:
+        return cat_item
+    w, h = dims
+    rect_cells = [Coord(row=r, col=c) for r in range(h) for c in range(w)]
+    if cat_item is not None:
+        return cat_item.model_copy(update={"cells": rect_cells})
+    return ItemDef(
+        id=resolved_id,
+        name=resolved_id.replace("_", " ").title(),
+        cost=8,
+        rarity="epic",
+        cells=rect_cells,
+    )
+
+
 def _cell_center(calibration: CalibrationConfig, cell: Coord) -> tuple[int, int]:
     """Convert a board (row, col) coordinate to pixel (x, y) center."""
     return calibration.cell_center(cell.row, cell.col)
