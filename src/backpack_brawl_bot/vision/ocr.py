@@ -139,7 +139,8 @@ def _get_rapid_ocr() -> Any:
     if _RAPID_SINGLETON is None:
         from rapidocr import RapidOCR
 
-        _RAPID_SINGLETON = RapidOCR()
+        # Silence RapidOCR's per-empty-crop WARNING spam while keeping ERROR+ logs visible.
+        _RAPID_SINGLETON = RapidOCR(params={"Global.log_level": "error"})
     return _RAPID_SINGLETON
 
 

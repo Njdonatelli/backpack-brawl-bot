@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from backpack_brawl_bot.models.schemas import Coord, ScreenState
 from backpack_brawl_bot.vision import (
@@ -235,3 +236,17 @@ def test_detect_occupied_cells_and_dynamic_shop_coins() -> None:
     assert len(offers) == 2
     assert offers[0].cost == 4 and offers[0].on_sale is False and offers[0].drag_xy is not None
     assert offers[1].cost == 2 and offers[1].on_sale is True and offers[1].drag_xy is not None
+
+
+def test_rapid_ocr_silences_empty_crop_warning(capsys: pytest.CaptureFixture[str]) -> None:
+    import logging
+
+    from backpack_brawl_bot.vision.ocr import RapidOcrEngine
+
+    eng = RapidOcrEngine()
+    blank = np.zeros((120, 120, 3), dtype=np.uint8)
+    assert eng.detect_boxes(blank) == []
+    captured = capsys.readouterr()
+    assert "text detection result is empty" not in captured.err
+    assert "text detection result is empty" not in captured.out
+    assert logging.getLogger("RapidOCR").level >= logging.ERROR
