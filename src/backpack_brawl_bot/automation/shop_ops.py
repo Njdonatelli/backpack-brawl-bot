@@ -412,11 +412,15 @@ class ShopOpsMixin:
                     "dagger",
                 )
             )
-            if tip.category == "weapon":
-                if not is_disposable_starter_wpn:
-                    continue
-                if self._tracker is not None and self._tracker.stamina_weapon_count(self._catalog) <= 1:
-                    continue
+            # Never sell Ronan's last stamina weapon even if partial tooltip OCR missed category=="weapon"!
+            if (
+                is_disposable_starter_wpn
+                and self._tracker is not None
+                and self._tracker.stamina_weapon_count(self._catalog) <= 1
+            ):
+                continue
+            if tip.category == "weapon" and not is_disposable_starter_wpn:
+                continue
 
             is_known_junk = (
                 any(jw in low_name for jw in _JUNK_BOARD_WORDS)

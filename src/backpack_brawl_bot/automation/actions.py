@@ -492,6 +492,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         weapons_bought = 0
         bought_names: list[str] = []
         tried_slots: set[int] = set()
+        bought_slots: set[int] = set()
         slot_tooltips: dict[int, ItemTooltip | None] = {}
         scanned_board_cells: set[Coord] = set()
 
@@ -1170,7 +1171,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 "nightshade": 1,
                                 "weathered_skull": 1,
                                 "wing_clipper": 2,
-                                "cactus": 3,
+                                "cactus": 2,
                                 "banana": 2,
                                 "apple": 1,
                                 "red_apple": 1,
@@ -1337,8 +1338,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     rid = self._resolve_catalog_item_id(offer_obj.item_id, lbl)
                     c_it = self._catalog.items.get(rid)
                     is_bg = 1 if ((tip_obj is not None and tip_obj.is_bag) or (c_it is not None and c_it.is_bag)) else 0
-                    # Only force bags ahead of high-scoring weapons/armor when board is still cramped.
-                    bag_prio = is_bg if (_uc < 26 and _ec < 6) else 0
+                    # Whenever the board is tight (<6 empty cells), buy affordable bags FIRST so they
+                    # unlock fresh contiguous cells for big weapons/shields in the same shop!
+                    bag_prio = is_bg if _ec < 6 else 0
                     return (bag_prio, sc_val)
 
                 scored_offers.sort(key=_offer_sort_key, reverse=True)
@@ -1645,7 +1647,42 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             min_h=bm_h,
                         )
                     elif fit_targets is not None and not fit_targets:
-                        ok, after_frame = False, None
+                        # High-priority carry weapon (e.g. Bloodletter, Fanged Axe, Jagged Blade, Tournament Lance):
+                        # buy into Storage when Storage isn't crowded (<3 blobs) so end-of-turn CP-SAT repacking
+                        # or next-turn bag expansion seats it instead of losing it on reroll!
+                        cur_st_blobs = (
+                            len(_find_storage_item_blobs(last_frame, cal))
+                            if last_frame is not None and self._settle_delay_s > 0
+                            else 99
+                        )
+                        if (
+                            self._settle_delay_s > 0
+                            and _sc >= 40.0
+                            and tip is not None
+                            and tip.category == "weapon"
+                            and cur_st_blobs < 3
+                        ):
+                            st_x, st_y = _storage_center(cal, 0)
+                            self._controller.drag(sx, sy, st_x, st_y, duration_ms=260)
+                            time.sleep(0.24)
+                            st_frame = self._controller.screencap()
+                            g_st = (
+                                self._recognizer.parse_hud_int(st_frame, "gold")
+                                if hasattr(self._recognizer, "parse_hud_int")
+                                else None
+                            )
+                            if g_st is not None and g_st < gold:
+                                ok, after_frame = False, st_frame
+                                bought_slots.add(go.slot_index)
+                                self._think(
+                                    "RESCUE",
+                                    f"Secured {label} ({go.cost}g, score {_sc:+.1f}) into Storage for CP-SAT repack",
+                                    level="info",
+                                )
+                            else:
+                                ok, after_frame = False, None
+                        else:
+                            ok, after_frame = False, None
                     elif empty_cells:
                         ok, after_frame, landed_origin = self._try_place_item(
                             sx,
@@ -1677,6 +1714,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     f"{label} bounced into Storage ({gold}g -> {g_after}g); queued for end-of-turn rescue",
                                 )
                     if ok:
+                        bought_slots.add(go.slot_index)
+                        if is_bag_offer:
+                            # New bag unlocked fresh cells: allow retrying any big item in this same shop
+                            # that previously failed fit_targets before the bag was placed!
+                            tried_slots.intersection_update(bought_slots)
                         self._think(
                             "BUY",
                             f"Bought {label} ({go.cost}g, score {_sc:+.1f}) -> {reason}",
@@ -1865,6 +1907,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         meta={"rerolls": rerolls, "cost": rr_cost, "gold_after": max(0, gold - rr_cost)},
                     )
                     tried_slots.clear()
+                    bought_slots.clear()
                     slot_tooltips.clear()
                     if self._tracker is not None:
                         self._tracker.gold = max(0, self._tracker.gold - rr_cost)
@@ -1889,6 +1932,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             refreshed.grid.storage_items.extend(current_state.grid.storage_items)
                         current_state = refreshed
                     tried_slots.clear()
+                    bought_slots.clear()
                     slot_tooltips.clear()
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.

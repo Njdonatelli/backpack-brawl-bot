@@ -493,6 +493,9 @@ def score_ronan_offer(
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
 
+    if is_carry_weapon and round_num >= 3 and weapons_count < 2:
+        score += 15.0
+        reasons.append("starved_for_carry_weapon(+15)")
     if is_carry_weapon and round_num >= 6 and (
         weapons_count < carry_cap or not has_carry_weapon or wants_endgame_swap
     ):

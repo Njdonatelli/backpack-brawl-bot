@@ -900,3 +900,47 @@ def test_ronan_rejects_broom_and_orphan_armor_kit_and_caps_carry_without_sustain
         gold=10,
     )
     assert "stamina_cap" in r_axe and sc_axe < 5.0
+
+
+def test_sell_visual_weak_protects_last_wooden_sword_even_when_ocr_category_is_accessory() -> None:
+    from unittest.mock import MagicMock
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.state import PersistentBoardTracker
+    from backpack_brawl_bot.vision.ocr import OcrBox
+
+    cal = _make_cal().scale_to(1600, 720)
+    cat = load_catalog()
+    tracker = PersistentBoardTracker()
+    tracker.record_buy("wooden_sword", origin=Coord(row=1, col=2), cost=3, catalog=cat)
+    ctrl = MagicMock()
+    ctrl.screencap.return_value = np.zeros((1600, 720, 3), dtype=np.uint8)
+    rec = MagicMock()
+    rec.detect_occupied_cells.return_value = {Coord(row=1, col=2)}
+    # Partial OCR reads "Wooden Sword" without "Damage"/"Weapon" -> category defaults to "accessory"
+    rec.ocr_fn.detect_boxes.return_value = [
+        OcrBox(text="Wooden Sword", score=0.95, x=10, y=10, w=120, h=30)
+    ]
+    act = BackpackShopTurnAction(
+        controller=ctrl,
+        recognizer=rec,
+        catalog=cat,
+        calibration=cal,
+        settle_delay_s=0.01,
+        tracker=tracker,
+    )
+    act._sleep = lambda _s: None  # type: ignore[method-assign]
+    ops: list[dict] = []
+    sold, _ = act._sell_untracked_weak_board_cell(
+        np.zeros((1600, 720, 3), dtype=np.uint8),
+        cal,
+        {Coord(row=1, col=2)},
+        round_num=9,
+        offer_rarity="epic",
+        reason_label="test",
+        executed_ops=ops,
+    )
+    assert sold is False
+    assert ops == []
+    ctrl.drag.assert_not_called()

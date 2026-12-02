@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.10] - 2026-12-02
+
+### Fixed
+- Fixed bag-then-item shop ordering & slot retry bug discovered via `live_thoughts.jsonl`: always prioritize affordable bags ahead of big items whenever `< 6` empty cells remain, and clear non-bought `tried_slots` after placing a bag so skipped high-value items in the same shop (`Knight's Aegis`, `Berserker Helmet`, `Jagged Blade`, `Fanged Axe`) immediately re-evaluate and seat into the brand-new cells.
+- Protected Ronan's last stamina weapon in `_sell_untracked_weak_board_cell` regardless of tooltip OCR `category` (preventing `Wooden Sword` from being sold when partial OCR returned `category="accessory"` and leaving Ronan with 0 stamina weapons on R12).
+- Added Storage-capture fallback for `+40+` carry weapons (`Bloodletter`, `Fanged Axe`, `Tournament Lance`, `Jagged Blade`) when Storage has `< 3` blobs so end-of-turn CP-SAT repacking seats them instead of abandoning Legendary weapons on reroll; lowered `cactus` cap to `2` and added `+15` `starved_for_carry_weapon` boost when `weapons_count < 2`.
+
 ## [0.9.9] - 2026-12-02
 
 ### Added
