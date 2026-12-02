@@ -599,6 +599,22 @@ def collect_home_rewards(
             if thought_feed is not None:
                 thought_feed.emit("REWARD", f"Claimed on {page.name}: '{btn_label}'", meta=action_rec)
 
+            # Opening a chest triggers a multi-tap card-reveal animation without OCR text until finished.
+            # Tap center-lower screen until the 'Chests' shelf (or Home 'Play') reappears cleanly.
+            if page.name == "chests" and btn_label.strip().lower() == "open":
+                for _rev in range(6):
+                    if time.monotonic() >= deadline - 3.0:
+                        break
+                    rev_boxes = detect_boxes(cur_frame)
+                    rev_joined = " ".join(b.text.lower() for b in rev_boxes)
+                    if "chests" in rev_joined or _is_on_home_screen(cur_frame, rev_boxes, recognizer):
+                        break
+                    ctrl.click(int(fw * 0.50), int(fh * 0.72))
+                    result.gestures += 1
+                    if settle_delay_s > 0:
+                        time.sleep(max(0.55, settle_delay_s))
+                    cur_frame = ctrl.screencap()
+
         returned, cur_frame, exit_g = _return_to_home_screen(
             ctrl,
             detect_boxes,

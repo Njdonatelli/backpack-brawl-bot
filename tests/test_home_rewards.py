@@ -226,3 +226,68 @@ def test_real_chests_screen_skips_grey_claim_and_selects_green_open() -> None:
     assert res is not None
     assert res[1] == "Open"
     assert abs(res[0].cx - 360) <= 10 and abs(res[0].cy - 960) <= 10
+
+
+def test_chests_open_taps_through_card_reveal_animation_and_returns_home() -> None:
+    from backpack_brawl_bot.models import ScreenState
+
+    home_frame = _make_home_frame_with_badges({"chests", "store_free"})
+    chests_open = np.full((1600, 720, 3), (60, 190, 60), dtype=np.uint8)
+    reveal_1 = np.full((1600, 720, 3), (20, 20, 40), dtype=np.uint8)
+    reveal_2 = np.full((1600, 720, 3), (30, 30, 50), dtype=np.uint8)
+    chests_done = np.full((1600, 720, 3), (80, 80, 80), dtype=np.uint8)
+    store_frame = np.full((1600, 720, 3), (70, 200, 70), dtype=np.uint8)
+    store_done = np.full((1600, 720, 3), (120, 120, 120), dtype=np.uint8)
+
+    # Sequence: enter chests -> tap Open -> 2 reveal frames (no 'Chests' text) -> back on Chests (done)
+    # -> bottom-left Back exits to Home -> enters store_free -> taps Free -> exits to Home.
+    frames = [
+        chests_open,
+        reveal_1,
+        reveal_2,
+        chests_done,
+        home_frame,
+        store_frame,
+        store_done,
+        home_frame,
+    ]
+    idx = {"i": 0}
+
+    def _cap() -> np.ndarray:
+        out = frames[min(idx["i"], len(frames) - 1)]
+        idx["i"] += 1
+        return out
+
+    def _ocr(img: np.ndarray) -> list[OcrBox]:
+        b0 = int(img[0, 0, 0])
+        if b0 == 35:
+            return [OcrBox(text="Play", score=0.99, x=260, y=1020, w=200, h=80)]
+        if b0 == 60:
+            return [
+                OcrBox(text="Chests", score=0.99, x=300, y=160, w=120, h=48),
+                OcrBox(text="Open", score=0.99, x=315, y=940, w=90, h=40),
+            ]
+        if b0 in (20, 30):
+            return [OcrBox(text="+244", score=0.95, x=300, y=600, w=120, h=48)]
+        if b0 == 80:
+            return [
+                OcrBox(text="Chests", score=0.99, x=300, y=160, w=120, h=48),
+                OcrBox(text="2h 59m", score=0.98, x=300, y=940, w=120, h=40),
+            ]
+        if b0 == 70:
+            return [OcrBox(text="Free", score=0.99, x=140, y=540, w=100, h=48)]
+        return [OcrBox(text="$4.99", score=0.98, x=480, y=540, w=110, h=48)]
+
+    ctrl = MagicMock()
+    ctrl.screencap.side_effect = _cap
+    rec = MagicMock()
+    rec.ocr_fn.detect_boxes.side_effect = _ocr
+    rec.classify_screen.side_effect = lambda img: (
+        (ScreenState.HOME, 0.96) if int(img[0, 0, 0]) == 35 else (ScreenState.UNKNOWN, 0.4)
+    )
+
+    res, _ = collect_home_rewards(ctrl, rec, home_frame, settle_delay_s=0.001)
+    assert res.pages_checked == ["chests", "store_free"]
+    assert res.claims_made == 2
+    assert [a["button"] for a in res.claimed_actions] == ["Open", "Free"]
+    assert res.returned_home is True

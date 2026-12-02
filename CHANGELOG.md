@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.15] - 2026-12-02
+
+### Fixed
+- Added multi-tap chest-opening card-reveal handler in `collect_home_rewards` (taps center-lower `(0.50, 0.72)` after clicking `Open` until `'Chests'` or Home reappears) so chest reveals no longer consume `_return_to_home_screen`'s exit budget and all remaining badged Home pages (`trophy_scroll`, `season_pass`, `quests`, `milestone_tree`, `store_free`, `guilds`) get swept cleanly.
+
 ## [0.9.14] - 2026-12-02
 
 ### Fixed
