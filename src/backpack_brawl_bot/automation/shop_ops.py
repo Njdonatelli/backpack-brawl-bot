@@ -309,6 +309,14 @@ class ShopOpsMixin:
             "petal",
             "seed",
             "branch",
+            "essence",
+            "scarab",
+            "spice",
+            "pendant",
+            "water potion",
+            "cloak",
+            "doll",
+            "quiver",
         )
         # Safe empty left wood margin (outside all shop/board tooltips & Craft Recipe icons).
         dismiss_xy = (

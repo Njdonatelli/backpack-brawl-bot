@@ -59,14 +59,13 @@ _TIER_S = (
     "chainmail",
     "bolstered helmet",
     "iron helmet",
+    "berserker helmet",
+    "gloves of power",
     "mandalorian",
     "vanguard belt",
     "potion belt",
-    "speed essence",
     "heavenly skull",
     "cactrio",
-    "tusk",
-    "cactus",
     "stamina potion",
     "tenacity potion",
     "potion of botulinum",
@@ -94,20 +93,8 @@ _TIER_A = (
     "armor",
     "helm",
     "dagger",
-    "apple",
-    "herb",
-    "water potion",
-    "poison potion",
-    "ruby",
-    "emerald",
-    "topaz",
-    "sapphire",
-    "amethyst",
     "gloves",
     "boots",
-    "ring",
-    "amulet",
-    "torch",
     "axe",
     "spear",
     "lance",
@@ -126,12 +113,19 @@ _AVOID_ALWAYS = (
     "frost essence",
     "fire essence",
     "poison essence",
+    "life essence",
+    "holy essence",
+    "magic essence",
+    "death essence",
+    "speed essence",
     "cave bat",
     "werewolf",
+    "quiver",
 )
-_AVOID_LATE = ("wooden stick", "torch", "broom", "rock")
+_AVOID_LATE = ("wooden stick", "torch", "broom", "rock", "apple")
 _JUNK_ITEMS = (
     "pebble",
+    "rock",
     "coal",
     "fisherman",
     "fisherman's hook",
@@ -171,6 +165,19 @@ _JUNK_ITEMS = (
     "brain",
     "branch",
     "feather",
+    "weathered skull",
+    "spice",
+    "emerald scarab",
+    "scarab",
+    "amethyst pendant",
+    "ethereal cloak",
+    "leather cloak",
+    "creepy doll",
+    "water potion",
+    "bronze bar",
+    "iron bar",
+    "steel bar",
+    "apple",
 )
 
 _RARITY_BONUS = {
@@ -311,10 +318,14 @@ def score_ronan_offer(
     if any(k in low for k in ("health potion", "healing potion")):
         score -= 6.0
         reasons.append("ronan_hp_pot_late(-6)")
-    # Late-game pure economy items cannot pay back their gold + board space past R10.
-    if round_num >= 10 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
-        score -= 12.0
-        reasons.append("late_econ_trap(-12)")
+    # Late-game pure economy items cannot pay back their gold + board space past R5.
+    if round_num >= 6 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
+        score -= 18.0
+        reasons.append("late_econ_trap(-18)")
+    # Stop buying single Cactus / Tusk clutter past R5 once early crafts are done.
+    if round_num >= 6 and any(k in low for k in ("cactus", "tusk")) and "cactrio" not in low:
+        score -= 16.0
+        reasons.append("late_small_craft_clutter(-16)")
     # Avoid low-tier stamina-hog starter weapons past R6 (and common Dagger past R8).
     if round_num >= 6 and any(k in low for k in ("training blade", "wooden sword", "wooden club", "broom")):
         score -= 20.0
@@ -367,8 +378,8 @@ def score_ronan_offer(
         reasons.append("zero_stam_synergy(+3)")
 
     if is_carry_weapon and round_num >= 6 and weapons_count < carry_cap:
-        score += 10.0
-        reasons.append("late_carry_weapon(+10)")
+        score += 18.0
+        reasons.append("late_carry_weapon(+18)")
 
     if round_num >= 2 and not is_off_class and is_shield_item:
         has_shield_already = bool(
