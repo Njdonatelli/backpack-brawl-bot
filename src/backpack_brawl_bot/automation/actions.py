@@ -2784,7 +2784,7 @@ class BackpackShopTurnAction(CustomAction):
                             current_state = refreshed
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 60.0 if init_gold >= 25 else 50.0
+        turn_budget_s = 48.0 if init_gold >= 25 else 40.0
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
 
         # Rescue items and bags sitting in Storage before shopping (capped at 14s).
