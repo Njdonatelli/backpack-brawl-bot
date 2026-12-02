@@ -83,9 +83,12 @@ HOME_REWARD_PAGES: tuple[HomeRewardPage, ...] = (
 )
 
 _BATTLE_TAB_FRAC = (0.50, 0.953)
+_MODAL_BACK_BOTTOM_LEFT_FRAC = (0.088, 0.960)
 _MODAL_BACK_FRAC = (0.083, 0.047)
 _MODAL_CLOSE_RIGHT_FRAC = (0.915, 0.055)
 _MODAL_CARD_CLOSE_FRAC = (0.905, 0.145)
+
+_CHEST_COUNT_RE = re.compile(r"^\s*[x×]\s*(\d+)\s*$", re.IGNORECASE)
 
 _CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\beur\b|\bgbp\b", re.IGNORECASE)
 _PRICE_NUMBER_RE = re.compile(r"^\s*\d+(?:[.,]\d+)?\s*$")
@@ -145,8 +148,8 @@ _EARNED_CLAIM_PHRASES = (
     "claim free",
     "claim",
     "collect",
-    "free",
     "open",
+    "free",
 )
 
 
@@ -241,6 +244,25 @@ def _has_nearby_cost_or_ad(box: OcrBox, all_boxes: list[OcrBox], frame_h: int, f
     return False
 
 
+def _is_button_visually_disabled(frame: np.ndarray | None, box: OcrBox) -> bool:
+    """Return True if the button behind `box` is desaturated grey (disabled, e.g. 'Claim!' at 19/100)."""
+    if frame is None or frame.size == 0:
+        return False
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    pad_x = max(16, int(fw * 0.03))
+    pad_y = max(12, int(fh * 0.012))
+    x0 = max(0, box.x - pad_x)
+    y0 = max(0, box.y - pad_y)
+    x1 = min(fw, box.x + box.w + pad_x)
+    y1 = min(fh, box.y + box.h + pad_y)
+    crop = frame[y0:y1, x0:x1]
+    if crop.size == 0:
+        return False
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    # Active green/gold/orange claim buttons have high saturation (>= 70); grey disabled buttons < 30.
+    return float(hsv[:, :, 1].mean()) < 42.0
+
+
 def find_safe_reward_claim_button(
     boxes: list[OcrBox],
     frame_h: int,
@@ -248,11 +270,12 @@ def find_safe_reward_claim_button(
     *,
     strict_free_only: bool = False,
     skip_coords: list[tuple[int, int]] | None = None,
+    frame: np.ndarray | None = None,
 ) -> tuple[OcrBox, str] | None:
     """Locate the highest-priority zero-cost Claim/Open/Free/Continue button, or None.
 
     Enforces strict zero-spend guards: never taps real-money ($), gem/coin costs, ads,
-    top currency HUD (+), or bottom navigation tabs.
+    disabled grey buttons, top currency HUD (+), or bottom navigation tabs.
     """
     if not boxes:
         return None
@@ -298,6 +321,8 @@ def find_safe_reward_claim_button(
                 continue
             if _has_nearby_cost_or_ad(b, boxes, frame_h, frame_w):
                 continue
+            if _is_button_visually_disabled(frame, b):
+                continue
             return b, txt
 
     # 3. Standalone "Continue" / "Ok" only on a reward modal (when "play" is NOT on screen)
@@ -312,6 +337,33 @@ def find_safe_reward_claim_button(
                     return b, b.text.strip()
 
     return None
+
+
+def _find_unopened_chest_tab(
+    boxes: list[OcrBox],
+    frame_h: int,
+    skip_coords: list[tuple[int, int]] | None = None,
+    frame_w: int = 720,
+) -> tuple[OcrBox, str] | None:
+    """On the Chests screen, locate an earned chest tab showing 'xN' (N > 0) in the bottom shelf."""
+    y_min = int(frame_h * 0.76)
+    y_max = int(frame_h * 0.87)
+    skip_tol = max(24, int(frame_w * 0.04))
+    best: tuple[int, OcrBox, str] | None = None
+    for b in boxes:
+        if not (y_min <= b.cy <= y_max):
+            continue
+        if skip_coords and any(
+            abs(int(b.cx) - sx) <= skip_tol and abs(int(b.cy) - sy) <= skip_tol
+            for sx, sy in skip_coords
+        ):
+            continue
+        m = _CHEST_COUNT_RE.match(b.text.strip())
+        if m:
+            cnt = int(m.group(1))
+            if cnt > 0 and (best is None or cnt > best[0]):
+                best = (cnt, b, b.text.strip())
+    return (best[1], best[2]) if best is not None else None
 
 
 def _is_on_home_screen(
@@ -377,15 +429,15 @@ def _return_to_home_screen(
             return True, cur_frame, gestures
 
         # Dismiss any lingering reward-reveal popup first.
-        reveal = find_safe_reward_claim_button(boxes, fh, fw, strict_free_only=True)
+        reveal = find_safe_reward_claim_button(boxes, fh, fw, strict_free_only=True, frame=cur_frame)
         if reveal is not None and any(p in reveal[1].lower() for p in _REVEAL_PHRASES + ("continue", "ok")):
             ctrl.click(int(reveal[0].cx), int(reveal[0].cy))
             gestures += 1
-        elif nav_kind == "tab" or attempt >= 3:
+        elif nav_kind == "tab" or attempt >= 4:
             ctrl.click(int(fw * _BATTLE_TAB_FRAC[0]), int(fh * _BATTLE_TAB_FRAC[1]))
             gestures += 1
         elif attempt == 0:
-            # Prefer explicit Close / Back OCR button if present, else top-left back arrow.
+            # Prefer explicit Close / Back OCR button if present, else Backpack Brawl's bottom-left Back arrow.
             close_btn = next(
                 (
                     b
@@ -398,9 +450,15 @@ def _return_to_home_screen(
             if close_btn is not None:
                 ctrl.click(int(close_btn.cx), int(close_btn.cy))
             else:
-                ctrl.click(int(fw * _MODAL_BACK_FRAC[0]), int(fh * _MODAL_BACK_FRAC[1]))
+                ctrl.click(
+                    int(fw * _MODAL_BACK_BOTTOM_LEFT_FRAC[0]),
+                    int(fh * _MODAL_BACK_BOTTOM_LEFT_FRAC[1]),
+                )
             gestures += 1
         elif attempt == 1:
+            ctrl.click(int(fw * _MODAL_BACK_FRAC[0]), int(fh * _MODAL_BACK_FRAC[1]))
+            gestures += 1
+        elif attempt == 2:
             ctrl.click(int(fw * _MODAL_CARD_CLOSE_FRAC[0]), int(fh * _MODAL_CARD_CLOSE_FRAC[1]))
             gestures += 1
         else:
@@ -491,7 +549,21 @@ def collect_home_rewards(
                 fw,
                 strict_free_only=page.strict_free_only,
                 skip_coords=blocked_coords,
+                frame=cur_frame if settle_delay_s > 0 else None,
             )
+            if match is None and page.name == "chests":
+                # Switch to any earned unopened chest shelf tab (e.g. 'x77', 'x9') if current tab is empty.
+                chest_tab = _find_unopened_chest_tab(boxes, fh, skip_coords=blocked_coords, frame_w=fw)
+                if chest_tab is not None:
+                    tab_box, _tab_lbl = chest_tab
+                    tab_xy = (int(tab_box.cx), int(tab_box.cy) - int(fh * 0.03))
+                    ctrl.click(*tab_xy)
+                    result.gestures += 1
+                    blocked_coords.append((int(tab_box.cx), int(tab_box.cy)))
+                    if settle_delay_s > 0:
+                        time.sleep(max(0.45, settle_delay_s))
+                    cur_frame = ctrl.screencap()
+                    continue
             if match is None:
                 break
             btn_box, btn_label = match

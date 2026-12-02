@@ -164,9 +164,9 @@ def test_dead_tap_guard_skips_unresponsive_claim_and_advances_to_next_page() -> 
     from backpack_brawl_bot.models import ScreenState
 
     home_frame = _make_home_frame_with_badges({"chests", "store_free"})
-    same_modal = np.full((1600, 720, 3), 60, dtype=np.uint8)
-    store_frame = np.full((1600, 720, 3), 90, dtype=np.uint8)
-    store_after = np.full((1600, 720, 3), 130, dtype=np.uint8)
+    same_modal = np.full((1600, 720, 3), (60, 180, 60), dtype=np.uint8)
+    store_frame = np.full((1600, 720, 3), (90, 200, 90), dtype=np.uint8)
+    store_after = np.full((1600, 720, 3), (130, 130, 130), dtype=np.uint8)
 
     # On chests, 'Claim!' at (558, 371) never changes the frame -> dead-tap guard skips it
     # after 1 tap instead of looping 8x, then exits via classify_screen==HOME and moves to store_free!
@@ -203,3 +203,26 @@ def test_dead_tap_guard_skips_unresponsive_claim_and_advances_to_next_page() -> 
     assert res.claims_made == 1
     assert res.claimed_actions[0]["page"] == "store_free"
     assert res.returned_home is True
+
+
+def test_real_chests_screen_skips_grey_claim_and_selects_green_open() -> None:
+    sample = Path(
+        r"C:\Users\nicol\.gemini\antigravity\brain\5b59c14d-b8cd-45f1-a278-d7b24e32d8b0\scratch\current_screen.jpg"
+    )
+    if not sample.exists():
+        return
+    img = cv2.imread(str(sample))
+    assert img is not None
+    h, w = img.shape[:2]
+    boxes = [
+        OcrBox(text="Chests", score=0.98, x=300, y=160, w=120, h=48),
+        OcrBox(text="19/100", score=0.98, x=200, y=358, w=90, h=36),
+        OcrBox(text="Claim!", score=0.98, x=512, y=350, w=92, h=42),
+        OcrBox(text="Open", score=0.98, x=315, y=940, w=90, h=40),
+        OcrBox(text="Free", score=0.98, x=83, y=1305, w=60, h=36),
+        OcrBox(text="x77", score=0.98, x=250, y=1305, w=54, h=36),
+    ]
+    res = find_safe_reward_claim_button(boxes, h, w, strict_free_only=False, frame=img)
+    assert res is not None
+    assert res[1] == "Open"
+    assert abs(res[0].cx - 360) <= 10 and abs(res[0].cy - 960) <= 10

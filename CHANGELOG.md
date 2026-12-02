@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.14] - 2026-12-02
+
+### Fixed
+- Added HSV saturation check (`_is_button_visually_disabled`, `mean_sat < 42`) to `find_safe_reward_claim_button` so disabled grey buttons (like `Bonus Chest` `'Claim!'` at `19/100`) are skipped immediately without wasting taps.
+- Added Backpack Brawl's actual bottom-left Back arrow (`0.088, 0.960`) as the primary modal exit in `_return_to_home_screen`, prioritized `'Open'` ahead of `'Free'` on earned pages so the Chests bottom shelf `'Free'` tab isn't tapped instead of green `'Open'`, and added automatic `xN` chest-shelf tab switching (`_find_unopened_chest_tab`) for backlogged Victory Chests (`x77`, `x9`).
+
 ## [0.9.13] - 2026-12-02
 
 ### Fixed

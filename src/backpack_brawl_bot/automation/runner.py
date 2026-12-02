@@ -409,7 +409,10 @@ def _handle_unknown_screen(
     ):
         if idle_polls < 11:
             h, w = frame.shape[:2]
-            ctrl.click(int(w * 0.083), int(h * 0.047))
+            if idle_polls == 9:
+                ctrl.click(int(w * 0.088), int(h * 0.960))
+            else:
+                ctrl.click(int(w * 0.083), int(h * 0.047))
             return "unmatched_back_tap", False, texts
         if hasattr(ctrl, "stop_app"):
             ctrl.stop_app("com.rapidfiregames.backpackbrawl")
