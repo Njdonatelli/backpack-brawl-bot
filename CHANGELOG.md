@@ -13,6 +13,14 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.13] - 2026-12-02
+
+### Fixed
+- Eliminated `50/50` full-board rich-turn stalls (`42g-63g` unspent with 8 Cacti on board): `_sell_untracked_weak_board_cell` now skips tracked protected cells (`Boots`/`Shields`/`Armor`/`Bananas`/`Carry Weapons`) before sampling and extends `scan_deadline` to `6.5s` (`max_inspect>=6`) so board purges immediately find Cacti/Starters instead of timing out after 3 bottom-row taps.
+- Increased rich-turn `turn_budget_s` (`56s/50s/38s` -> `72s/60s/44s`) and `purge_dl` (`5.5s` -> `8.5s`) so `40g+` late-game shops actually execute 5-7 rerolls instead of stopping after 2 rerolls.
+- Extended Storage-capture fallback (`cur_st_blobs < 3`) to `+30+` Epic/Legendary/Mythic Armor & Shields (`Platemail`, `Scalemail`, `Thornwall`, `Knight's Aegis`, `Unbreakable Wall`) alongside carry weapons.
+- Blocked off-class late-game filler (`Frost Emblem`, `Pitahaya`, and orphan `Amethyst Pendant` without `Fine Sword`).
+
 ## [0.9.12] - 2026-12-02
 
 ### Fixed

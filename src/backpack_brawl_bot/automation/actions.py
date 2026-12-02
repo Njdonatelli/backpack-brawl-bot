@@ -563,7 +563,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 56.0 if init_gold >= 35 else (50.0 if init_gold >= 22 else 38.0)
+        turn_budget_s = 72.0 if init_gold >= 35 else (60.0 if init_gold >= 22 else 44.0)
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
         if self._thought_feed is not None:
             self._thought_feed.set_context(round_num=current_state.round_num or 1)
@@ -614,7 +614,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 and (len(init_empty) <= 5 or not _has_contiguous_pocket(init_empty, 2, 2))
                 and time.monotonic() < turn_deadline - 16.0
             ):
-                purge_dl = min(turn_deadline - 14.0, time.monotonic() + 5.5)
+                purge_dl = min(turn_deadline - 14.0, time.monotonic() + 8.5)
                 for _purge_i in range(2):
                     if time.monotonic() >= purge_dl or _has_contiguous_pocket(init_empty, 2, 2):
                         break
@@ -1655,11 +1655,31 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             if last_frame is not None and self._settle_delay_s > 0
                             else 99
                         )
+                        is_high_priority_gear = tip is not None and (
+                            (_sc >= 40.0 and tip.category == "weapon")
+                            or (
+                                _sc >= 30.0
+                                and tip.rarity.lower() in ("epic", "legendary", "mythic")
+                                and (
+                                    tip.category == "armor"
+                                    or any(
+                                        k in label.lower()
+                                        for k in (
+                                            "platemail",
+                                            "plate armor",
+                                            "scalemail",
+                                            "thornwall",
+                                            "aegis",
+                                            "shield",
+                                            "unbreakable",
+                                        )
+                                    )
+                                )
+                            )
+                        )
                         if (
                             self._settle_delay_s > 0
-                            and _sc >= 40.0
-                            and tip is not None
-                            and tip.category == "weapon"
+                            and is_high_priority_gear
                             and cur_st_blobs < 3
                         ):
                             st_x, st_y = _storage_center(cal, 0)

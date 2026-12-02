@@ -173,6 +173,8 @@ _JUNK_ITEMS = (
     "donut",
     "golden egg",
     "present",
+    "frost emblem",
+    "pitahaya",
     "flytrap",
     "mars flytrap",
     "nightshade",
@@ -537,6 +539,14 @@ def score_ronan_offer(
             armor_bonus = 4.0
         score += armor_bonus
         reasons.append(f"ronan_armor(+{armor_bonus:.0f})")
+
+    if "amethyst pendant" in low:
+        has_fine_sword = bool(
+            board_item_ids
+            and any("fine_sword" in bid.lower() or "fine sword" in bid.lower() for bid in board_item_ids)
+        )
+        if not has_fine_sword:
+            return -14.0, f"{label} ({cost}g): orphan_amethyst_pendant(-14)"
 
     if "armor kit" in low:
         if board_item_ids is not None:

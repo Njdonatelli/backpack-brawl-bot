@@ -944,3 +944,35 @@ def test_sell_visual_weak_protects_last_wooden_sword_even_when_ocr_category_is_a
     assert sold is False
     assert ops == []
     ctrl.drag.assert_not_called()
+
+
+def test_ronan_rejects_frost_emblem_pitahaya_and_orphan_amethyst_pendant() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    for name in ("Frost Emblem", "Pitahaya"):
+        tip = ItemTooltip(
+            name=name, category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=True
+        )
+        sc, _ = score_ronan_offer(
+            tip, name.lower().replace(" ", "_"), cost=5, on_sale=False, round_num=14,
+            unlocked_cells=48, weapons_count=2, empty_cells=3, gold=40,
+        )
+        assert sc <= -20.0
+
+    pendant = ItemTooltip(
+        name="Amethyst Pendant", category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_orphan, r_orphan = score_ronan_offer(
+        pendant, "amethyst_pendant", cost=7, on_sale=False, round_num=14,
+        unlocked_cells=48, weapons_count=2, empty_cells=3,
+        board_item_ids=["fanged_axe", "jagged_blade", "banana"], gold=40,
+    )
+    assert sc_orphan <= -14.0 and "orphan_amethyst_pendant" in r_orphan
+
+    sc_pair, _ = score_ronan_offer(
+        pendant, "amethyst_pendant", cost=7, on_sale=False, round_num=14,
+        unlocked_cells=48, weapons_count=2, empty_cells=3,
+        board_item_ids=["fine_sword", "banana"], gold=40,
+    )
+    assert sc_pair > 10.0

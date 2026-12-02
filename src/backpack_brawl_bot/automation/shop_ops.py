@@ -241,48 +241,6 @@ class ShopOpsMixin:
         if detect_boxes is None:
             return False, last_frame
 
-        tracked_occ: set[Coord] = set()
-        if self._tracker is not None:
-            for ti in self._tracker.placed_items:
-                if ti.item_id in self._catalog.items:
-                    tracked_occ.update(ti.occupied_cells(self._catalog))
-                else:
-                    tracked_occ.add(ti.origin)
-
-        empty_set = set(empty_cells or [])
-        scanned = already_scanned if already_scanned is not None else set()
-
-        def _adj_empty(c: Coord) -> int:
-            return sum(
-                1
-                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
-                if Coord(row=c.row + dr, col=c.col + dc) in empty_set
-            )
-
-        # Scan all occupied cells not yet inspected this turn (preferring cells adjacent to empty
-        # pockets, untracked boon spawns like Snowballs/Rocks, outside Champion's Bag, bottom rows first).
-        pool = sorted(
-            [c for c in occupied if c not in scanned],
-            key=lambda c: (
-                -_adj_empty(c),
-                0 if c not in tracked_occ else 1,
-                1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0,
-                -c.row,
-                c.col,
-            ),
-        )
-        sampled: list[Coord] = []
-        if preferred_cell is not None and preferred_cell in occupied and preferred_cell not in scanned:
-            sampled.append(preferred_cell)
-        for cell in pool:
-            if cell in sampled:
-                continue
-            min_dist = 1 if _adj_empty(cell) > 0 else 2
-            if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= min_dist for s in sampled):
-                sampled.append(cell)
-                if len(sampled) >= max_inspect:
-                    break
-
         _PROTECTED_WORDS = (
             "shield",
             "buckler",
@@ -325,7 +283,59 @@ class ShopOpsMixin:
             "crown",
             "vanguard",
             "quiver",
+            "boots",
         )
+        tracked_occ: set[Coord] = set()
+        protected_tracked_occ: set[Coord] = set()
+        if self._tracker is not None:
+            for ti in self._tracker.placed_items:
+                ti_cells = (
+                    ti.occupied_cells(self._catalog)
+                    if ti.item_id in self._catalog.items
+                    else [ti.origin]
+                )
+                tracked_occ.update(ti_cells)
+                ti_low = f"{ti.item_id} {ti.display_name or ''}".lower().replace("_", " ")
+                if any(pw in ti_low for pw in _PROTECTED_WORDS):
+                    protected_tracked_occ.update(ti_cells)
+
+        empty_set = set(empty_cells or [])
+        scanned = already_scanned if already_scanned is not None else set()
+
+        def _adj_empty(c: Coord) -> int:
+            return sum(
+                1
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if Coord(row=c.row + dr, col=c.col + dc) in empty_set
+            )
+
+        # Scan occupied cells not yet inspected this turn; skip known protected tracked items
+        # first so tooltip taps immediately hit Cacti/Snowballs/Rocks/Starters instead of Boots/Shields.
+        unprotected_cands = [
+            c for c in occupied if c not in scanned and c not in protected_tracked_occ
+        ]
+        pool_src = unprotected_cands if unprotected_cands else [c for c in occupied if c not in scanned]
+        pool = sorted(
+            pool_src,
+            key=lambda c: (
+                -_adj_empty(c),
+                0 if c not in tracked_occ else 1,
+                1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0,
+                -c.row,
+                c.col,
+            ),
+        )
+        sampled: list[Coord] = []
+        if preferred_cell is not None and preferred_cell in occupied and preferred_cell not in scanned:
+            sampled.append(preferred_cell)
+        for cell in pool:
+            if cell in sampled:
+                continue
+            min_dist = 1 if _adj_empty(cell) > 0 else 2
+            if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= min_dist for s in sampled):
+                sampled.append(cell)
+                if len(sampled) >= max_inspect:
+                    break
         _JUNK_BOARD_WORDS = (
             "snowball",
             "coconut",
@@ -375,7 +385,7 @@ class ShopOpsMixin:
             int(cal.resolution.height * 0.22),
         )
         sell_x, sell_y = _sell_drop_xy(cal)
-        scan_deadline = time.monotonic() + 3.8
+        scan_deadline = time.monotonic() + (6.5 if max_inspect >= 6 else 4.5)
 
         for cell in sampled:
             if time.monotonic() >= scan_deadline:
