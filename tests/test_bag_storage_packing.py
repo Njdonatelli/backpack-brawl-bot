@@ -6,6 +6,7 @@ import numpy as np
 
 from backpack_brawl_bot.automation.actions import (
     _bag_candidate_targets,
+    _bag_min_dims,
     _board_candidate_targets,
     _cell_center,
     _find_storage_item_blobs,
@@ -435,3 +436,27 @@ def test_ronan_buys_bags_past_r8_under_46_cells_and_prioritizes_shield_when_zero
         board_item_ids=["wooden_sword", "cactus"],
     )
     assert sc_sh > 25.0
+
+
+def test_bag_candidate_targets_rejects_2x2_bag_when_only_1x2_strips_remain() -> None:
+    cal = _make_cal()
+    # Unlock rows 1..4 cols 0..8 (36 cells) plus row 0 cols 0..6 and row 5 cols 0..6 ->
+    # only 1x2 horizontal strips remain at row 0 cols 7..8 and row 5 cols 7..8 (NO 2x2 locked block!).
+    mask = [[False] * 9 for _ in range(6)]
+    for r in range(1, 5):
+        for c in range(9):
+            mask[r][c] = True
+    for c in range(7):
+        mask[0][c] = True
+        mask[5][c] = True
+
+    assert _bag_candidate_targets(cal, mask, min_w=2, min_h=2) == []
+    assert len(_bag_candidate_targets(cal, mask, min_w=1, min_h=2)) == 2
+    assert len(_bag_candidate_targets(cal, mask, min_w=1, min_h=1)) >= 2
+
+    assert _bag_min_dims("Medium Bag") == (2, 2)
+    assert _bag_min_dims("Armor Pack") == (2, 2)
+    assert _bag_min_dims("Utility Pouch") == (2, 2)
+    assert _bag_min_dims("Fanny Pack") == (1, 2)
+    assert _bag_min_dims("Stamina Sack") == (1, 2)
+    assert _bag_min_dims("Pouch") == (1, 1)

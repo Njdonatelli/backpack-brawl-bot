@@ -516,10 +516,30 @@ def _find_empty_unlocked_cells(
     return champ_first + tall_first + singles
 
 
+def _bag_min_dims(label: str, cat_item: ItemDef | None = None) -> tuple[int, int]:
+    """Return minimum locked-block (w, h) required to place a bag without overlapping occupied bags."""
+    if cat_item is not None and cat_item.cells:
+        w = max(1, len({c.col for c in cat_item.cells}))
+        h = max(1, len({c.row for c in cat_item.cells}))
+        return (w, h)
+    low = (label or "").lower()
+    if "utility pouch" in low or "utility" in low:
+        return (2, 2)
+    if "pouch" in low:
+        return (1, 1)
+    if any(k in low for k in ("fanny", "stamina sack", "belt", "quiver")):
+        return (1, 2)
+    return (2, 2)
+
+
 def _bag_candidate_targets(
-    cal: CalibrationConfig, unlocked_mask: list[list[bool]]
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    *,
+    min_w: int = 1,
+    min_h: int = 1,
 ) -> list[tuple[int, int]]:
-    """Return up to 4 candidate locked targets (2x2 outward blocks first, then 1x2/2x1, then 1x1)."""
+    """Return up to 4 candidate locked targets matching bag geometry (never drop 2x2 bags on 1x2 strips)."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
     # Never place a new bag over Ronan's permanent center Champion's Bag (rows 2..3, cols 4..6).
@@ -559,6 +579,10 @@ def _bag_candidate_targets(
         scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
         return [xy for _, xy in scored_2x2[:4]]
 
+    # 2x2 bags MUST NOT fall back to 1x2 or 1x1 strips (would overlap & unseat existing occupied bags!).
+    if min_w >= 2 and min_h >= 2:
+        return []
+
     for r in range(rows):
         for c in range(cols):
             if safe_mask[r][c]:
@@ -596,6 +620,8 @@ def _bag_candidate_targets(
             else:
                 scored_1x1.append(((safe_row, adj_c), _cell_center(cal, Coord(row=r, col=c))))
     scored_1x2.sort(key=lambda pair: pair[0], reverse=True)
+    if min_w * min_h >= 2:
+        return [xy for _, xy in scored_1x2[:4]]
     scored_1x1.sort(key=lambda pair: pair[0], reverse=True)
     return ([xy for _, xy in scored_1x2] + [xy for _, xy in scored_1x1])[:4]
 
@@ -1034,10 +1060,12 @@ class BackpackShopTurnAction(CustomAction):
         unlocked_mask: list[list[bool]],
         dy_off: int,
         before_gold: int | None = None,
+        min_w: int = 1,
+        min_h: int = 1,
     ) -> tuple[bool, Any]:
-        """Drag a bag onto candidate locked cells and verify unlocked count increases."""
+        """Drag a bag onto candidate locked cells matching its size and verify unlocked count increases."""
         before_cnt = sum(sum(r) for r in unlocked_mask)
-        cands = _bag_candidate_targets(cal, unlocked_mask)
+        cands = _bag_candidate_targets(cal, unlocked_mask, min_w=min_w, min_h=min_h)
         if not cands:
             return False, None
         cur_sx, cur_sy = sx, sy
@@ -1920,16 +1948,32 @@ class BackpackShopTurnAction(CustomAction):
                 break
             blobs = _find_storage_item_blobs(last_frame, cal)
             bag_blobs = [
-                b for b in blobs if b["is_likely_bag"] and not _is_skipped(b["x"], b["y"], skipped_bags)
+                b
+                for b in blobs
+                if b["is_likely_bag"]
+                and not _is_skipped(b["x"], b["y"], skipped_bags)
+                and _bag_candidate_targets(
+                    cal,
+                    current_state.grid.unlocked_mask,
+                    min_w=int(b.get("est_width_cells", 2)),
+                    min_h=int(b.get("est_height_cells", 2)),
+                )
             ]
             if not bag_blobs:
                 break
             b0 = bag_blobs[0]
             bx, by = int(b0["x"]), int(b0["y"])
+            bag_w = int(b0.get("est_width_cells", 2))
             bag_h = int(b0.get("est_height_cells", 2))
             before_mask = [list(r) for r in current_state.grid.unlocked_mask]
             ok_bag, after_bag = self._try_place_bag(
-                bx, by, cal, current_state.grid.unlocked_mask, _drag_offset_y(cal, bag_h)
+                bx,
+                by,
+                cal,
+                current_state.grid.unlocked_mask,
+                _drag_offset_y(cal, bag_h),
+                min_w=bag_w,
+                min_h=bag_h,
             )
             if ok_bag and after_bag is not None:
                 last_frame = after_bag
@@ -2098,7 +2142,6 @@ class BackpackShopTurnAction(CustomAction):
         skipped: list[tuple[int, int]] = []
         sold = 0
         attempts = 0
-        has_locked_bag_room = bool(_bag_candidate_targets(cal, current_state.grid.unlocked_mask))
 
         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
         dismiss_xy = (
@@ -2146,11 +2189,21 @@ class BackpackShopTurnAction(CustomAction):
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
                 break
             blobs = _find_storage_item_blobs(last_frame, cal)
-            # Prefer selling non-bag items; never sell a Storage bag while locked cells remain.
+            # Only protect a Storage bag if a locked block of its size actually exists on the board.
             sell_blobs = [
                 b
                 for b in blobs
-                if not (b["is_likely_bag"] and has_locked_bag_room)
+                if not (
+                    b["is_likely_bag"]
+                    and bool(
+                        _bag_candidate_targets(
+                            cal,
+                            current_state.grid.unlocked_mask,
+                            min_w=int(b.get("est_width_cells", 2)),
+                            min_h=int(b.get("est_height_cells", 2)),
+                        )
+                    )
+                )
                 and not any(
                     abs(b["x"] - sx) <= skip_radius and abs(b["y"] - sy) <= skip_radius
                     for sx, sy in skipped
@@ -2183,13 +2236,26 @@ class BackpackShopTurnAction(CustomAction):
                 time.sleep(0.08)
                 low_name = tip.name.lower()
                 low_rar = tip.rarity.lower()
-                is_protected_bag = tip.is_bag and has_locked_bag_room
-                is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique")
-                is_protected_gear = any(pw in low_name for pw in _STORAGE_PROTECTED_WORDS)
-                if is_protected_bag or is_protected_tier or is_protected_gear:
-                    skipped.append((sx, sy))
-                    attempts += 1
-                    continue
+                if tip.is_bag:
+                    bmw, bmh = _bag_min_dims(tip.name)
+                    # Protect a bag ONLY if a locked block of its exact minimum footprint exists;
+                    # otherwise allow selling unfittable bags (e.g. 2x2 Armor Pack with only 1x2 strips left).
+                    if _bag_candidate_targets(
+                        cal,
+                        current_state.grid.unlocked_mask,
+                        min_w=bmw,
+                        min_h=bmh,
+                    ):
+                        skipped.append((sx, sy))
+                        attempts += 1
+                        continue
+                else:
+                    is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique")
+                    is_protected_gear = any(pw in low_name for pw in _STORAGE_PROTECTED_WORDS)
+                    if is_protected_tier or is_protected_gear:
+                        skipped.append((sx, sy))
+                        attempts += 1
+                        continue
 
             before_count = len(blobs)
             before_gold = (
@@ -2959,12 +3025,21 @@ class BackpackShopTurnAction(CustomAction):
                             cat_chk_s is not None and cat_chk_s.is_bag
                         )
                         # Allow bag expansion up to 46 cells normally and up to 52 cells whenever the
-                        # board is cramped (<4 empty cells), preventing full-board/Storage deadlocks.
+                        # board is cramped (<4 empty cells), ONLY when a locked block matching the
+                        # bag's geometry exists (never buy 2x2 bags when only 1x2 strips remain!).
                         eff_bag_cap = 52 if len(empty_cells) < 4 else max(46, opt_bag_cells)
+                        bag_min_w, bag_min_h = (
+                            _bag_min_dims(chk_lbl_s, cat_chk_s) if is_bag_s else (1, 1)
+                        )
                         if is_bag_s and (
                             unlocked_cnt >= 52
                             or (unlocked_cnt >= 46 and len(empty_cells) >= 4)
-                            or not _bag_candidate_targets(cal, current_state.grid.unlocked_mask)
+                            or not _bag_candidate_targets(
+                                cal,
+                                current_state.grid.unlocked_mask,
+                                min_w=bag_min_w,
+                                min_h=bag_min_h,
+                            )
                         ):
                             continue
                         sc, reason = score_ronan_offer(
@@ -3235,6 +3310,7 @@ class BackpackShopTurnAction(CustomAction):
 
                     landed_origin: Coord | None = None
                     if is_bag_offer:
+                        bm_w, bm_h = _bag_min_dims(label, cat_item)
                         ok, after_frame = self._try_place_bag(
                             sx,
                             sy,
@@ -3242,6 +3318,8 @@ class BackpackShopTurnAction(CustomAction):
                             current_state.grid.unlocked_mask,
                             bag_dy_off,
                             before_gold=gold,
+                            min_w=bm_w,
+                            min_h=bm_h,
                         )
                     elif fit_targets is not None and not fit_targets:
                         ok, after_frame = False, None
