@@ -32,6 +32,8 @@ class ReassessmentReport:
     high_gold_turns_pct: float = 0.0
     zero_buy_rich_turns: int = 0
     avg_board_fill_pct: float = 0.0
+    avg_storage_left: float = 0.0
+    wasted_storage_turns: int = 0
     error_counts: dict[str, int] = field(default_factory=dict)
     stop_reason: str = ""
     recommended_fixes: list[str] = field(default_factory=list)
@@ -58,7 +60,8 @@ class ReassessmentReport:
             ),
             (
                 f"  Shop: avg_end_gold={self.avg_end_gold:.1f}g | >=10g_left={self.high_gold_turns_pct:.0f}% | "
-                f"zero_buy_rich(>=$8)={self.zero_buy_rich_turns} | board_fill={self.avg_board_fill_pct:.0f}%"
+                f"zero_buy_rich(>=$8)={self.zero_buy_rich_turns} | board_fill={self.avg_board_fill_pct:.0f}% | "
+                f"avg_storage={self.avg_storage_left:.1f} (wasted={self.wasted_storage_turns})"
             ),
             f"  Errors/Recoveries: {err_str}",
         ]
@@ -88,6 +91,7 @@ def build_reassessment_report(
     loss_armors: list[float] = []
     shop_golds: list[int] = []
     shop_fill_ratios: list[float] = []
+    storage_counts: list[int] = []
     trophies_by_match: dict[str, int] = {}
 
     with log_path.open("r", encoding="utf-8") as fh:
@@ -158,6 +162,11 @@ def build_reassessment_report(
                     report.zero_buy_rich_turns += 1
                 if unlk > 0:
                     shop_fill_ratios.append(min(1.0, occ / unlk))
+                if "storage_blobs" in rec:
+                    sb = int(rec.get("storage_blobs") or 0)
+                    storage_counts.append(sb)
+                    if sb >= 2 and (unlk - occ) >= 3:
+                        report.wasted_storage_turns += 1
             elif rec.get("screen") == "UNKNOWN":
                 act = str(rec.get("action") or "")
                 if act in ("dismiss_sidekick", "relaunch_app"):
@@ -187,8 +196,15 @@ def build_reassessment_report(
         report.avg_board_fill_pct = round(
             100.0 * sum(shop_fill_ratios) / len(shop_fill_ratios), 1
         )
+    if storage_counts:
+        report.avg_storage_left = round(sum(storage_counts) / len(storage_counts), 1)
 
     fixes: list[str] = []
+    if report.wasted_storage_turns >= 2:
+        fixes.append(
+            f"Storage rescue leak: {report.wasted_storage_turns} turns entered Fight with >=2 Storage items "
+            f"and >=3 empty board cells (avg_storage={report.avg_storage_left:.1f})."
+        )
     if errors.get("round_watchdog_triggered", 0) > 0:
         fixes.append("Inspect watchdog_*.jpg for root cause before resuming.")
     if report.zero_buy_rich_turns >= 2 or report.high_gold_turns_pct >= 25.0:

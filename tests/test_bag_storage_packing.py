@@ -373,3 +373,17 @@ def test_is_storage_drawer_open_distinguishes_flat_storage_canvas_from_grid() ->
     # Blank black test frame should NOT trigger
     blank_frame = np.zeros((1600, 720, 3), dtype=np.uint8)
     assert _is_storage_drawer_open(blank_frame) is False
+
+
+def test_find_storage_item_blobs_detects_dark_grey_armor_pack_without_shattering() -> None:
+    cal = _make_cal().scale_to(1600, 720)
+    frame = np.full((1600, 720, 3), (24, 22, 20), dtype=np.uint8)
+    # Dark grey 2x2 Armor Pack (V~64, S~35) with bright inner rivets
+    frame[1380:1510, 420:560] = (54, 58, 64)
+    frame[1410:1425, 450:465] = (90, 95, 102)
+    frame[1460:1475, 510:525] = (90, 95, 102)
+    blobs = _find_storage_item_blobs(frame, cal)
+    assert len(blobs) == 1
+    assert blobs[0]["is_likely_bag"] is True
+    assert blobs[0]["est_width_cells"] == 2
+    assert blobs[0]["est_height_cells"] == 2

@@ -180,18 +180,81 @@ def _find_storage_item_blobs(
     y0 = int(fh * 0.844)
     y1 = int(fh * 0.990)
     roi = frame[y0:y1, :]
-    if roi.size == 0 or float(roi.std()) < 14.0:
+    if roi.size == 0 or float(roi.std()) < 8.0:
         return []
 
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    v_ch = hsv[:, :, 2]
+    h_ch = hsv[:, :, 0]
     s_ch = hsv[:, :, 1]
-    fg = ((v_ch > 62) | ((s_ch > 100) & (v_ch > 42))).astype(np.uint8) * 255
+    v_ch = hsv[:, :, 2]
 
     # Mask out the "Storage ▲" toggle pill (x=36%..64%, y<=88.0%) so Storage rescue and
     # tooltip clicks can never accidentally tap open the Storage drawer.
     pill_y1 = max(0, int(fh * 0.880) - y0)
-    fg[:pill_y1, int(fw * 0.36) : int(fw * 0.64)] = 0
+    pill_x0, pill_x1 = int(fw * 0.36), int(fw * 0.64)
+
+    cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
+    cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
+
+    # Pass 1 (Dedicated Bag Detector): detect dark brown leather bags (Medium Bag, Leather Belt),
+    # dark grey steel bags (Armor Pack), and dark green bags (Champion's Bag / Stamina Sack)
+    # without merging adjacent bright items or shattering dark grey bags into inner stitching specks.
+    bag_fg = (
+        (v_ch >= 42)
+        & (v_ch <= 96)
+        & (
+            (h_ch <= 22)
+            | (h_ch >= 165)
+            | (s_ch <= 55)
+            | ((h_ch >= 38) & (h_ch <= 85))
+        )
+    ).astype(np.uint8) * 255
+    bag_fg[:pill_y1, pill_x0:pill_x1] = 0
+    bag_fg = cv2.morphologyEx(
+        bag_fg, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    )
+    bag_fg = cv2.morphologyEx(
+        bag_fg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    )
+    n_bag, bag_labels, bag_stats, _ = cv2.connectedComponentsWithStats(bag_fg)
+    blobs: list[dict[str, Any]] = []
+    bag_boxes: list[tuple[int, int, int, int]] = []
+    bag_min_area = int(cell_h * cell_h * 1.35)
+    for b_idx in range(1, n_bag):
+        b_area = int(bag_stats[b_idx, cv2.CC_STAT_AREA])
+        if b_area < bag_min_area:
+            continue
+        bx = int(bag_stats[b_idx, cv2.CC_STAT_LEFT])
+        by = int(bag_stats[b_idx, cv2.CC_STAT_TOP]) + y0
+        bw = int(bag_stats[b_idx, cv2.CC_STAT_WIDTH])
+        bh = int(bag_stats[b_idx, cv2.CC_STAT_HEIGHT])
+        b_fill = float(b_area) / max(1, bw * bh)
+        if b_fill < 0.54 and not (b_fill >= 0.46 and b_area >= int(cell_h * cell_h * 2.6)):
+            continue
+        b_mask = (bag_labels == b_idx).astype(np.uint8)
+        b_dist = cv2.distanceTransform(b_mask, cv2.DIST_L2, 5)
+        _, _, _, b_loc = cv2.minMaxLoc(b_dist)
+        px = int(b_loc[0])
+        py = int(b_loc[1]) + y0
+        bag_boxes.append((bx, by, bx + bw, by + bh))
+        blobs.append(
+            {
+                "x": px,
+                "y": py,
+                "bx": bx,
+                "by": by,
+                "w": bw,
+                "h": bh,
+                "area": b_area,
+                "is_likely_bag": True,
+                "est_width_cells": 1 if bw < 1.35 * cell_w else 2,
+                "est_height_cells": 1 if bh < 1.35 * cell_h else 2,
+            }
+        )
+
+    # Pass 2 (Standard Item Detector): crisp bright/saturated item segmentation.
+    fg = ((v_ch > 62) | ((s_ch > 100) & (v_ch > 42))).astype(np.uint8) * 255
+    fg[:pill_y1, pill_x0:pill_x1] = 0
 
     k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -200,10 +263,7 @@ def _find_storage_item_blobs(
 
     n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg)
     min_area = max(250, int(fw * fh * 0.00045))
-    cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
-    cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
 
-    blobs: list[dict[str, Any]] = []
     for idx in range(1, n_labels):
         area = int(stats[idx, cv2.CC_STAT_AREA])
         if area < min_area:
@@ -217,8 +277,11 @@ def _find_storage_item_blobs(
         _, _, _, max_loc = cv2.minMaxLoc(dist)
         px = int(max_loc[0])
         py = int(max_loc[1]) + y0
+        # Suppress inner stitching specks or duplicate detections already claimed by Pass 1 bags.
+        if any(x1 <= px <= x2 and y1b <= py <= y2b for x1, y1b, x2, y2b in bag_boxes):
+            continue
 
-        comp_h = hsv[:, :, 0][labels == idx]
+        comp_h = h_ch[labels == idx]
         comp_s = s_ch[labels == idx]
         comp_v = v_ch[labels == idx]
         mean_v = float(np.mean(comp_v))
@@ -230,12 +293,15 @@ def _find_storage_item_blobs(
         green_bag_frac = float(
             np.mean((comp_h >= 38) & (comp_h <= 85) & (comp_v < 115) & (comp_s >= 35))
         )
+        grey_bag_frac = float(
+            np.mean((comp_s <= 48) & (comp_v >= 38) & (comp_v < 112))
+        )
         is_likely_bag = (
             area >= int(cell_h * cell_h * 1.4)
             and p90_v < 120.0
             and mean_v < 90.0
             and fill >= 0.55
-            and (red_brown_frac >= 0.70 or green_bag_frac >= 0.55)
+            and (red_brown_frac >= 0.70 or green_bag_frac >= 0.55 or grey_bag_frac >= 0.65)
         )
         est_width_cells = 1 if bw < 1.35 * cell_w else 2
         est_height_cells = 1 if bh < 1.35 * cell_h else 2
@@ -1729,16 +1795,17 @@ class BackpackShopTurnAction(CustomAction):
         self._controller.drag(int(sx), int(sy), vx, vy, duration_ms=300)
         if self._settle_delay_s > 0:
             time.sleep(0.32)
-            # Verify banish closed the overlay (gold dropped); if not, toggle Banish button off.
+            # Verify banish closed the overlay (gold dropped); if gold unreadable (dimmed overlay)
+            # or unchanged, toggle Banish button off so the vortex never stays stuck over the board.
             chk_frame = self._controller.screencap()
             after_g = (
                 self._recognizer.parse_hud_int(chk_frame, "gold")
                 if hasattr(self._recognizer, "parse_hud_int")
                 else None
             )
-            if after_g is not None and after_g >= gold:
+            if after_g is None or after_g >= gold:
                 self._controller.click(*btn)
-                time.sleep(0.20)
+                time.sleep(0.25)
                 return False, 0
         self._banish_uses += 1
         executed_ops.append(
@@ -1844,9 +1911,9 @@ class BackpackShopTurnAction(CustomAction):
         def _is_skipped(px: int, py: int, skipped: list[tuple[int, int]]) -> bool:
             return any(abs(px - sx) <= skip_radius and abs(py - sy) <= skip_radius for sx, sy in skipped)
 
-        # Phase 1: Rescue likely Leather Bags / Fanny Packs from Storage onto adjacent LOCKED stone cells first.
+        # Phase 1: Rescue likely Leather Bags / Armor Packs / Green Bags onto LOCKED stone first.
         skipped_bags: list[tuple[int, int]] = []
-        for b_idx in range(2):
+        for b_idx in range(4):
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
                 break
             if not _bag_candidate_targets(cal, current_state.grid.unlocked_mask):
@@ -1885,8 +1952,8 @@ class BackpackShopTurnAction(CustomAction):
         moved = 0
         attempts = 0
         skipped_items: list[tuple[int, int]] = []
-        max_moves = 7
-        max_attempts = 10
+        max_moves = 10
+        max_attempts = 16
 
         while moved < max_moves and attempts < max_attempts:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
@@ -1926,11 +1993,13 @@ class BackpackShopTurnAction(CustomAction):
             est_w = int(blob.get("est_width_cells", 1))
             est_h = int(blob["est_height_cells"])
             is_square_1x1 = est_w == 1 and est_h == 1
+            # Every multi-cell Storage item (>= 2 cells) gets open 2x2 pockets FIRST so 2x2 Boots/Shields
+            # or 1x3 Swords never get starved by 1x2 scraps; cap each blob at 2 tries (upright + rotated).
             cands = _board_candidate_targets(
                 cal,
                 current_state.grid.unlocked_mask,
                 empty_now,
-                is_2x2=(est_w >= 2 and est_h >= 2),
+                is_2x2=(not is_square_1x1),
                 is_1x1=is_square_1x1,
             )
             if not cands:
@@ -1938,7 +2007,6 @@ class BackpackShopTurnAction(CustomAction):
 
             before_occ = len(occ_now)
             placed_this = False
-            # Skip redundant 90° rotation on 1x1 blobs; rotate elongated blobs onto a complementary pocket.
             if is_square_1x1:
                 trial_plan: list[tuple[int, int, int]] = [
                     (0, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0),
@@ -1950,8 +2018,6 @@ class BackpackShopTurnAction(CustomAction):
                     (0, 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0),
                     (1 % len(cands), 1, _drag_offset_y(cal, 3 - est_h) if dy_off > 0 else 0),
                 ]
-                if len(cands) >= 3:
-                    trial_plan.append((2, 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0))
 
             for c_idx, rot_steps, eff_dy in trial_plan:
                 if attempts >= max_attempts or (
@@ -2364,9 +2430,9 @@ class BackpackShopTurnAction(CustomAction):
         turn_budget_s = 60.0 if init_gold >= 25 else 50.0
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
 
-        # Rescue items and bags sitting in Storage before shopping (capped at 10s).
+        # Rescue items and bags sitting in Storage before shopping (capped at 14s).
         pre_rescue_dl = (
-            min(turn_deadline, time.monotonic() + 10.0) if self._settle_delay_s > 0 else None
+            min(turn_deadline, time.monotonic() + 14.0) if self._settle_delay_s > 0 else None
         )
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=pre_rescue_dl
@@ -3551,10 +3617,15 @@ class BackpackShopTurnAction(CustomAction):
             if self._tracker is not None and applied_any:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
 
-        # Final storage sweep before Fight! only if shopping/repacking changed the board
-        # (avoids repeating the exact same pre-shop sweep when no buys or moves happened).
-        if buys > 0 or sells > 0 or repacked_any or self._settle_delay_s <= 0:
-            post_rescue_dl = time.monotonic() + 8.0 if self._settle_delay_s > 0 else None
+        # Final storage sweep before Fight! — always run whenever shopping changed the board OR
+        # Storage still has bags/items with open board space.
+        pre_final_blobs = (
+            _find_storage_item_blobs(last_frame, cal)
+            if last_frame is not None and self._settle_delay_s > 0
+            else []
+        )
+        if buys > 0 or sells > 0 or repacked_any or bool(pre_final_blobs) or self._settle_delay_s <= 0:
+            post_rescue_dl = time.monotonic() + 14.0 if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
@@ -3612,10 +3683,36 @@ class BackpackShopTurnAction(CustomAction):
                 last_frame = self._controller.screencap()
 
         # Capture exact pre-fight Shop + Inventory + Storage frame before tapping Fight!.
+        # Pre-Fight Storage Gate: if >= 2 Storage items remain while >= 3 empty unlocked cells exist,
+        # run one final 8s drain sweep BEFORE taking the prefight screenshot and clicking Fight!.
+        if self._settle_delay_s > 0 and last_frame is not None:
+            gate_blobs = _find_storage_item_blobs(last_frame, cal)
+            gate_occ = (
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set()
+            )
+            gate_empty = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, gate_occ)
+            if len(gate_blobs) >= 2 and len(gate_empty) >= 3:
+                last_frame, current_state = self._rescue_storage_sweep(
+                    last_frame,
+                    current_state,
+                    cal,
+                    dy_off,
+                    executed_ops,
+                    deadline_ts=time.monotonic() + 8.0,
+                )
+                last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
+
         if self._settle_delay_s > 0:
             self.last_prefight_frame = self._controller.screencap()
         else:
             self.last_prefight_frame = last_frame
+        prefight_storage_blobs = (
+            len(_find_storage_item_blobs(self.last_prefight_frame, cal))
+            if self.last_prefight_frame is not None
+            else 0
+        )
 
         fight_btn = _button_center(cal, "fight")
         if fight_btn is not None:
@@ -3683,6 +3780,7 @@ class BackpackShopTurnAction(CustomAction):
             "weapons_tracked": weapons_bought,
             "unlocked_cells": unlocked_cells,
             "occupied_cells": occupied_cells,
+            "storage_blobs": prefight_storage_blobs,
             "bought_names": bought_names,
             "solver_status": solution.status,
             "objective_value": solution.objective_value,
