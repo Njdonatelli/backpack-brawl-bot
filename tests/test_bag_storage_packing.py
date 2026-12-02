@@ -594,3 +594,33 @@ def test_ronan_upgrades_to_fanged_axe_when_only_starter_weapons_on_board() -> No
     )
     assert sc >= 15.0, f"Expected Fanged Axe carry upgrade to score strongly, got {sc} ({reason})"
     assert "upgrade_to_carry_weapon" in reason
+
+
+def test_leather_belt_is_not_classified_as_bag_and_cache_sanitizes_old_belt_entries(tmp_path) -> None:
+    import json
+
+    from backpack_brawl_bot.vision.tooltip import load_tooltip_cache, parse_tooltip_texts
+
+    tip = parse_tooltip_texts(["Leather Belt", "Common, Accessory", "Boosts potions"])
+    assert not tip.is_bag
+    assert tip.category != "bag"
+
+    cache_file = tmp_path / "tooltip_cache.json"
+    cache_file.write_text(
+        json.dumps(
+            {
+                "abc123": {
+                    "name": "Leather Belt",
+                    "category": "bag",
+                    "rarity": "common",
+                    "is_bag": True,
+                    "stamina_cost": 0.0,
+                    "has_craft": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = load_tooltip_cache(cache_file)
+    assert loaded["abc123"].is_bag is False
+    assert loaded["abc123"].category == "accessory"

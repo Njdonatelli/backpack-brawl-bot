@@ -120,6 +120,8 @@ _AVOID_ALWAYS = (
     "cave bat",
     "werewolf",
     "quiver",
+    "pet collar",
+    "teapot",
 )
 _AVOID_LATE = ("wooden stick", "torch", "broom", "rock", "apple")
 _JUNK_ITEMS = (
@@ -241,7 +243,7 @@ def score_ronan_offer(
     is_bag = (
         tooltip.is_bag
         if tooltip is not None
-        else any(k in low for k in ("bag", "pack", "sack", "belt", "pouch"))
+        else any(k in low for k in ("bag", "pack", "sack", "pouch", "satchel", "quiver"))
     )
     category = tooltip.category if tooltip is not None else ("bag" if is_bag else "accessory")
     rarity = tooltip.rarity if tooltip is not None else "common"

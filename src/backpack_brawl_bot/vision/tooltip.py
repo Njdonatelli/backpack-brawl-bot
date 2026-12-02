@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 _RARITIES = ("mythic", "legendary", "epic", "rare", "uncommon", "common")
-_BAG_WORDS = ("bag", "pouch", "pack", "satchel", "sack", "belt", "quiver")
+_BAG_WORDS = ("bag", "pouch", "pack", "satchel", "sack", "quiver")
 _STAMINA_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:stamina|stam)\b", re.IGNORECASE)
 
 
@@ -205,11 +205,19 @@ def load_tooltip_cache(path: Path) -> dict[str, ItemTooltip]:
     for k, v in raw.items():
         if not isinstance(v, dict) or not v.get("name"):
             continue
+        name_str = str(v["name"])
+        raw_is_bag = bool(v.get("is_bag", False))
+        raw_cat = str(v.get("category", "accessory"))
+        # Belts (Leather Belt, Vanguard Belt, Potion Belt) are board accessories, never bags.
+        if raw_is_bag and "belt" in name_str.lower():
+            raw_is_bag = False
+            if raw_cat == "bag":
+                raw_cat = "accessory"
         out[str(k)] = ItemTooltip(
-            name=str(v["name"]),
-            category=str(v.get("category", "accessory")),
+            name=name_str,
+            category=raw_cat,
             rarity=str(v.get("rarity", "common")),
-            is_bag=bool(v.get("is_bag", False)),
+            is_bag=raw_is_bag,
             stamina_cost=float(v.get("stamina_cost", 0.0)),
             has_craft=bool(v.get("has_craft", False)),
         )

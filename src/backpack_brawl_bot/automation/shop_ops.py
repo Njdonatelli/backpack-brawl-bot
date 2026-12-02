@@ -269,8 +269,24 @@ class ShopOpsMixin:
             "champion",
             "knight",
             "fanged",
+            "jagged",
+            "hooked",
             "axe",
             "lance",
+            "clipper",
+            "ripper",
+            "razor",
+            "twinblade",
+            "twinmaw",
+            "rhongomiant",
+            "bloodletter",
+            "abraxas",
+            "spear",
+            "hammer",
+            "mace",
+            "iron sword",
+            "fine sword",
+            "hero sword",
             "banner",
             "clover",
             "banana",
@@ -324,7 +340,7 @@ class ShopOpsMixin:
             int(cal.resolution.height * 0.22),
         )
         sell_x, sell_y = _sell_drop_xy(cal)
-        scan_deadline = time.monotonic() + 5.5
+        scan_deadline = time.monotonic() + 3.8
 
         for cell in sampled:
             if time.monotonic() >= scan_deadline:
@@ -348,6 +364,15 @@ class ShopOpsMixin:
                 continue
             if any(pw in low_name for pw in _PROTECTED_WORDS):
                 continue
+            # Never sell any real weapon (nor the last starter weapon!) during visual room carving.
+            is_disposable_starter_wpn = any(
+                sw in low_name for sw in ("wooden sword", "training blade", "broom", "dagger")
+            )
+            if tip.category == "weapon":
+                if not is_disposable_starter_wpn:
+                    continue
+                if self._tracker is not None and self._tracker.stamina_weapon_count(self._catalog) <= 1:
+                    continue
 
             is_known_junk = (
                 any(jw in low_name for jw in _JUNK_BOARD_WORDS)
