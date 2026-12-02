@@ -559,19 +559,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 sells += storage_sells
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
-            # Proactive late-game board declutter: when entering R9+ rich (>= 25g) with a packed
-            # board (<= 3 empty cells), evict up to 2 junk/common items (Cheese, Cactus, Present,
-            # Dagger, Whetstone) BEFORE shopping so 2x2 Armor / 1x3 Carry Weapons can land!
+            # Proactive late-game board declutter: when entering R9+ rich (>= 25g) without an open
+            # 2x2 pocket (even if 4 scattered 1x1 holes exist surrounded by Rocks/Cheese/Cacti!),
+            # evict up to 2 junk/common items BEFORE shopping so 2x2 Armor / 1x3 Carry Weapons land!
             cur_round_pre = current_state.round_num or 1
             if (
                 cur_round_pre >= 9
                 and init_gold >= 25
-                and len(init_empty) <= 3
-                and time.monotonic() < turn_deadline - 18.0
+                and (len(init_empty) <= 3 or not _has_contiguous_pocket(init_empty, 2, 2))
+                and time.monotonic() < turn_deadline - 16.0
             ):
-                purge_dl = min(turn_deadline - 16.0, time.monotonic() + 5.0)
+                purge_dl = min(turn_deadline - 14.0, time.monotonic() + 5.5)
                 for _purge_i in range(2):
-                    if time.monotonic() >= purge_dl or len(init_empty) >= 5:
+                    if time.monotonic() >= purge_dl or _has_contiguous_pocket(init_empty, 2, 2):
                         break
                     sold_p, last_frame = self._sell_untracked_weak_board_cell(
                         last_frame,
@@ -583,7 +583,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         reason_label="late_rich_board_purge",
                         empty_cells=init_empty,
                         already_scanned=scanned_board_cells,
-                        max_inspect=5,
+                        max_inspect=8,
                     )
                     if not sold_p:
                         break

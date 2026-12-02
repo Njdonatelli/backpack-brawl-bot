@@ -370,7 +370,7 @@ class ShopOpsMixin:
                 continue
             # Never sell any real weapon (nor the last starter weapon!) during visual room carving.
             is_disposable_starter_wpn = any(
-                sw in low_name for sw in ("wooden sword", "training blade", "broom", "dagger")
+                sw in low_name for sw in ("wooden sword", "training blade", "broom", "torch", "dagger")
             )
             if tip.category == "weapon":
                 if not is_disposable_starter_wpn:
@@ -380,10 +380,11 @@ class ShopOpsMixin:
 
             is_known_junk = (
                 any(jw in low_name for jw in _JUNK_BOARD_WORDS)
+                or "boulder" in low_name
                 or (
                     round_num >= 7
                     and offer_rarity in ("rare", "epic", "legendary", "mythic")
-                    and any(w in low_name for w in ("wooden sword", "training blade"))
+                    and any(w in low_name for w in ("wooden sword", "training blade", "torch"))
                 )
                 or (
                     round_num >= 9
@@ -392,6 +393,7 @@ class ShopOpsMixin:
                         for w in (
                             "wooden sword",
                             "training blade",
+                            "torch",
                             "dagger",
                             "cactus",
                             "whetstone",

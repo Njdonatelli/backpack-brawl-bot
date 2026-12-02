@@ -178,6 +178,7 @@ _JUNK_ITEMS = (
     "iron bar",
     "steel bar",
     "apple",
+    "torch",
 )
 
 _RARITY_BONUS = {
@@ -214,6 +215,9 @@ _BOON_KEYWORDS: dict[str, float] = {
     "wrap it up": -3.0,
     "thoughtful thrift": -3.0,
     "gambler": -2.5,
+    "boulder": -5.0,
+    "rock": -5.0,
+    "snowball": -5.0,
 }
 
 
@@ -421,13 +425,28 @@ def score_ronan_offer(
             for bid in board_item_ids
         )
     )
+    has_starter_weapon = bool(
+        board_item_ids
+        and any(
+            any(
+                sw in bid.lower()
+                for sw in ("wooden_sword", "training_blade", "broom", "torch", "wooden_club")
+            )
+            for bid in board_item_ids
+        )
+    )
+    is_endgame_carry = is_carry_weapon and rarity in ("epic", "legendary", "mythic")
     needs_carry_upgrade = is_carry_weapon and round_num >= 4 and not has_carry_weapon and weapons_count <= carry_cap
+    wants_endgame_swap = is_endgame_carry and round_num >= 8 and (weapons_count < carry_cap or has_starter_weapon)
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
     elif needs_carry_upgrade:
         score += 24.0
         reasons.append("upgrade_to_carry_weapon(+24)")
+    elif wants_endgame_swap:
+        score += 24.0
+        reasons.append("upgrade_endgame_carry(+24)")
     elif is_carry_weapon and weapons_count < carry_cap or is_stamina_weapon and is_high_tier and weapons_count < weapon_cap:
         score += 20.0
         reasons.append("high_tier_weapon(+20)")
@@ -445,7 +464,9 @@ def score_ronan_offer(
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
 
-    if is_carry_weapon and round_num >= 6 and (weapons_count < carry_cap or not has_carry_weapon):
+    if is_carry_weapon and round_num >= 6 and (
+        weapons_count < carry_cap or not has_carry_weapon or wants_endgame_swap
+    ):
         score += 18.0
         reasons.append("late_carry_weapon(+18)")
 
