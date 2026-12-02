@@ -828,3 +828,75 @@ def test_ronan_forge_iron_bar_scores_with_jagged_blade_and_rejects_orphan_or_wit
         gold=40,
     )
     assert sc_rose <= -20.0
+
+
+def test_ronan_rejects_broom_and_orphan_armor_kit_and_caps_carry_without_sustain() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    broom = ItemTooltip(
+        name="Broom",
+        category="weapon",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=1.2,
+        has_craft=True,
+    )
+    sc_broom, _ = score_ronan_offer(
+        broom,
+        "broom",
+        cost=4,
+        on_sale=False,
+        round_num=1,
+        unlocked_cells=10,
+        weapons_count=1,
+        empty_cells=4,
+        board_item_ids=["wooden_sword", "cactus"],
+        gold=8,
+    )
+    assert sc_broom <= -20.0
+
+    kit = ItemTooltip(
+        name="Armor Kit",
+        category="armor",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=True,
+    )
+    sc_orphan_kit, r_kit = score_ronan_offer(
+        kit,
+        "armor_kit",
+        cost=6,
+        on_sale=False,
+        round_num=5,
+        unlocked_cells=30,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["wooden_sword", "fanged_axe", "cactus"],
+        gold=12,
+    )
+    assert sc_orphan_kit <= -16.0 and "orphan_armor_kit" in r_kit
+
+    # With 0 sustain and already 2 stamina weapons on R4, a 3rd Fanged Axe must not bypass stamina cap.
+    axe = ItemTooltip(
+        name="Fanged Axe",
+        category="weapon",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=1.3,
+        has_craft=True,
+    )
+    sc_axe, r_axe = score_ronan_offer(
+        axe,
+        "fanged_axe",
+        cost=5,
+        on_sale=False,
+        round_num=4,
+        unlocked_cells=22,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["wooden_sword", "fanged_axe", "cactus"],
+        gold=10,
+    )
+    assert "stamina_cap" in r_axe and sc_axe < 5.0

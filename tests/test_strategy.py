@@ -89,7 +89,7 @@ def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
     )
     assert wand_sc < 0
 
-    # R1-R2 Broom is welcomed (Double Broom -> Shovel opener), while R4+ Broom is rejected;
+    # Broom is rejected from R1 onward (causes early stamina starvation without sustain);
     # real stamina weapons still beat bags when weapons_count < 2.
     broom_tip = ItemTooltip(
         name="Broom",
@@ -103,7 +103,7 @@ def test_score_ronan_offer_bag_stamina_cap_and_offclass() -> None:
         broom_tip, "broom", cost=3, on_sale=False, round_num=1,
         unlocked_cells=16, weapons_count=1, empty_cells=4,
     )
-    assert broom_r1_sc > 0
+    assert broom_r1_sc < 0
     broom_late_sc, _ = score_ronan_offer(
         broom_tip, "broom", cost=3, on_sale=False, round_num=4,
         unlocked_cells=28, weapons_count=2, empty_cells=4,

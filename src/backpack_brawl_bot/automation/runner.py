@@ -727,7 +727,20 @@ class BotRunner:
                         else max(max_avg_round_s, 60.0)
                     )
                     limit_s = max(115.0, 2.0 * baseline_avg)
-                    if elapsed_s > limit_s or (
+                    eff_limit_s = limit_s
+                    if saw_battle_this_round and elapsed_s > limit_s and elapsed_s <= limit_s + 25.0:
+                        if screen in (ScreenState.POST_BATTLE, ScreenState.MATCH_END):
+                            eff_limit_s = limit_s + 25.0
+                        elif screen == ScreenState.UNKNOWN:
+                            det_wd = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                            wd_txt = (
+                                " ".join(b.text.lower() for b in det_wd(frame))
+                                if det_wd is not None
+                                else ""
+                            )
+                            if "victory" in wd_txt or "defeat" in wd_txt or "fight statistics" in wd_txt:
+                                eff_limit_s = limit_s + 25.0
+                    if elapsed_s > eff_limit_s or (
                         consecutive_shop_turns >= 3 and screen != ScreenState.BATTLE
                     ):
                         wd_dir = save_previews_dir or log_path.parent

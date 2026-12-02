@@ -156,6 +156,7 @@ _JUNK_ITEMS = (
     "watermelon",
     "wooden stick",
     "wooden club",
+    "broom",
     "stinkbug",
     "succulent",
     "garlic",
@@ -373,7 +374,7 @@ def score_ronan_offer(
         else 0
     )
     weapon_cap = 2 if (round_num <= 4 or (board_item_ids is not None and sustain_count == 0)) else (3 if sustain_count <= 1 else 4)
-    carry_cap = 3 if sustain_count <= 1 else 4
+    carry_cap = 2 if (round_num <= 4 or (board_item_ids is not None and sustain_count == 0)) else (3 if sustain_count <= 1 else 4)
     _ronan_carry_names = (
         "fanged axe",
         "jagged blade",
@@ -484,8 +485,10 @@ def score_ronan_offer(
         reasons.append("free_dps_weapon(+10)")
     elif category == "weapon" and stamina_cost > 0:
         if weapons_count >= weapon_cap:
-            score -= 16.0
-            reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-16)")
+            return (
+                -16.0,
+                f"{label} ({cost}g): stamina_cap({weapons_count}/{weapon_cap},-16)",
+            )
     elif not is_bag and stamina_cost == 0.0 and weapons_count >= 2:
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
@@ -532,18 +535,21 @@ def score_ronan_offer(
         score += armor_bonus
         reasons.append(f"ronan_armor(+{armor_bonus:.0f})")
 
-    if "armor kit" in low and board_item_ids is not None:
-        has_armor_kit_partner = any(
-            any(
-                pk in bid.lower()
-                for pk in ("armor", "platemail", "scalemail", "chainmail", "thornwall", "skull_cap", "leather_belt")
+    if "armor kit" in low:
+        if board_item_ids is not None:
+            has_kit_already = any("armor_kit" in bid.lower() or "armor kit" in bid.lower() for bid in board_item_ids)
+            has_armor_kit_partner = any(
+                any(
+                    pk in bid.lower()
+                    for pk in ("armor", "platemail", "scalemail", "chainmail", "thornwall", "skull_cap", "leather_belt")
+                )
+                and "armor_kit" not in bid.lower()
+                for bid in board_item_ids
             )
-            and "armor_kit" not in bid.lower()
-            for bid in board_item_ids
-        )
-        if not has_armor_kit_partner:
-            score -= 12.0
-            reasons.append("orphan_armor_kit(-12)")
+            if not has_armor_kit_partner or has_kit_already:
+                return -16.0, f"{label} ({cost}g): orphan_armor_kit(-16)"
+        else:
+            return -16.0, f"{label} ({cost}g): orphan_armor_kit(-16)"
 
     # Forge bars (Iron Bar / Steel Bar) are Ronan's core Tier-3/4/5 upgrade engine:
     # Jagged Blade + Iron Bar -> Champion's Ripper -> Excalibur; Wooden Sword + Iron Bar -> Knight's Razor;

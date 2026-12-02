@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.8] - 2026-12-02
+
+### Fixed
+- Eliminated early-to-mid stamina starvation (`12-18` OoS in `v0.9.6`): added `Broom` to `_JUNK_ITEMS` (rejected from R1) and aligned `carry_cap` with `weapon_cap` (`2` max stamina weapons at `R1-R4` or when `sustain_count == 0`).
+- Turned `orphan_armor_kit` into a hard `-16` early reject whenever no armor/helmet partner is on board or an `Armor Kit` is already seated (preventing 8-cell idle wooden crate clutter).
+- Added a `+25s` finished-battle grace window in `runner.py` when `saw_battle_this_round` is true and OCR already shows a completed `Victory!`/`Defeat!`/`Fight statistics` overlay (preventing false watchdogs like `watchdog_m2_r12.jpg` at `168.9s vs 167.1s` during heart animations).
+
 ## [0.9.7] - 2026-12-02
 
 ### Changed
