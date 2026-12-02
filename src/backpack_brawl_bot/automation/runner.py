@@ -339,6 +339,15 @@ def _handle_unknown_screen(
         h_sk, w_sk = frame.shape[:2]
         ctrl.click(int(w_sk * 0.93), int(h_sk * 0.032))
         return "dismiss_sidekick", False, texts
+    if "backpack brawl" in joined and ("google play" in joined or "uninstall" in joined):
+        upd_b = next((b for b in boxes if b.text.strip().lower() == "update"), None)
+        if upd_b is not None:
+            ctrl.click(int(upd_b.cx), int(upd_b.cy))
+            return "ocr_tap:Update", False, texts
+        if any(k in joined for k in ("pending", "installing", "cancel")):
+            return "loading_wait", False, texts
+        ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+        return "relaunch_app", False, texts
     if any(
         kw in joined
         for kw in (
@@ -997,11 +1006,12 @@ class BotRunner:
                                 ctrl.click(int(fw * 0.854), int(fh * 0.538))
                                 gestures += 1
                                 time.sleep(0.22)
-                            not_now_box = next(
+                            update_box = next(
                                 (
                                     b
                                     for b in p_boxes
-                                    if "not now" in b.text.strip().lower()
+                                    if b.text.strip().lower() == "update"
+                                    and "available" in p_joined
                                     and int(fh * 0.35) <= b.cy <= int(fh * 0.75)
                                 ),
                                 None,
@@ -1015,8 +1025,8 @@ class BotRunner:
                                 ),
                                 None,
                             )
-                            if not_now_box is not None:
-                                btn = (int(not_now_box.cx), int(not_now_box.cy))
+                            if update_box is not None:
+                                btn = (int(update_box.cx), int(update_box.cy))
                             elif fight_box is not None:
                                 btn = (int(fight_box.cx), int(fight_box.cy))
                             elif "gold unspent" in p_joined:
