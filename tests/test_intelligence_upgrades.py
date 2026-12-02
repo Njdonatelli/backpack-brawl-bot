@@ -289,3 +289,73 @@ def test_improvement_5_live_telemetry_calibration_and_sim_noise(tmp_path: Path) 
     rep = eng.run_batch(hero="ronan", n_matches=3, rank="silver", base_seed=7, strategy=cfg)
     assert rep.n_matches == 3
     assert 0.0 <= rep.avg_trophies <= 15.0
+
+
+def test_strategic_rarity_pool_banishing_skips_commons_and_prioritizes_high_rarity() -> None:
+    """Strategic banishing saves stones for Mythic > Legendary > Epic > Rare and scales max cost by tier."""
+    from backpack_brawl_bot.automation.shop_ops import (
+        banish_max_cost_for_rarity,
+        banish_rarity_rank,
+    )
+
+    assert banish_rarity_rank("mythic") > banish_rarity_rank("legendary")
+    assert banish_rarity_rank("legendary") > banish_rarity_rank("epic")
+    assert banish_rarity_rank("epic") > banish_rarity_rank("rare")
+    assert banish_rarity_rank("common") == 0
+    assert banish_max_cost_for_rarity("common") == 0
+    assert banish_max_cost_for_rarity("rare") == 2
+    assert banish_max_cost_for_rarity("epic") == 3
+    assert banish_max_cost_for_rarity("legendary") == 5
+    assert banish_max_cost_for_rarity("mythic") == 5
+
+    cat = load_full_catalog()
+    cal = load_calibration()
+    ctrl = DryRunController(frames=[np.zeros((2400, 1080, 3), dtype=np.uint8)])
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), catalog=cat)
+    action = BackpackShopTurnAction(
+        recognizer=rec, catalog=cat, calibration=cal, controller=ctrl, settle_delay_s=0.0
+    )
+
+    ops: list[dict[str, object]] = []
+    common_offer = ShopOffer(slot_index=0, item_id="rock", cost=2, drag_xy=(220, 480))
+    rare_offer = ShopOffer(slot_index=1, item_id="fly_agaric", cost=6, drag_xy=(380, 480))
+    epic_offer = ShopOffer(slot_index=2, item_id="death_essence", cost=9, drag_xy=(540, 480))
+    mythic_offer = ShopOffer(slot_index=3, item_id="mars_flytrap", cost=15, drag_xy=(700, 480))
+
+    # 1. Common is skipped when rarity is supplied (preserves 1g stone for Rare+ pools).
+    ok, cost = action._try_banish_junk(
+        common_offer, cal, gold=20, executed_ops=ops, rarity="common", item_name="Rock"
+    )
+    assert ok is False and cost == 0 and action._banish_uses == 0
+
+    # 2. Unaffordable 15g Mythic while holding 8g CAN be banished for 1g (8 >= 1 + 3).
+    ok, cost = action._try_banish_junk(
+        mythic_offer, cal, gold=8, executed_ops=ops, rarity="mythic", item_name="Mars Flytrap"
+    )
+    assert ok is True and cost == 1
+    assert ops[-1]["rarity"] == "mythic"
+    assert ops[-1]["name"] == "Mars Flytrap"
+
+    # 3. 2nd banish (2g) works on Rare; 3rd banish (3g) skips Rare (>2g) but accepts Epic (<=3g).
+    ok, cost = action._try_banish_junk(
+        rare_offer, cal, gold=25, executed_ops=ops, rarity="rare", item_name="Fly Agaric"
+    )
+    assert ok is True and cost == 2
+    ok, cost = action._try_banish_junk(
+        rare_offer, cal, gold=25, executed_ops=ops, rarity="rare", item_name="Fly Agaric"
+    )
+    assert ok is False and cost == 0
+    ok, cost = action._try_banish_junk(
+        epic_offer, cal, gold=25, executed_ops=ops, rarity="epic", item_name="Death Essence"
+    )
+    assert ok is True and cost == 3
+
+    # 4. 4th banish (4g) skips Epic (>3g) but accepts Legendary/Mythic (<=5g).
+    ok, cost = action._try_banish_junk(
+        epic_offer, cal, gold=25, executed_ops=ops, rarity="epic", item_name="Death Essence"
+    )
+    assert ok is False and cost == 0
+    ok, cost = action._try_banish_junk(
+        mythic_offer, cal, gold=25, executed_ops=ops, rarity="mythic", item_name="Mars Flytrap"
+    )
+    assert ok is True and cost == 4

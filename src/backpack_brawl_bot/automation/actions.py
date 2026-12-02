@@ -36,7 +36,11 @@ from backpack_brawl_bot.automation.board_geometry import (
     _storage_center,
 )
 from backpack_brawl_bot.automation.controller import DeviceController
-from backpack_brawl_bot.automation.shop_ops import ShopOpsMixin
+from backpack_brawl_bot.automation.shop_ops import (
+    ShopOpsMixin,
+    banish_max_cost_for_rarity,
+    banish_rarity_rank,
+)
 from backpack_brawl_bot.automation.storage_ops import StorageOpsMixin
 from backpack_brawl_bot.automation.storage_vision import (
     _find_storage_item_blobs,
@@ -679,7 +683,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             )
             bag_target_xy = _find_bag_target_xy(cal, current_state.grid.unlocked_mask)
             did_shop_op = False
-            banish_candidates: list[tuple[float, Any]] = []
+            banish_candidates: list[tuple[int, float, Any, str, str]] = []
             lock_candidates: list[tuple[float, Any, str]] = []
 
             if bag_offer is not None and bag_target_xy is not None:
@@ -829,8 +833,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     unlocked_cnt = sum(sum(r) for r in current_state.grid.unlocked_mask)
                 round_num = current_state.round_num if current_state.round_num is not None else 1
                 scored_offers: list[tuple[float, Any, ItemTooltip | None, str]] = []
-                banish_candidates: list[tuple[float, Any]] = []
-                lock_candidates: list[tuple[float, Any, str]] = []
+                banish_candidates = []
+                lock_candidates = []
                 board_ids_ctx: list[str] = (
                     [ti.item_id for ti in self._tracker.placed_items]
                     if self._tracker is not None
@@ -844,8 +848,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     ):
                         continue
                     is_affordable = o.cost <= gold
-                    # Only inspect unaffordable offers if within 5g (potential Lock/Reserve target).
-                    if not is_affordable and o.cost > gold + 5:
+                    # Inspect unaffordable offers if within 5g (Lock/Reserve) OR if high-cost (>=8g,
+                    # likely Epic/Legendary/Mythic) and we can still afford a cheap Banishing Stone.
+                    can_banish_probe = (
+                        o.cost >= 8
+                        and self._banish_uses < 5
+                        and gold >= (1 + self._banish_uses) + 3
+                    )
+                    if not is_affordable and o.cost > gold + 5 and not can_banish_probe:
                         continue
                     tip: ItemTooltip | None = None
                     if o.item_id is None and last_frame is not None:
@@ -1253,10 +1263,24 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         ):
                             sc += 24.0
                             reason = f"{reason} +completes_recipe(+24)"
-                    if sc <= -20.0 and is_affordable:
-                        banish_candidates.append((sc, o))
+                    # Strategic rarity-pool banishing: collect unwanted Rare/Epic/Legendary/Mythic
+                    # offers regardless of item buy price (banishing only costs 1g-5g).
+                    if sc <= -18.0:
+                        b_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                        b_res = self._resolve_catalog_item_id(o.item_id, b_lbl)
+                        b_cat = self._catalog.items.get(b_res)
+                        b_is_bag = (tip is not None and tip.is_bag) or (
+                            b_cat is not None and b_cat.is_bag
+                        )
+                        b_rar = (
+                            (tip.rarity if tip is not None else None)
+                            or (b_cat.rarity if b_cat is not None else "common")
+                        ).lower()
+                        b_rank = banish_rarity_rank(b_rar)
+                        if not b_is_bag and b_rank > 0 and banish_max_cost_for_rarity(b_rar) > 0:
+                            banish_candidates.append((b_rank, -sc, o, b_rar, b_lbl))
                     if not is_affordable:
-                        if sc >= 18.0:
+                        if sc >= 18.0 and o.cost <= gold + 5:
                             lbl_lk = (tip.name if tip is not None else None) or o.item_id or ""
                             if lbl_lk:
                                 lock_candidates.append((sc, o, lbl_lk))
@@ -1697,18 +1721,35 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     if self._try_lock_offer(lock_offer, lock_lbl, cal, executed_ops):
                         tried_slots.add(lock_offer.slot_index)
 
-                # 2. Thin the run pool with at most 1 Banishing Stone per turn (skip when rich >=15g;
-                # rerolling 5 fresh slots in 0.6s beats spending 5s banishing one junk item).
+                # 2. Strategic rarity-pool thinning: banish unwanted Mythic > Legendary > Epic > Rare
+                # items BEFORE rerolling so every subsequent reroll hits a tighter high-rarity pool.
+                max_turn_banishes = 2 if gold >= 20 else 1
                 if (
                     banish_candidates
                     and initial_frame is not None
-                    and banishes < 1
-                    and gold < 15
+                    and banishes < max_turn_banishes
+                    and (self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 6.0)
                 ):
-                    banish_candidates.sort(key=lambda item: item[0])
-                    _bsc, b_offer = banish_candidates[0]
-                    did_banish, b_cost = self._try_banish_junk(b_offer, cal, gold, executed_ops)
-                    if did_banish:
+                    banish_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                    did_banish = False
+                    b_cost = 0
+                    b_offer = None
+                    for _b_rank, _b_neg_sc, cand_offer, cand_rar, cand_lbl in banish_candidates:
+                        # On a 2nd banish in the same turn, only thin Epic/Legendary/Mythic pools.
+                        if banishes >= 1 and _b_rank < 2:
+                            continue
+                        did_banish, b_cost = self._try_banish_junk(
+                            cand_offer,
+                            cal,
+                            gold,
+                            executed_ops,
+                            rarity=cand_rar,
+                            item_name=cand_lbl,
+                        )
+                        if did_banish:
+                            b_offer = cand_offer
+                            break
+                    if did_banish and b_offer is not None:
                         banishes += 1
                         if self._tracker is not None:
                             self._tracker.gold = max(0, self._tracker.gold - b_cost)

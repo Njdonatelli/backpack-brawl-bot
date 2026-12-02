@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.4] - 2026-12-02
+
+### Added
+- Rarity-targeted strategic shop banishing (`banish_rarity_rank`, `banish_max_cost_for_rarity`): skips Common/Uncommon items so cheap Banishing Stones are saved to permanently thin tighter **Mythic > Legendary > Epic > Rare** item pools (`Rare <= 2g`, `Epic <= 3g`, `Legendary/Mythic <= 5g`, up to `5` banishes/match).
+- Unlocked strategic banishing on rich turns (`gold >= 15`, up to `2` high-rarity banishes/turn at `>=20g`) immediately before rerolls, and decoupled banish eligibility from item purchase price so expensive unwanted Legendaries/Mythics (`12g-15g`) can still be banished cheaply (`1g-5g`).
+
 ## [0.9.3] - 2026-12-02
 
 ### Fixed

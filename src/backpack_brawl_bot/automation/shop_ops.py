@@ -21,6 +21,37 @@ from backpack_brawl_bot.state import TrackedItem
 from backpack_brawl_bot.vision import CalibrationConfig
 from backpack_brawl_bot.vision.tooltip import parse_tooltip_texts
 
+_BANISH_RARITY_RANK: dict[str, int] = {
+    "mythic": 4,
+    "legendary": 3,
+    "epic": 2,
+    "rare": 1,
+    "uncommon": 0,
+    "common": 0,
+}
+
+# Max Banishing Stone gold cost worth paying to permanently thin each rarity pool.
+# Commons/Uncommons are skipped (0g) when rarity is known so cheap stones stay available
+# for tighter Rare/Epic/Legendary/Mythic pools.
+_BANISH_MAX_COST_BY_RARITY: dict[str, int] = {
+    "mythic": 5,
+    "legendary": 5,
+    "epic": 3,
+    "rare": 2,
+    "uncommon": 0,
+    "common": 0,
+}
+
+
+def banish_rarity_rank(rarity: str | None) -> int:
+    """Return strategic banish priority rank (Mythic=4 .. Rare=1, Common/Uncommon=0)."""
+    return _BANISH_RARITY_RANK.get((rarity or "").strip().lower(), 0)
+
+
+def banish_max_cost_for_rarity(rarity: str | None) -> int:
+    """Return the maximum Banishing Stone cost justified for thinning `rarity`'s pool."""
+    return _BANISH_MAX_COST_BY_RARITY.get((rarity or "").strip().lower(), 0)
+
 
 class ShopOpsMixin:
     """Mixin supplying weak-cell selling, Banishing Stone, offer locking, and Crafting Hammer."""
@@ -486,11 +517,29 @@ class ShopOpsMixin:
         cal: CalibrationConfig,
         gold: int,
         executed_ops: list[dict[str, Any]],
+        *,
+        rarity: str | None = None,
+        item_name: str = "",
     ) -> tuple[bool, int]:
-        """Spend a cheap 1g-2g Banishing Stone on a junk shop item to thin the run pool."""
+        """Spend a Banishing Stone on an unwanted shop item to thin its rarity pool.
+
+        When `rarity` is provided, skips Common/Uncommon items and cost-gates by rarity tier
+        (Rare <= 2g, Epic <= 3g, Legendary/Mythic <= 5g) up to 5 banishes per match.
+        """
         banish_cost = 1 + self._banish_uses
-        if self._banish_uses >= 2 or gold < banish_cost + 5 or offer.drag_xy is None:
+        if offer.drag_xy is None or self._banish_uses >= 5:
             return False, 0
+        norm_rar = rarity.strip().lower() if rarity is not None else ""
+        if rarity is not None:
+            max_cost = banish_max_cost_for_rarity(norm_rar)
+            if max_cost <= 0 or banish_cost > max_cost:
+                return False, 0
+            min_reserve = 3 if norm_rar in ("legendary", "mythic") else 4
+            if gold < banish_cost + min_reserve:
+                return False, 0
+        else:
+            if self._banish_uses >= 2 or gold < banish_cost + 5:
+                return False, 0
         btn = _button_center(cal, "banish")
         if btn is None:
             return False, 0
@@ -516,9 +565,16 @@ class ShopOpsMixin:
                 self._sleep(0.25)
                 return False, 0
         self._banish_uses += 1
-        executed_ops.append(
-            {"kind": "banish", "slot_index": offer.slot_index, "cost": banish_cost}
-        )
+        op_rec: dict[str, Any] = {
+            "kind": "banish",
+            "slot_index": offer.slot_index,
+            "cost": banish_cost,
+        }
+        if norm_rar:
+            op_rec["rarity"] = norm_rar
+        if item_name:
+            op_rec["name"] = item_name
+        executed_ops.append(op_rec)
         return True, banish_cost
 
     def _try_lock_offer(
