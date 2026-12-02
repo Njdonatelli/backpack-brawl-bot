@@ -2958,12 +2958,12 @@ class BackpackShopTurnAction(CustomAction):
                         is_bag_s = (tip is not None and tip.is_bag) or (
                             cat_chk_s is not None and cat_chk_s.is_bag
                         )
-                        # Allow bag expansion up to 52 cells whenever the board is cramped (<4 empty cells),
-                        # preventing 42/42 full-board deadlocks with 50-100g unspent.
-                        eff_bag_cap = 52 if len(empty_cells) < 4 else max(42, opt_bag_cells)
+                        # Allow bag expansion up to 46 cells normally and up to 52 cells whenever the
+                        # board is cramped (<4 empty cells), preventing full-board/Storage deadlocks.
+                        eff_bag_cap = 52 if len(empty_cells) < 4 else max(46, opt_bag_cells)
                         if is_bag_s and (
                             unlocked_cnt >= 52
-                            or (unlocked_cnt >= 42 and len(empty_cells) >= 4)
+                            or (unlocked_cnt >= 46 and len(empty_cells) >= 4)
                             or not _bag_candidate_targets(cal, current_state.grid.unlocked_mask)
                         ):
                             continue

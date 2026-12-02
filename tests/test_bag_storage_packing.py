@@ -387,3 +387,51 @@ def test_find_storage_item_blobs_detects_dark_grey_armor_pack_without_shattering
     assert blobs[0]["is_likely_bag"] is True
     assert blobs[0]["est_width_cells"] == 2
     assert blobs[0]["est_height_cells"] == 2
+
+
+def test_ronan_buys_bags_past_r8_under_46_cells_and_prioritizes_shield_when_zero_shields() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    bag_tip = ItemTooltip(
+        name="Utility Pouch",
+        category="bag",
+        rarity="common",
+        is_bag=True,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc_bag, _ = score_ronan_offer(
+        tooltip=bag_tip,
+        item_id="utility_pouch",
+        cost=1,
+        on_sale=True,
+        round_num=11,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=6,
+        target_bag_cells=52,
+        bag_priority_until_round=8,
+    )
+    assert sc_bag > 25.0
+
+    buckler_tip = ItemTooltip(
+        name="Wooden Buckler",
+        category="armor",
+        rarity="common",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=True,
+    )
+    sc_sh, _ = score_ronan_offer(
+        tooltip=buckler_tip,
+        item_id="wooden_buckler",
+        cost=4,
+        on_sale=False,
+        round_num=6,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=4,
+        board_item_ids=["wooden_sword", "cactus"],
+    )
+    assert sc_sh > 25.0

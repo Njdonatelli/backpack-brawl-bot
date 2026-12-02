@@ -247,15 +247,16 @@ def score_ronan_offer(
     reasons: list[str] = []
 
     if is_bag:
-        # Stop buying bags past target_bag_cells, or past bag_priority_until_round when board isn't cramped.
-        soft_bag_cap = max(28, target_bag_cells - 6)
+        # Keep expanding bags up to 46+ cells (and up to 52 when cramped) so Storage items never
+        # stay stranded for lack of unlocked board space.
+        soft_bag_cap = max(36, target_bag_cells - 4)
         if (
             unlocked_cells >= target_bag_cells
-            or (round_num >= bag_priority_until_round and empty_cells >= 4)
-            or (unlocked_cells >= soft_bag_cap and empty_cells >= 8)
+            or (round_num >= bag_priority_until_round and unlocked_cells >= 46 and empty_cells >= 4)
+            or (unlocked_cells >= soft_bag_cap and unlocked_cells >= 46 and empty_cells >= 8)
         ):
             return -15.0, f"{label} ({cost}g): enough_bag_space(-15)"
-        bag_bonus = 24.0 if (empty_cells < 8 or unlocked_cells < min(30, target_bag_cells - 6)) else 12.0
+        bag_bonus = 28.0 if (empty_cells < 6 or unlocked_cells < 44) else 16.0
         score += bag_bonus
         reasons.append(f"bag_expansion(+{bag_bonus:.0f})")
 
@@ -279,11 +280,13 @@ def score_ronan_offer(
         return -20.0, f"{label} ({cost}g): hard_reject_junk(-20)"
 
     is_stamina_weapon = category == "weapon" and not is_off_class and stamina_cost > 0.0
+    is_shield_item = any(k in low for k in ("shield", "buckler", "aegis", "unbreakable"))
     if (
         round_num >= 4
         and rarity == "common"
         and not is_bag
         and not in_tier_s
+        and not is_shield_item
         and not (is_stamina_weapon and weapons_count < 2)
     ):
         score -= 10.0
@@ -354,13 +357,17 @@ def score_ronan_offer(
         score += 10.0
         reasons.append("late_carry_weapon(+10)")
 
-    if (
-        round_num >= 2
-        and not is_off_class
-        and any(k in low for k in ("shield", "buckler", "aegis", "unbreakable"))
-    ):
-        score += 11.0
-        reasons.append("ronan_shield(+11)")
+    if round_num >= 2 and not is_off_class and is_shield_item:
+        has_shield_already = bool(
+            board_item_ids
+            and any(
+                any(sk in bid.lower() for sk in ("shield", "buckler", "aegis", "unbreakable"))
+                for bid in board_item_ids
+            )
+        )
+        sh_bonus = 22.0 if not has_shield_already else 14.0
+        score += sh_bonus
+        reasons.append(f"ronan_shield(+{sh_bonus:.0f})")
     elif (
         round_num >= 3
         and not is_off_class
