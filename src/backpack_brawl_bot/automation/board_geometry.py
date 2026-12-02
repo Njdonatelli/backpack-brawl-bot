@@ -1,0 +1,497 @@
+"""Board coordinate geometry, bag-target selection, and pocket-preserving placement helpers."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from backpack_brawl_bot.models import Coord, ItemDef, PlacedItem, Rotation
+from backpack_brawl_bot.models.schemas import rotate_cells
+from backpack_brawl_bot.vision import CalibrationConfig
+
+# Verified Ronan crafting adjacency pairs from wiki.gg guides & wikigg_recipes.json.
+_RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
+    "wooden_sword": ("wooden_sword", "cactus", "whetstone"),
+    "iron_sword": ("whetstone",),
+    "whetstone": ("iron_sword", "wooden_sword", "fine_sword", "dagger"),
+    "cactus": ("wooden_sword", "cactus", "spiked_shield"),
+    "cactrio": ("spiked_shield",),
+    "jagged_blade": ("training_blade", "fanged_axe"),
+    "training_blade": ("jagged_blade",),
+    "fanged_axe": ("jagged_blade", "double_ender"),
+    "fanged_blade": ("tournament_lance", "fanged_blade"),
+    "tournament_lance": ("fanged_blade",),
+    "knight_s_razor": ("hooked_blade",),
+    "hooked_blade": ("knight_s_razor",),
+    "champion_s_ripper": ("knight_s_sigil",),
+    "errant_lance": ("knight_s_sigil",),
+    "knight_s_sigil": ("champion_s_ripper", "errant_lance"),
+    "wooden_buckler": ("wooden_buckler", "tusk"),
+    "tusk": ("wooden_buckler",),
+    "spiked_shield": ("cactrio",),
+    "defender_s_shield": ("knight_s_aegis",),
+    "knight_s_aegis": ("defender_s_shield",),
+    "armor_kit": ("leather_armor", "chainmail", "platemail", "scalemail", "thornwall", "skull_cap", "leather_belt"),
+    "leather_armor": ("armor_kit",),
+    "chainmail": ("armor_kit",),
+    "platemail": ("armor_kit", "thornwall"),
+    "scalemail": ("armor_kit", "thornwall"),
+    "thornwall": ("armor_kit", "platemail", "scalemail"),
+    "skull_cap": ("armor_kit",),
+    "leather_belt": ("armor_kit",),
+}
+
+
+def _cell_center(calibration: CalibrationConfig, cell: Coord) -> tuple[int, int]:
+    """Convert a board (row, col) coordinate to pixel (x, y) center."""
+    return calibration.cell_center(cell.row, cell.col)
+
+
+def _footprint_center(
+    calibration: CalibrationConfig,
+    origin: Coord,
+    item_def: ItemDef | None,
+    rotation: Rotation = 0,
+) -> tuple[int, int]:
+    """Return the geometric pixel center of an item's occupied cells (clamped to grid bounds)."""
+    rows, cols = calibration.board_grid.rows, calibration.board_grid.cols
+    clamped_origin = Coord(
+        row=max(0, min(rows - 1, origin.row)),
+        col=max(0, min(cols - 1, origin.col)),
+    )
+    if item_def is None:
+        return _cell_center(calibration, clamped_origin)
+    cells = PlacedItem(
+        instance_id="_tmp", item_id=item_def.id, origin=origin, rotation=rotation
+    ).occupied_cells(item_def)
+    valid = [c for c in cells if 0 <= c.row < rows and 0 <= c.col < cols]
+    if not valid:
+        return _cell_center(calibration, clamped_origin)
+    pts = [_cell_center(calibration, c) for c in valid]
+    return round(sum(p[0] for p in pts) / len(pts)), round(sum(p[1] for p in pts) / len(pts))
+
+
+def _storage_center(calibration: CalibrationConfig, index: int = 0) -> tuple[int, int]:
+    """Return pixel center of a storage slot."""
+    if calibration.storage_slots:
+        roi = calibration.storage_slots[index % len(calibration.storage_slots)]
+        return roi.x + roi.width // 2, roi.y + roi.height // 2
+    return calibration.board_grid.x + 80, calibration.board_grid.y - 120
+
+
+def _shop_center(calibration: CalibrationConfig, slot_index: int) -> tuple[int, int]:
+    """Return pixel center of a shop slot."""
+    if calibration.shop_slots and 0 <= slot_index < len(calibration.shop_slots):
+        roi = calibration.shop_slots[slot_index]
+        return roi.x + roi.width // 2, roi.y + roi.height // 2
+    return 200 + slot_index * 160, 1900
+
+
+def _drag_offset_y(calibration: CalibrationConfig, height_cells: int = 2) -> int:
+    """Return vertical finger offset compensating for in-game 'Enable drag offset'."""
+    h_clamped = max(1, min(4, int(height_cells)))
+    return round((120 + 60 * h_clamped) * calibration.resolution.height / 2400)
+
+
+def _item_row_span(item_def: ItemDef | None, rotation: Rotation = 0) -> int:
+    """Return the number of board rows spanned by `item_def` at `rotation`."""
+    if item_def is None or not item_def.cells:
+        return 2
+    rcells = rotate_cells(item_def.cells, rotation)
+    return max(1, len({c.row for c in rcells})) if rcells else 2
+
+
+def _rotate_tap_xy(calibration: CalibrationConfig) -> tuple[int, int]:
+    """Return a safe in-bounds second-finger tap point for drag_and_rotate."""
+    return int(calibration.resolution.width * 0.85), int(calibration.resolution.height * 0.55)
+
+
+def _sell_drop_xy(calibration: CalibrationConfig) -> tuple[int, int]:
+    """Return finger drop target centered inside 'Drag here to sell'."""
+    return (
+        int(calibration.resolution.width * 0.50),
+        int(calibration.resolution.height * 0.37) + _drag_offset_y(calibration, 2),
+    )
+
+
+def _button_center(calibration: CalibrationConfig, name: str) -> tuple[int, int] | None:
+    """Return pixel center of a named calibration button, or None if missing."""
+    roi = calibration.buttons.get(name)
+    if roi is None:
+        return None
+    return roi.x + roi.width // 2, roi.y + roi.height // 2
+
+
+def _diff_newly_unlocked(
+    before_mask: list[list[bool]],
+    after_mask: list[list[bool]],
+) -> list[Coord]:
+    """Return coordinates that transitioned from locked to unlocked."""
+    newly: list[Coord] = []
+    rows = min(len(before_mask), len(after_mask))
+    for r in range(rows):
+        cols = min(len(before_mask[r]), len(after_mask[r]))
+        for c in range(cols):
+            if after_mask[r][c] and not before_mask[r][c]:
+                newly.append(Coord(row=r, col=c))
+    return newly
+
+
+def _find_bag_target_xy(
+    cal: CalibrationConfig, unlocked_mask: list[list[bool]]
+) -> tuple[int, int] | None:
+    """Find the geometric center of a locked 2x2 block (or 1x1 cell) adjacent to unlocked cells."""
+    rows = min(len(unlocked_mask), cal.board_grid.rows)
+    cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
+    best: tuple[int, tuple[int, int]] | None = None
+    for r in range(rows):
+        for c in range(cols):
+            if unlocked_mask[r][c]:
+                continue
+            adj_unlocked = any(
+                0 <= r + dr < rows and 0 <= c + dc < cols and unlocked_mask[r + dr][c + dc]
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            )
+            if not adj_unlocked:
+                continue
+            if (
+                r + 1 < rows
+                and c + 1 < cols
+                and not unlocked_mask[r + 1][c]
+                and not unlocked_mask[r][c + 1]
+                and not unlocked_mask[r + 1][c + 1]
+            ):
+                pts = [
+                    _cell_center(cal, Coord(row=rr, col=cc))
+                    for rr in (r, r + 1)
+                    for cc in (c, c + 1)
+                ]
+                return round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4)
+            if best is None:
+                best = (1, _cell_center(cal, Coord(row=r, col=c)))
+    return best[1] if best is not None else None
+
+
+def _find_item_origin(
+    unlocked_mask: list[list[bool]],
+    occupied: set[Coord],
+    item_def: ItemDef,
+    rotation: Rotation = 0,
+) -> Coord | None:
+    """Find an unlocked, unoccupied origin where `item_def` fits completely."""
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+    for r in range(rows):
+        for c in range(cols):
+            origin = Coord(row=r, col=c)
+            cells = PlacedItem(
+                instance_id="_tmp", item_id=item_def.id, origin=origin, rotation=rotation
+            ).occupied_cells(item_def)
+            if all(
+                0 <= cell.row < rows
+                and 0 <= cell.col < cols
+                and unlocked_mask[cell.row][cell.col]
+                and cell not in occupied
+                for cell in cells
+            ):
+                return origin
+    return None
+
+
+def _best_generic_target_xy(
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    empty_cells: list[Coord],
+) -> tuple[int, int]:
+    """Return vertical-pair midpoint if available, else first empty cell center."""
+    c0 = empty_cells[0]
+    rows = len(unlocked_mask)
+    if c0.row + 1 < rows and Coord(row=c0.row + 1, col=c0.col) in empty_cells:
+        p1 = _cell_center(cal, c0)
+        p2 = _cell_center(cal, Coord(row=c0.row + 1, col=c0.col))
+        return (p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2
+    return _cell_center(cal, c0)
+
+
+def _find_empty_unlocked_cells(
+    unlocked_mask: list[list[bool]],
+    occupied: set[Coord],
+) -> list[Coord]:
+    """Return empty unlocked cells: Champion Bag first, then vertical pairs, then singles."""
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+    champ_first: list[Coord] = []
+    tall_first: list[Coord] = []
+    singles: list[Coord] = []
+    for r in range(rows):
+        for c in range(cols):
+            coord = Coord(row=r, col=c)
+            if not unlocked_mask[r][c] or coord in occupied:
+                continue
+            if r in (2, 3) and c in (4, 5, 6):
+                champ_first.append(coord)
+                continue
+            below = Coord(row=r + 1, col=c)
+            if r + 1 < rows and unlocked_mask[r + 1][c] and below not in occupied:
+                tall_first.append(coord)
+            else:
+                singles.append(coord)
+    return champ_first + tall_first + singles
+
+
+def _bag_min_dims(label: str, cat_item: ItemDef | None = None) -> tuple[int, int]:
+    """Return minimum locked-block (w, h) required to place a bag without overlapping occupied bags."""
+    if cat_item is not None and cat_item.cells:
+        w = max(1, len({c.col for c in cat_item.cells}))
+        h = max(1, len({c.row for c in cat_item.cells}))
+        return (w, h)
+    low = (label or "").lower()
+    if "utility pouch" in low or "utility" in low:
+        return (2, 2)
+    if "pouch" in low:
+        return (1, 1)
+    if any(k in low for k in ("stamina sack", "quiver")):
+        return (1, 3)
+    if any(k in low for k in ("fanny", "belt")):
+        return (1, 2)
+    return (2, 2)
+
+
+def _shared_unlocked_edges(
+    safe_mask: list[list[bool]],
+    cells: tuple[tuple[int, int], ...],
+    rows: int,
+    cols: int,
+) -> int:
+    return sum(
+        1
+        for rr, cc in cells
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+        if 0 <= rr + dr < rows and 0 <= cc + dc < cols and safe_mask[rr + dr][cc + dc]
+    )
+
+
+def _bag_1x3_targets(
+    cal: CalibrationConfig, safe_mask: list[list[bool]], rows: int, cols: int
+) -> list[tuple[int, int]]:
+    scored: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for r in range(rows):
+        for c in range(cols - 2):
+            strip = ((r, c), (r, c + 1), (r, c + 2))
+            if any(safe_mask[rr][cc] for rr, cc in strip):
+                continue
+            shared = _shared_unlocked_edges(safe_mask, strip, rows, cols)
+            if shared > 0:
+                scored.append(((1 if r <= 4 else 0, shared), _cell_center(cal, Coord(row=r, col=c + 1))))
+    for r in range(rows - 2):
+        for c in range(cols):
+            strip = ((r, c), (r + 1, c), (r + 2, c))
+            if any(safe_mask[rr][cc] for rr, cc in strip):
+                continue
+            shared = _shared_unlocked_edges(safe_mask, strip, rows, cols)
+            if shared > 0:
+                scored.append(((1 if r <= 3 else 0, shared), _cell_center(cal, Coord(row=r + 1, col=c))))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [xy for _, xy in scored[:4]]
+
+
+def _bag_candidate_targets(
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    *,
+    min_w: int = 1,
+    min_h: int = 1,
+) -> list[tuple[int, int]]:
+    """Return up to 4 candidate locked targets matching exact bag footprint (2x2, 1x3, 1x2, or 1x1)."""
+    rows = min(len(unlocked_mask), cal.board_grid.rows)
+    cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
+    # Never place a new bag over Ronan's permanent center Champion's Bag (rows 2..3, cols 4..6).
+    safe_mask = [list(row) for row in unlocked_mask]
+    for sr in (2, 3):
+        for sc in (4, 5, 6):
+            if sr < rows and sc < cols:
+                safe_mask[sr][sc] = True
+
+    if max(min_w, min_h) >= 3 and min(min_w, min_h) == 1:
+        return _bag_1x3_targets(cal, safe_mask, rows, cols)
+
+    scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    for r in range(min(rows - 1, 5)):
+        for c in range(cols - 1):
+            block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
+            if any(safe_mask[rr][cc] for rr, cc in block):
+                continue
+            shared = _shared_unlocked_edges(safe_mask, block, rows, cols)
+            if shared <= 0:
+                continue
+            pts = [_cell_center(cal, Coord(row=rr, col=cc)) for rr, cc in block]
+            xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
+            side_pref = 3 if c >= 7 else (2 if c <= 1 else 1)
+            scored_2x2.append(((1 if r <= 3 else 0, shared, side_pref), xy))
+    if scored_2x2:
+        scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
+        return [xy for _, xy in scored_2x2[:4]]
+
+    if min_w >= 2 and min_h >= 2:
+        return []
+
+    scored_1x2: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    scored_1x1: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for r in range(rows):
+        for c in range(cols):
+            if safe_mask[r][c]:
+                continue
+            adj_c = _shared_unlocked_edges(safe_mask, ((r, c),), rows, cols)
+            if adj_c <= 0:
+                continue
+            safe_row = 1 if r <= 4 else 0
+            if r + 1 < rows and not safe_mask[r + 1][c]:
+                adj_b = _shared_unlocked_edges(safe_mask, ((r + 1, c),), rows, cols)
+                p1, p2 = _cell_center(cal, Coord(row=r, col=c)), _cell_center(cal, Coord(row=r + 1, col=c))
+                scored_1x2.append(((safe_row, adj_c + adj_b), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
+            elif c + 1 < cols and not safe_mask[r][c + 1]:
+                adj_r = _shared_unlocked_edges(safe_mask, ((r, c + 1),), rows, cols)
+                p1, p2 = _cell_center(cal, Coord(row=r, col=c)), _cell_center(cal, Coord(row=r, col=c + 1))
+                scored_1x2.append(((safe_row, adj_c + adj_r), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
+            else:
+                scored_1x1.append(((safe_row, adj_c), _cell_center(cal, Coord(row=r, col=c))))
+    scored_1x2.sort(key=lambda pair: pair[0], reverse=True)
+    if min_w * min_h >= 2:
+        return [xy for _, xy in scored_1x2[:4]]
+    scored_1x1.sort(key=lambda pair: pair[0], reverse=True)
+    return ([xy for _, xy in scored_1x2] + [xy for _, xy in scored_1x1])[:4]
+
+
+def _has_contiguous_pocket(empty_cells: list[Coord], w: int, h: int) -> bool:
+    """Return True if empty_cells contains a contiguous w×h (or rotated h×w) rectangle."""
+    w = max(1, int(w))
+    h = max(1, int(h))
+    if len(empty_cells) < w * h:
+        return False
+    if w == 1 and h == 1:
+        return bool(empty_cells)
+    empty_set = set(empty_cells)
+    for r_span, c_span in {(h, w), (w, h)}:
+        for c0 in empty_cells:
+            if all(
+                Coord(row=c0.row + dr, col=c0.col + dc) in empty_set
+                for dr in range(r_span)
+                for dc in range(c_span)
+            ):
+                return True
+    return False
+
+
+def _board_candidate_targets(
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    empty_cells: list[Coord],
+    is_2x2: bool = False,
+    partner_cells: set[Coord] | None = None,
+    is_1x1: bool = False,
+) -> list[tuple[int, int]]:
+    """Return up to 5 candidate board targets, packing small items against walls to preserve 2x2 pockets."""
+    empty_set = set(empty_cells)
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+
+    cells_in_2x2: set[Coord] = set()
+    for c0 in empty_cells:
+        block = (
+            c0,
+            Coord(row=c0.row + 1, col=c0.col),
+            Coord(row=c0.row, col=c0.col + 1),
+            Coord(row=c0.row + 1, col=c0.col + 1),
+        )
+        if all(c in empty_set for c in block[1:]):
+            cells_in_2x2.update(block)
+
+    def _adj_score(cells: tuple[Coord, ...]) -> int:
+        if not partner_cells:
+            return 0
+        return sum(
+            1
+            for cell in cells
+            if any(
+                Coord(row=cell.row + dr, col=cell.col + dc) in partner_cells
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            )
+        )
+
+    def _wall_contact(cells: tuple[Coord, ...]) -> int:
+        cell_set = set(cells)
+        return sum(
+            1
+            for cell in cells
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+            if Coord(row=cell.row + dr, col=cell.col + dc) not in empty_set
+            and Coord(row=cell.row + dr, col=cell.col + dc) not in cell_set
+        )
+
+    def _preserves_2x2(cells: tuple[Coord, ...]) -> int:
+        return 0 if any(c in cells_in_2x2 for c in cells) else 1
+
+    def _safe_row(cells: tuple[Coord, ...]) -> int:
+        return 1 if max(c.row for c in cells) <= 4 else 0
+
+    scored_2x2: list[tuple[tuple[int, int, int, int], tuple[int, int]]] = []
+    scored_v: list[tuple[tuple[int, int, int, int, int], tuple[int, int]]] = []
+    scored_h: list[tuple[tuple[int, int, int, int, int], tuple[int, int]]] = []
+    scored_1x1: list[tuple[tuple[int, int, int, int, int], tuple[int, int]]] = []
+    seen: set[tuple[int, int]] = set()
+
+    if is_2x2:
+        for c0 in empty_cells:
+            block = (
+                c0,
+                Coord(row=c0.row + 1, col=c0.col),
+                Coord(row=c0.row, col=c0.col + 1),
+                Coord(row=c0.row + 1, col=c0.col + 1),
+            )
+            if c0.row + 1 < rows and c0.col + 1 < cols and all(c in empty_set for c in block[1:]):
+                pts = [_cell_center(cal, c) for c in block]
+                xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
+                if xy not in seen:
+                    seen.add(xy)
+                    scored_2x2.append(((_adj_score(block), _safe_row(block), _wall_contact(block), 3), xy))
+
+    for c0 in empty_cells:
+        c_b = Coord(row=c0.row + 1, col=c0.col)
+        if c0.row + 1 < rows and c_b in empty_set:
+            p1, p2 = _cell_center(cal, c0), _cell_center(cal, c_b)
+            xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
+            if xy not in seen:
+                seen.add(xy)
+                pair = (c0, c_b)
+                scored_v.append(((_adj_score(pair), _preserves_2x2(pair), _safe_row(pair), _wall_contact(pair), 2), xy))
+
+    for c0 in empty_cells:
+        c_r = Coord(row=c0.row, col=c0.col + 1)
+        if c0.col + 1 < cols and c_r in empty_set:
+            p1, p2 = _cell_center(cal, c0), _cell_center(cal, c_r)
+            xy = ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)
+            if xy not in seen:
+                seen.add(xy)
+                pair = (c0, c_r)
+                scored_h.append(((_adj_score(pair), _preserves_2x2(pair), _safe_row(pair), _wall_contact(pair), 2), xy))
+
+    for c0 in empty_cells:
+        xy = _cell_center(cal, c0)
+        if xy not in seen:
+            seen.add(xy)
+            scored_1x1.append(((_adj_score((c0,)), _preserves_2x2((c0,)), _safe_row((c0,)), _wall_contact((c0,)), 1), xy))
+
+    for bucket in (scored_2x2, scored_v, scored_h, scored_1x1):
+        bucket.sort(key=lambda pair: pair[0], reverse=True)
+
+    out: list[tuple[int, int]] = []
+    buckets: list[Any] = [scored_1x1, scored_v, scored_h] if is_1x1 else [scored_2x2, scored_v, scored_h, scored_1x1]
+    max_len = max((len(b) for b in buckets), default=0)
+    for idx in range(max_len):
+        for bucket in buckets:
+            if idx < len(bucket):
+                xy = bucket[idx][1]
+                if xy not in out:
+                    out.append(xy)
+                    if len(out) >= 5:
+                        return out
+    return out

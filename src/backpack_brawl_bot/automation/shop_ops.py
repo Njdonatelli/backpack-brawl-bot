@@ -1,0 +1,505 @@
+"""Shop utility actions: weak-item purging, Banishing Stone, offer locking, and Crafting Hammer."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from backpack_brawl_bot.automation.board_geometry import (
+    _board_candidate_targets,
+    _button_center,
+    _cell_center,
+    _drag_offset_y,
+    _find_empty_unlocked_cells,
+    _sell_drop_xy,
+)
+from backpack_brawl_bot.automation.storage_vision import is_crafting_hammer_ready
+from backpack_brawl_bot.models import Coord, GameState, ScreenState
+from backpack_brawl_bot.solver.enoch_strategy import score_enoch_boon
+from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon
+from backpack_brawl_bot.state import TrackedItem
+from backpack_brawl_bot.vision import CalibrationConfig
+from backpack_brawl_bot.vision.tooltip import parse_tooltip_texts
+
+
+class ShopOpsMixin:
+    """Mixin supplying weak-cell selling, Banishing Stone, offer locking, and Crafting Hammer."""
+
+    def _handle_preturn_relic_or_boon(
+        self,
+        last_frame: Any,
+        current_state: GameState,
+        cal: CalibrationConfig,
+        weapons_bought: int,
+        executed_ops: list[dict[str, Any]],
+        recognize_fn: Any,
+    ) -> tuple[Any, GameState, int]:
+        """Handle in-shop Boon / Relic / Unique choice modal before starting normal shopping."""
+        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+        if last_frame is None or detect_boxes is None:
+            return last_frame, current_state, weapons_bought
+
+        fh_top = int(last_frame.shape[0] * 0.5)
+        fw_f, fh_f = int(last_frame.shape[1]), int(last_frame.shape[0])
+        top_boxes = detect_boxes(last_frame[:fh_top, :])
+        top_joined = " ".join(b.text.lower() for b in top_boxes)
+
+        if "relic" in top_joined or "unique" in top_joined:
+            x_fracs = (
+                (0.50, 0.67, 0.33, 0.76, 0.41, 0.24, 0.59)
+                if "unique" in top_joined
+                else (0.76, 0.41, 0.24, 0.59, 0.50, 0.67, 0.33)
+            )
+            for r_try, x_frac in enumerate(x_fracs):
+                occ_r = (
+                    self._recognizer.detect_occupied_cells(
+                        last_frame, current_state.grid.unlocked_mask
+                    )
+                    if hasattr(self._recognizer, "detect_occupied_cells")
+                    else set()
+                )
+                empty_r = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_r)
+                if empty_r and r_try < 2:
+                    dx_r, dy_r = _board_candidate_targets(
+                        cal,
+                        current_state.grid.unlocked_mask,
+                        empty_r,
+                        is_2x2=False,
+                        is_1x1=True,
+                    )[0]
+                    drop_x, drop_y = dx_r, min(fh_f - 110, dy_r + _drag_offset_y(cal, 1))
+                else:
+                    drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 0.90)
+                self._controller.drag(
+                    int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=300
+                )
+                executed_ops.append({"kind": "choose_relic"})
+                if self._settle_delay_s > 0:
+                    self._sleep(0.55)
+                last_frame = self._controller.screencap()
+                chk_joined = " ".join(b.text.lower() for b in detect_boxes(last_frame[:fh_top, :]))
+                if "relic" not in chk_joined and "unique" not in chk_joined:
+                    if self._tracker is not None:
+                        self._tracker.record_relic(f"relic_r{current_state.round_num or 1}")
+                    refreshed = recognize_fn(self._recognizer, last_frame)
+                    if refreshed.screen == ScreenState.SHOP:
+                        if self._tracker is not None:
+                            current_state, weapons_bought = self._reconcile_tracker_state(
+                                refreshed, last_frame
+                            )
+                        else:
+                            current_state = refreshed
+                    break
+            return last_frame, current_state, weapons_bought
+
+        if any("boon" in b.text.lower() or b.text.strip().lower() == "choose" for b in top_boxes):
+            choose_btns = sorted(
+                (b for b in top_boxes if b.text.strip().lower() == "choose"),
+                key=lambda b: b.cx,
+            )
+            if choose_btns:
+                best_btn = choose_btns[0]
+                best_bscore = float("-inf")
+                boon_fn = score_enoch_boon if self._hero == "enoch" else score_ronan_boon
+                for idx_c, btn_c in enumerate(choose_btns):
+                    col_x1 = int(fw_f * (idx_c / max(1, len(choose_btns))))
+                    col_x2 = int(fw_f * ((idx_c + 1) / max(1, len(choose_btns))))
+                    col_txt = " ".join(b.text for b in top_boxes if col_x1 <= b.cx <= col_x2)
+                    sc = boon_fn(col_txt)
+                    if sc > best_bscore:
+                        best_bscore = sc
+                        best_btn = btn_c
+                self._controller.click(best_btn.cx, best_btn.cy)
+                executed_ops.append({"kind": "choose_boon"})
+                if self._tracker is not None:
+                    self._tracker.record_boon(f"boon_r{current_state.round_num or 1}")
+                if self._settle_delay_s > 0:
+                    self._sleep(0.8)
+                last_frame = self._controller.screencap()
+                refreshed = recognize_fn(self._recognizer, last_frame)
+                if refreshed.screen == ScreenState.SHOP:
+                    if self._tracker is not None:
+                        current_state, weapons_bought = self._reconcile_tracker_state(
+                            refreshed, last_frame
+                        )
+                    else:
+                        current_state = refreshed
+        return last_frame, current_state, weapons_bought
+
+    def _find_weakest_common_filler(
+        self,
+        *,
+        round_num: int = 1,
+        allow_uncommon: bool = False,
+    ) -> TrackedItem | None:
+        """Find the weakest filler item on the tracked board safe to sell for an upgrade."""
+        if self._tracker is None or not self._tracker.placed_items:
+            return None
+        weapon_cnt = self._tracker.weapon_count(self._catalog)
+        board_ids = {ti.item_id for ti in self._tracker.placed_items}
+        # Protect at most 1 instance per active recipe ingredient (never lock duplicate copies).
+        protected_instance_ids: set[str] = set()
+        protected_item_ids: set[str] = set()
+        for recipe in self._catalog.recipes.values():
+            ing_a, ing_b = recipe.ingredients
+            if ing_a in board_ids and ing_b in board_ids:
+                protected_item_ids.add(ing_a)
+                protected_item_ids.add(ing_b)
+        if round_num < 10:
+            seen_prot: set[str] = set()
+            for ti in self._tracker.placed_items:
+                if ti.item_id in protected_item_ids and ti.item_id not in seen_prot:
+                    protected_instance_ids.add(ti.instance_id)
+                    seen_prot.add(ti.item_id)
+
+        allowed_rarities = ("common", "uncommon") if allow_uncommon else ("common",)
+        candidates: list[tuple[tuple[int, int, float, int], TrackedItem]] = []
+        for ti in self._tracker.placed_items:
+            item_def = self._catalog.items.get(ti.item_id)
+            rarity = item_def.rarity.lower() if item_def is not None else "common"
+            if rarity not in allowed_rarities:
+                continue
+            if item_def is not None and item_def.is_bag:
+                continue
+            if ti.instance_id in protected_instance_ids:
+                continue
+            low_id = ti.item_id.lower()
+            if any(k in low_id for k in ("shield", "buckler", "aegis", "armor", "belt", "banana", "clover")):
+                continue
+            is_wpn = ti.is_weapon(self._catalog)
+            if is_wpn and weapon_cnt <= 1:
+                continue
+            base_power = float(item_def.base_power) if item_def is not None else 1.0
+            sell_val = int(item_def.sell_value) if item_def is not None else 1
+            is_junk = any(
+                k in low_id
+                for k in ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage", "torch", "skull")
+            )
+            candidates.append(
+                ((0 if is_junk else 1, 0 if rarity == "common" else 1, base_power, sell_val), ti)
+            )
+        if not candidates:
+            return None
+        candidates.sort(key=lambda pair: pair[0])
+        return candidates[0][1]
+
+    def _sell_untracked_weak_board_cell(
+        self,
+        last_frame: Any,
+        cal: CalibrationConfig,
+        occupied: set[Coord],
+        *,
+        round_num: int,
+        offer_rarity: str,
+        executed_ops: list[dict[str, Any]],
+        reason_label: str,
+        preferred_cell: Coord | None = None,
+        empty_cells: list[Coord] | None = None,
+        already_scanned: set[Coord] | None = None,
+        max_inspect: int = 5,
+    ) -> tuple[bool, Any]:
+        """Inspect occupied board cells via tooltip and sell weak junk/common filler.
+
+        Prioritizes cells orthogonally adjacent to existing empty cells so selling clutter
+        (Snowballs, Rocks, Skulls, Apples, Cacti) carves contiguous 2x2 / 1x3 pockets for
+        Epic/Mythic weapons & armor. Always verifies live tooltip OCR before dragging.
+        """
+        if last_frame is None or self._settle_delay_s <= 0 or not occupied:
+            return False, last_frame
+        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+        if detect_boxes is None:
+            return False, last_frame
+
+        tracked_occ: set[Coord] = set()
+        if self._tracker is not None:
+            for ti in self._tracker.placed_items:
+                if ti.item_id in self._catalog.items:
+                    tracked_occ.update(ti.occupied_cells(self._catalog))
+                else:
+                    tracked_occ.add(ti.origin)
+
+        empty_set = set(empty_cells or [])
+        scanned = already_scanned if already_scanned is not None else set()
+
+        def _adj_empty(c: Coord) -> int:
+            return sum(
+                1
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if Coord(row=c.row + dr, col=c.col + dc) in empty_set
+            )
+
+        # Scan all occupied cells not yet inspected this turn (preferring cells adjacent to empty
+        # pockets, untracked boon spawns like Snowballs/Rocks, outside Champion's Bag, bottom rows first).
+        pool = sorted(
+            [c for c in occupied if c not in scanned],
+            key=lambda c: (
+                -_adj_empty(c),
+                0 if c not in tracked_occ else 1,
+                1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0,
+                -c.row,
+                c.col,
+            ),
+        )
+        sampled: list[Coord] = []
+        if preferred_cell is not None and preferred_cell in occupied and preferred_cell not in scanned:
+            sampled.append(preferred_cell)
+        for cell in pool:
+            if cell in sampled:
+                continue
+            min_dist = 1 if _adj_empty(cell) > 0 else 2
+            if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= min_dist for s in sampled):
+                sampled.append(cell)
+                if len(sampled) >= max_inspect:
+                    break
+
+        _PROTECTED_WORDS = (
+            "shield",
+            "buckler",
+            "aegis",
+            "thornwall",
+            "armor",
+            "platemail",
+            "scalemail",
+            "chainmail",
+            "helmet",
+            "helm",
+            "sigil",
+            "cactrio",
+            "excalibur",
+            "champion",
+            "knight",
+            "fanged",
+            "axe",
+            "lance",
+            "banner",
+            "clover",
+            "banana",
+            "belt",
+            "crown",
+            "vanguard",
+            "quiver",
+        )
+        _JUNK_BOARD_WORDS = (
+            "snowball",
+            "coconut",
+            "rat",
+            "sausage",
+            "rock",
+            "pebble",
+            "coal",
+            "torch",
+            "wooden stick",
+            "broom",
+            "skull",
+            "fish",
+            "carp",
+            "cheese",
+            "garlic",
+            "apple",
+            "flytrap",
+            "nightshade",
+            "leaf",
+            "feather",
+            "jellybeans",
+            "bone",
+            "slime",
+            "mushroom",
+            "flower",
+            "herb",
+            "petal",
+            "seed",
+            "branch",
+        )
+        # Safe empty left wood margin (outside all shop/board tooltips & Craft Recipe icons).
+        dismiss_xy = (
+            int(cal.resolution.width * 0.05),
+            int(cal.resolution.height * 0.22),
+        )
+        sell_x, sell_y = _sell_drop_xy(cal)
+        scan_deadline = time.monotonic() + 5.5
+
+        for cell in sampled:
+            if time.monotonic() >= scan_deadline:
+                break
+            scanned.add(cell)
+            cx, cy = _cell_center(cal, cell)
+            self._controller.click(cx, cy)
+            self._sleep(0.15)
+            tip_frame = self._controller.screencap()
+            th, tw = tip_frame.shape[:2]
+            overlay = tip_frame[int(th * 0.06) : int(th * 0.56), int(tw * 0.04) : int(tw * 0.96)]
+            boxes = detect_boxes(overlay)
+            tip = parse_tooltip_texts([b.text for b in boxes])
+            self._controller.click(*dismiss_xy)
+            self._sleep(0.08)
+
+            low_name = tip.name.lower()
+            if tip.is_bag or low_name in ("unknown", ""):
+                continue
+            if tip.rarity.lower() in ("epic", "legendary", "mythic", "unique"):
+                continue
+            if any(pw in low_name for pw in _PROTECTED_WORDS):
+                continue
+
+            is_known_junk = any(jw in low_name for jw in _JUNK_BOARD_WORDS) or (
+                round_num >= 9
+                and any(
+                    w in low_name
+                    for w in ("wooden sword", "dagger", "cactus", "whetstone", "treasure chest", "tusk")
+                )
+            )
+            is_sellable_tier = tip.rarity.lower() == "common" or (
+                round_num >= 9
+                and tip.rarity.lower() == "uncommon"
+                and offer_rarity in ("rare", "epic", "legendary", "mythic")
+            )
+            if not (is_known_junk or is_sellable_tier):
+                continue
+
+            before_occ_cnt = len(occupied)
+            self._controller.drag(cx, cy, sell_x, sell_y, duration_ms=280)
+            self._sleep(0.28)
+            after_frame = self._controller.screencap()
+            last_frame = after_frame
+            executed_ops.append(
+                {
+                    "kind": "sell_visual_weak",
+                    "name": tip.name,
+                    "rarity": tip.rarity,
+                    "cell": (cell.row, cell.col),
+                    "reason": reason_label,
+                }
+            )
+            if hasattr(self._recognizer, "detect_occupied_cells"):
+                after_occ_cnt = len(
+                    self._recognizer.detect_occupied_cells(
+                        after_frame, self._tracker.unlocked_mask if self._tracker is not None else []
+                    )
+                )
+                if after_occ_cnt < before_occ_cnt:
+                    scanned.discard(cell)
+                    return True, after_frame
+            else:
+                scanned.discard(cell)
+                return True, after_frame
+        return False, last_frame
+
+    def _try_banish_junk(
+        self,
+        offer: Any,
+        cal: CalibrationConfig,
+        gold: int,
+        executed_ops: list[dict[str, Any]],
+    ) -> tuple[bool, int]:
+        """Spend a cheap 1g-2g Banishing Stone on a junk shop item to thin the run pool."""
+        banish_cost = 1 + self._banish_uses
+        if self._banish_uses >= 2 or gold < banish_cost + 5 or offer.drag_xy is None:
+            return False, 0
+        btn = _button_center(cal, "banish")
+        if btn is None:
+            return False, 0
+        self._controller.click(*btn)
+        if self._settle_delay_s > 0:
+            self._sleep(0.22)
+        sx, sy = offer.drag_xy
+        vx = int(cal.resolution.width * 0.50)
+        vy = int(cal.resolution.height * 0.66)
+        self._controller.drag(int(sx), int(sy), vx, vy, duration_ms=300)
+        if self._settle_delay_s > 0:
+            self._sleep(0.32)
+            # Verify banish closed the overlay (gold dropped); if gold unreadable (dimmed overlay)
+            # or unchanged, toggle Banish button off so the vortex never stays stuck over the board.
+            chk_frame = self._controller.screencap()
+            after_g = (
+                self._recognizer.parse_hud_int(chk_frame, "gold")
+                if hasattr(self._recognizer, "parse_hud_int")
+                else None
+            )
+            if after_g is None or after_g >= gold:
+                self._controller.click(*btn)
+                self._sleep(0.25)
+                return False, 0
+        self._banish_uses += 1
+        executed_ops.append(
+            {"kind": "banish", "slot_index": offer.slot_index, "cost": banish_cost}
+        )
+        return True, banish_cost
+
+    def _try_lock_offer(
+        self,
+        offer: Any,
+        label: str,
+        cal: CalibrationConfig,
+        executed_ops: list[dict[str, Any]],
+    ) -> bool:
+        """Open a high-value unaffordable offer's tooltip and tap Lock/Reserve if present."""
+        if offer.drag_xy is None or label.lower() in self._locked_item_names:
+            return False
+        detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+        if detect_boxes is None:
+            return False
+        sx, sy = offer.drag_xy
+        self._controller.click(int(sx), int(sy))
+        if self._settle_delay_s > 0:
+            self._sleep(0.18)
+        tip_frame = self._controller.screencap()
+        boxes = detect_boxes(tip_frame)
+        lock_box = next(
+            (
+                b
+                for b in boxes
+                if any(kw in b.text.lower() for kw in ("reserve", "lock"))
+                and "unlock" not in b.text.lower()
+                and "unreserve" not in b.text.lower()
+            ),
+            None,
+        )
+        locked = False
+        if lock_box is not None:
+            self._controller.click(int(lock_box.cx), int(lock_box.cy))
+            if self._settle_delay_s > 0:
+                self._sleep(0.15)
+            self._locked_item_names.add(label.lower())
+            executed_ops.append(
+                {"kind": "lock_offer", "slot_index": offer.slot_index, "name": label}
+            )
+            locked = True
+        # Dismiss tooltip cleanly via safe left wood margin (outside all tooltips & Craft Recipe icons).
+        self._controller.click(
+            int(cal.resolution.width * 0.05), int(cal.resolution.height * 0.22)
+        )
+        if self._settle_delay_s > 0:
+            self._sleep(0.10)
+        return locked
+
+    def _try_use_crafting_hammer(
+        self,
+        frame: Any,
+        cal: CalibrationConfig,
+        gold: int,
+        round_num: int,
+        lives: int | None,
+        has_planned_craft: bool,
+        executed_ops: list[dict[str, Any]],
+    ) -> tuple[bool, int]:
+        """Trigger Crafting Hammer before Fight! when lit and high-impact (5g, +5g/use)."""
+        hammer_cost = 5 * (1 + self._hammer_uses)
+        if gold < hammer_cost or hammer_cost > 10:
+            return False, 0
+        # RareCroqs rule: save 5g when at high hearts (4-5) instead of rushing crafts.
+        if lives is not None and lives >= 4 and round_num < 13:
+            return False, 0
+        if not (round_num >= 6 or (lives is not None and lives <= 2) or has_planned_craft):
+            return False, 0
+        if not is_crafting_hammer_ready(frame, cal):
+            return False, 0
+        btn = _button_center(cal, "crafting_hammer")
+        if btn is None:
+            return False, 0
+        self._controller.click(*btn)
+        if self._settle_delay_s > 0:
+            self._sleep(0.45)
+        self._hammer_uses += 1
+        executed_ops.append({"kind": "crafting_hammer", "cost": hammer_cost})
+        return True, hammer_cost
+

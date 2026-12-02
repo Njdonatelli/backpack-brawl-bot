@@ -21,7 +21,7 @@ def _write_strategy(path: Path, hero: str, rank: str, win_rate: float) -> None:
         "strategies": {
             hero: {
                 rank: {
-                    "optimized_metrics": {"match_win_rate": win_rate},
+                    "best_metrics": {"match_win_rate": win_rate},
                     "best_config": {"hero": hero},
                 }
             }

@@ -76,7 +76,8 @@ def _strategy_win_rate(path: Path, hero: str, rank: str) -> float | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        metrics = data["strategies"][hero][rank]["optimized_metrics"]
+        entry = data["strategies"][hero][rank]
+        metrics = entry.get("best_metrics") or entry.get("optimized_metrics") or {}
         return float(metrics["match_win_rate"])
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return None
