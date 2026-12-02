@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from backpack_brawl_bot.automation.controller import DeviceController
+from backpack_brawl_bot.models import ScreenState
 from backpack_brawl_bot.vision.ocr import OcrBox
 from backpack_brawl_bot.vision.recognizer import BoardRecognizer
 
@@ -84,6 +85,7 @@ HOME_REWARD_PAGES: tuple[HomeRewardPage, ...] = (
 _BATTLE_TAB_FRAC = (0.50, 0.953)
 _MODAL_BACK_FRAC = (0.083, 0.047)
 _MODAL_CLOSE_RIGHT_FRAC = (0.915, 0.055)
+_MODAL_CARD_CLOSE_FRAC = (0.905, 0.145)
 
 _CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\beur\b|\bgbp\b", re.IGNORECASE)
 _PRICE_NUMBER_RE = re.compile(r"^\s*\d+(?:[.,]\d+)?\s*$")
@@ -245,6 +247,7 @@ def find_safe_reward_claim_button(
     frame_w: int,
     *,
     strict_free_only: bool = False,
+    skip_coords: list[tuple[int, int]] | None = None,
 ) -> tuple[OcrBox, str] | None:
     """Locate the highest-priority zero-cost Claim/Open/Free/Continue button, or None.
 
@@ -256,11 +259,20 @@ def find_safe_reward_claim_button(
 
     y_min = int(frame_h * 0.085)
     y_max = int(frame_h * 0.895)
+    skip_tol = max(24, int(frame_w * 0.04))
+
+    def _is_skipped(box: OcrBox) -> bool:
+        if not skip_coords:
+            return False
+        return any(
+            abs(int(box.cx) - sx) <= skip_tol and abs(int(box.cy) - sy) <= skip_tol
+            for sx, sy in skip_coords
+        )
 
     # 1. Reward reveal / chest opening overlays ("Tap to open", "Tap to continue")
     for phrase in _REVEAL_PHRASES:
         for b in boxes:
-            if not (y_min <= b.cy <= y_max):
+            if not (y_min <= b.cy <= y_max) or _is_skipped(b):
                 continue
             low = b.text.strip().lower()
             if phrase in low and not _is_forbidden_text(low):
@@ -271,7 +283,7 @@ def find_safe_reward_claim_button(
     for phrase in phrases:
         pat = re.compile(rf"\b{re.escape(phrase)}\b")
         for b in boxes:
-            if not (y_min <= b.cy <= y_max):
+            if not (y_min <= b.cy <= y_max) or _is_skipped(b):
                 continue
             txt = b.text.strip()
             low = txt.lower()
@@ -293,13 +305,38 @@ def find_safe_reward_claim_button(
     if "play" not in joined and any(k in joined for k in ("reward", "chest", "unlocked", "received", "claimed")):
         for kw in ("continue", "ok"):
             for b in boxes:
-                if not (y_min <= b.cy <= y_max):
+                if not (y_min <= b.cy <= y_max) or _is_skipped(b):
                     continue
                 low = b.text.strip().lower()
                 if low == kw and not _has_nearby_cost_or_ad(b, boxes, frame_h, frame_w):
                     return b, b.text.strip()
 
     return None
+
+
+def _is_on_home_screen(
+    frame: np.ndarray,
+    boxes: list[OcrBox],
+    recognizer: BoardRecognizer | None = None,
+) -> bool:
+    """Return True when back on the main Home Battle screen via OCR or template match."""
+    if _is_on_home_play_screen(boxes):
+        return True
+    if recognizer is not None and hasattr(recognizer, "classify_screen"):
+        try:
+            scr, conf = recognizer.classify_screen(frame)
+            if scr == ScreenState.HOME and float(conf) >= 0.85:
+                return True
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            return False
+    return False
+
+
+def _mean_frame_diff(a: np.ndarray, b: np.ndarray) -> float:
+    """Return mean absolute BGR pixel delta between two equal-shaped frames."""
+    if a is None or b is None or a.shape != b.shape or a.size == 0:
+        return 999.0
+    return float(cv2.absdiff(a, b).mean())
 
 
 def _is_on_home_play_screen(boxes: list[OcrBox]) -> bool:
@@ -327,15 +364,16 @@ def _return_to_home_screen(
     *,
     nav_kind: str,
     settle_delay_s: float,
+    recognizer: BoardRecognizer | None = None,
 ) -> tuple[bool, np.ndarray, int]:
     """Safely navigate back from a reward modal/tab to the main Home ('Play') screen."""
     gestures = 0
     cur_frame = frame
     fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
 
-    for attempt in range(4):
+    for attempt in range(5):
         boxes = detect_boxes(cur_frame)
-        if _is_on_home_play_screen(boxes):
+        if _is_on_home_screen(cur_frame, boxes, recognizer):
             return True, cur_frame, gestures
 
         # Dismiss any lingering reward-reveal popup first.
@@ -343,7 +381,7 @@ def _return_to_home_screen(
         if reveal is not None and any(p in reveal[1].lower() for p in _REVEAL_PHRASES + ("continue", "ok")):
             ctrl.click(int(reveal[0].cx), int(reveal[0].cy))
             gestures += 1
-        elif nav_kind == "tab" or attempt >= 2:
+        elif nav_kind == "tab" or attempt >= 3:
             ctrl.click(int(fw * _BATTLE_TAB_FRAC[0]), int(fh * _BATTLE_TAB_FRAC[1]))
             gestures += 1
         elif attempt == 0:
@@ -362,6 +400,9 @@ def _return_to_home_screen(
             else:
                 ctrl.click(int(fw * _MODAL_BACK_FRAC[0]), int(fh * _MODAL_BACK_FRAC[1]))
             gestures += 1
+        elif attempt == 1:
+            ctrl.click(int(fw * _MODAL_CARD_CLOSE_FRAC[0]), int(fh * _MODAL_CARD_CLOSE_FRAC[1]))
+            gestures += 1
         else:
             ctrl.click(int(fw * _MODAL_CLOSE_RIGHT_FRAC[0]), int(fh * _MODAL_CLOSE_RIGHT_FRAC[1]))
             gestures += 1
@@ -372,7 +413,7 @@ def _return_to_home_screen(
         fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
 
     boxes = detect_boxes(cur_frame)
-    return _is_on_home_play_screen(boxes), cur_frame, gestures
+    return _is_on_home_screen(cur_frame, boxes, recognizer), cur_frame, gestures
 
 
 def collect_home_rewards(
@@ -381,8 +422,8 @@ def collect_home_rewards(
     home_frame: np.ndarray,
     *,
     settle_delay_s: float = 0.65,
-    max_sweep_s: float = 45.0,
-    max_taps_per_page: int = 8,
+    max_sweep_s: float = 75.0,
+    max_taps_per_page: int = 10,
     pages: tuple[HomeRewardPage, ...] = HOME_REWARD_PAGES,
     only_badged: bool = True,
     thought_feed: Any = None,
@@ -405,7 +446,7 @@ def collect_home_rewards(
     if _is_home_resumable_run(init_boxes):
         result.skipped_reason = "active_match_continue"
         return result, cur_frame
-    if not _is_on_home_play_screen(init_boxes):
+    if not _is_on_home_screen(cur_frame, init_boxes, recognizer):
         result.skipped_reason = "not_on_home_play"
         return result, cur_frame
 
@@ -433,34 +474,58 @@ def collect_home_rewards(
             time.sleep(max(0.55, settle_delay_s))
         cur_frame = ctrl.screencap()
 
+        blocked_coords: list[tuple[int, int]] = []
+        last_tap_xy: tuple[int, int] | None = None
+        same_xy_repeats = 0
+
         for _step in range(max_taps_per_page):
             if time.monotonic() >= deadline - 3.0:
                 break
             fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
             boxes = detect_boxes(cur_frame)
-            if _is_on_home_play_screen(boxes):
+            if _is_on_home_screen(cur_frame, boxes, recognizer):
                 break
             match = find_safe_reward_claim_button(
-                boxes, fh, fw, strict_free_only=page.strict_free_only
+                boxes,
+                fh,
+                fw,
+                strict_free_only=page.strict_free_only,
+                skip_coords=blocked_coords,
             )
             if match is None:
                 break
             btn_box, btn_label = match
-            ctrl.click(int(btn_box.cx), int(btn_box.cy))
+            tap_xy = (int(btn_box.cx), int(btn_box.cy))
+            prev_frame = cur_frame
+            ctrl.click(*tap_xy)
             result.gestures += 1
+            if settle_delay_s > 0:
+                time.sleep(max(0.55, settle_delay_s))
+            cur_frame = ctrl.screencap()
+
+            # Dead-tap guard: if tapping a button produced zero visual change on live frames
+            # (or repeated the exact same coordinate twice), skip that coordinate instead of looping.
+            frame_diff = _mean_frame_diff(prev_frame, cur_frame) if settle_delay_s > 0 else 999.0
+            if last_tap_xy is not None and abs(tap_xy[0] - last_tap_xy[0]) <= 25 and abs(tap_xy[1] - last_tap_xy[1]) <= 25:
+                same_xy_repeats += 1
+            else:
+                same_xy_repeats = 0
+                last_tap_xy = tap_xy
+
+            if (settle_delay_s > 0 and frame_diff < 1.8) or same_xy_repeats >= 2:
+                blocked_coords.append(tap_xy)
+                continue
+
             result.claims_made += 1
             action_rec = {
                 "page": page.name,
                 "button": btn_label,
-                "x": int(btn_box.cx),
-                "y": int(btn_box.cy),
+                "x": tap_xy[0],
+                "y": tap_xy[1],
             }
             result.claimed_actions.append(action_rec)
             if thought_feed is not None:
                 thought_feed.emit("REWARD", f"Claimed on {page.name}: '{btn_label}'", meta=action_rec)
-            if settle_delay_s > 0:
-                time.sleep(max(0.55, settle_delay_s))
-            cur_frame = ctrl.screencap()
 
         returned, cur_frame, exit_g = _return_to_home_screen(
             ctrl,
@@ -468,6 +533,7 @@ def collect_home_rewards(
             cur_frame,
             nav_kind=page.nav_kind,
             settle_delay_s=settle_delay_s,
+            recognizer=recognizer,
         )
         result.gestures += exit_g
         result.returned_home = returned

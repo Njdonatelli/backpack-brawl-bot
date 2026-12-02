@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.12] - 2026-12-02
+
+### Fixed
+- Added a live frame-diff dead-tap guard (`_mean_frame_diff` + `skip_coords`) to `collect_home_rewards` so unresponsive `'Claim!'` labels (e.g., `(558, 371)` looping `8x` on `chests` in `v0.9.9`/`v0.9.10`) are skipped immediately instead of blocking pages 2-8.
+- Added `BoardRecognizer.classify_screen == ScreenState.HOME` fallback and card-top-right `X` close (`0.905, 0.145`) to `_return_to_home_screen` (fixing `returned_home=False` after `chests`) and raised default sweep budget to `75s`.
+
 ## [0.9.11] - 2026-12-02
 
 ### Fixed

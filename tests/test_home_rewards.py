@@ -158,3 +158,48 @@ def test_real_preview_home_image_badges_if_present() -> None:
     assert "guilds" in names
     assert "quests" not in names
     assert "events" not in names
+
+
+def test_dead_tap_guard_skips_unresponsive_claim_and_advances_to_next_page() -> None:
+    from backpack_brawl_bot.models import ScreenState
+
+    home_frame = _make_home_frame_with_badges({"chests", "store_free"})
+    same_modal = np.full((1600, 720, 3), 60, dtype=np.uint8)
+    store_frame = np.full((1600, 720, 3), 90, dtype=np.uint8)
+    store_after = np.full((1600, 720, 3), 130, dtype=np.uint8)
+
+    # On chests, 'Claim!' at (558, 371) never changes the frame -> dead-tap guard skips it
+    # after 1 tap instead of looping 8x, then exits via classify_screen==HOME and moves to store_free!
+    frames = [same_modal, same_modal, home_frame, store_frame, store_after, home_frame]
+    f_idx = {"i": 0}
+
+    def _cap() -> np.ndarray:
+        out = frames[min(f_idx["i"], len(frames) - 1)]
+        f_idx["i"] += 1
+        return out
+
+    ocr_map = {
+        60: [OcrBox(text="Claim!", score=0.95, x=520, y=350, w=76, h=42)],
+        90: [OcrBox(text="Free", score=0.95, x=140, y=540, w=100, h=48)],
+        130: [OcrBox(text="$4.99", score=0.95, x=480, y=540, w=110, h=48)],
+    }
+
+    def _ocr(img: np.ndarray) -> list[OcrBox]:
+        val = int(img[0, 0, 0])
+        if val == 35:
+            return [OcrBox(text="Play", score=0.99, x=260, y=1020, w=200, h=80)]
+        return ocr_map.get(val, [])
+
+    ctrl = MagicMock()
+    ctrl.screencap.side_effect = _cap
+    rec = MagicMock()
+    rec.ocr_fn.detect_boxes.side_effect = _ocr
+    rec.classify_screen.side_effect = lambda img: (
+        (ScreenState.HOME, 0.96) if int(img[0, 0, 0]) == 35 else (ScreenState.UNKNOWN, 0.4)
+    )
+
+    res, _ = collect_home_rewards(ctrl, rec, home_frame, settle_delay_s=0.001)
+    assert res.pages_checked == ["chests", "store_free"]
+    assert res.claims_made == 1
+    assert res.claimed_actions[0]["page"] == "store_free"
+    assert res.returned_home is True

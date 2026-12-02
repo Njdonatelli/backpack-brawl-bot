@@ -852,7 +852,7 @@ class BotRunner:
                             self._recognizer,
                             frame,
                             settle_delay_s=0.65,
-                            max_sweep_s=45.0,
+                            max_sweep_s=75.0,
                             thought_feed=feed,
                         )
                         last_rewards_sweep_ts = time.monotonic()

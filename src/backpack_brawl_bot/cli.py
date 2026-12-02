@@ -308,7 +308,7 @@ def run(
 def collect_rewards_cmd(
     device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
     all_pages: Annotated[bool, typer.Option("--all-pages", help="Check all safe Home reward pages even without a red '!' badge.")] = False,
-    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds to spend sweeping Home rewards.")] = 45.0,
+    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds to spend sweeping Home rewards.")] = 75.0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Sweep Home-screen pages on a live device to claim free & earned rewards (zero spend)."""
