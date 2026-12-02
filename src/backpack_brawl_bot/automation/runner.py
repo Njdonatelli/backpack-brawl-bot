@@ -14,6 +14,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from backpack_brawl_bot import __version__
 from backpack_brawl_bot.automation.actions import (
     BackpackShopTurnAction,
     _button_center,
@@ -632,6 +633,7 @@ class BotRunner:
             log_path,
             {
                 "event": "live_start",
+                "bot_version": __version__,
                 "device": device_address,
                 "hero": hero,
                 "max_matches": max_matches,

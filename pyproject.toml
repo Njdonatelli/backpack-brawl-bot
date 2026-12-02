@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "backpack-brawl-bot"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Automated Backpack Brawl bot using MaaFramework and OR-Tools"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -27,6 +27,9 @@ dev = [
 
 [project.scripts]
 bbb = "backpack_brawl_bot.cli:app"
+
+[tool.hatch.version]
+path = "src/backpack_brawl_bot/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/backpack_brawl_bot"]

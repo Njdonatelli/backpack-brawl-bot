@@ -8,12 +8,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from backpack_brawl_bot import __version__
+
 
 @dataclass
 class ReassessmentReport:
     """Structured diagnostic summary produced at periodic reassessment checkpoints."""
 
     log_path: str
+    bot_version: str = __version__
     matches_completed: int = 0
     turns_executed: int = 0
     wins: int = 0
@@ -48,7 +51,7 @@ class ReassessmentReport:
         err_str = ", ".join(f"{k}={v}" for k, v in sorted(self.error_counts.items())) or "none"
         lines = [
             (
-                f"[REASSESSMENT] reason={self.stop_reason or 'manual'} | "
+                f"[REASSESSMENT] version={self.bot_version} | reason={self.stop_reason or 'manual'} | "
                 f"matches={self.matches_completed} | turns={self.turns_executed} | "
                 f"wins={self.wins} | max_trophies={self.max_trophies}"
             ),
@@ -106,7 +109,11 @@ def build_reassessment_report(
                 continue
 
             ev = rec.get("event")
-            if ev == "match_summary":
+            if ev == "live_start":
+                ver = rec.get("bot_version")
+                if isinstance(ver, str) and ver.strip():
+                    report.bot_version = ver.strip()
+            elif ev == "match_summary":
                 report.matches_completed = max(
                     report.matches_completed, int(rec.get("matches_completed", 0))
                 )

@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 import typer
 
+from backpack_brawl_bot import __version__
 from backpack_brawl_bot.api import create_server
 from backpack_brawl_bot.automation.controller import DryRunController
 from backpack_brawl_bot.automation.runner import BotRunner
@@ -38,6 +39,34 @@ from backpack_brawl_bot.vision import (
 )
 
 app = typer.Typer(name="bbb", help="Backpack Brawl Bot CLI.", no_args_is_help=True)
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"backpack-brawl-bot {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            "-V",
+            help="Show package version and exit.",
+            callback=_version_callback,
+            is_eager=True,
+        ),
+    ] = False,
+) -> None:
+    """Backpack Brawl Bot CLI."""
+
+
+@app.command()
+def version() -> None:
+    """Print the current backpack-brawl-bot SemVer version."""
+    typer.echo(__version__)
 
 DEFAULT_CALIBRATION = Path("config/calibration_1080x2400.yaml")
 DEFAULT_TEMPLATES = Path("assets/templates")
@@ -85,6 +114,7 @@ def _find_emulator_exe() -> str:
 @app.command()
 def doctor() -> None:
     """Check Python, dependencies, ADB devices, and available AVDs."""
+    typer.echo(f"bbb:     {__version__}")
     typer.echo(f"Python:  {sys.version.split()[0]}")
     typer.echo(f"maafw:   {_pkg_version('maafw')}")
     typer.echo(f"ortools: {_pkg_version('ortools')}")
