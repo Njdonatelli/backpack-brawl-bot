@@ -1,0 +1,213 @@
+"""Closed-loop post-run automation: mine logs -> calibrate sim -> regression-gated sweep -> trend digest.
+
+Safe to run while `bbb.exe` is active: skips any `run_*.jsonl` modified within `min_age_s`
+and never touches ADB or emulator processes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from backpack_brawl_bot.automation.reassessment import build_reassessment_report
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def list_completed_runs(runs_dir: Path, *, min_age_s: float = 15.0) -> list[Path]:
+    """Return completed `run_*.jsonl` files older than `min_age_s`, newest last."""
+    if not runs_dir.is_dir():
+        return []
+    now = time.time()
+    done = [
+        p
+        for p in runs_dir.glob("run_*.jsonl")
+        if p.is_file() and (now - p.stat().st_mtime) >= min_age_s
+    ]
+    return sorted(done, key=lambda p: p.stat().st_mtime)
+
+
+def build_trend_digest(
+    runs_dir: Path,
+    *,
+    last_n: int = 5,
+    min_turns: int = 5,
+    min_age_s: float = 15.0,
+) -> dict[str, Any]:
+    """Summarize the last `last_n` substantial completed runs into a trend digest."""
+    entries: list[dict[str, Any]] = []
+    for log_path in reversed(list_completed_runs(runs_dir, min_age_s=min_age_s)):
+        rep = build_reassessment_report(log_path, stop_reason="auto_improve")
+        if rep.turns_executed < min_turns:
+            continue
+        entries.append(
+            {
+                "log": log_path.name,
+                "turns": rep.turns_executed,
+                "matches": rep.matches_completed,
+                "wins": rep.wins,
+                "max_trophies": rep.max_trophies,
+                "avg_storage": round(rep.avg_storage_left, 2),
+                "wasted_storage": rep.wasted_storage_turns,
+                "avg_end_gold": round(rep.avg_end_gold, 1),
+                "avg_dps_delta": round(rep.avg_loss_dps_delta, 1),
+                "zero_block_pct": round(rep.zero_block_loss_pct, 1),
+                "top_fixes": rep.recommended_fixes[:3],
+            }
+        )
+        if len(entries) >= last_n:
+            break
+    entries.reverse()
+    return {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "runs_included": len(entries),
+        "trend": entries,
+    }
+
+
+def _strategy_win_rate(path: Path, hero: str, rank: str) -> float | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        metrics = data["strategies"][hero][rank]["optimized_metrics"]
+        return float(metrics["match_win_rate"])
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def should_promote_strategy(
+    current_path: Path,
+    candidate_path: Path,
+    *,
+    hero: str,
+    rank: str,
+) -> tuple[bool, float | None, float | None]:
+    """Return `(promote, prev_wr, cand_wr)` enforcing a strict non-regression gate."""
+    prev_wr = _strategy_win_rate(current_path, hero, rank)
+    cand_wr = _strategy_win_rate(candidate_path, hero, rank)
+    if cand_wr is None:
+        return False, prev_wr, None
+    if prev_wr is None:
+        return True, None, cand_wr
+    return cand_wr >= prev_wr, prev_wr, cand_wr
+
+
+def _run_step(cmd: list[str], cwd: Path) -> None:
+    subprocess.run(cmd, cwd=cwd, check=True)
+
+
+def _run_gated_sweep(
+    repo_root: Path,
+    *,
+    hero: str,
+    rank: str,
+    n_matches: int,
+) -> dict[str, Any]:
+    """Run offline strategy sweep to a temp file and promote only if win rate does not regress."""
+    strat_path = repo_root / "data" / "optimized_strategies.json"
+    with tempfile.TemporaryDirectory() as tmp:
+        cand_path = Path(tmp) / "candidate_strategies.json"
+        _run_step(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "run_offline_sweep.py"),
+                "--heroes",
+                hero,
+                "--ranks",
+                rank,
+                "--n-matches",
+                str(n_matches),
+                "--output",
+                str(cand_path),
+            ],
+            cwd=repo_root,
+        )
+        promote, prev_wr, cand_wr = should_promote_strategy(
+            strat_path, cand_path, hero=hero, rank=rank
+        )
+        if promote:
+            strat_path.write_text(cand_path.read_text(encoding="utf-8"), encoding="utf-8")
+    return {"promoted": promote, "prev_win_rate": prev_wr, "cand_win_rate": cand_wr}
+
+
+def run_pipeline(
+    *,
+    repo_root: Path = REPO_ROOT,
+    hero: str = "ronan",
+    rank: str = "gold",
+    n_matches: int = 24,
+    dry_run: bool = False,
+    skip_sweep: bool = False,
+) -> dict[str, Any]:
+    """Execute the closed-loop calibration pipeline and return the trend digest."""
+    py = sys.executable
+    runs_dir = repo_root / "runs"
+    digest = build_trend_digest(runs_dir)
+    if dry_run:
+        return digest
+
+    # 1. Refresh data/mined_ghosts.json from all completed live logs.
+    _run_step(
+        [py, str(repo_root / "scripts" / "mine_live_runs.py"), "--runs-dir", str(runs_dir)],
+        cwd=repo_root,
+    )
+
+    # 2. Refresh data/live_calibration_feedback.json (consumed live by solver/synergy.py).
+    _run_step(
+        [
+            py,
+            "-m",
+            "backpack_brawl_bot.cli",
+            "calibrate-sim",
+            "--hero",
+            hero,
+            "--rank",
+            rank,
+            "--matches",
+            "12",
+            "--runs-dir",
+            str(runs_dir),
+        ],
+        cwd=repo_root,
+    )
+
+    # 3. Regression-gated offline strategy sweep.
+    if not skip_sweep:
+        digest["strategy_gate"] = _run_gated_sweep(
+            repo_root, hero=hero, rank=rank, n_matches=n_matches
+        )
+
+    # ponytail: flat JSON artifact instead of a DB — upgrade path: SQLite if >1k runs need querying.
+    digest_path = runs_dir / "latest_digest.json"
+    digest_path.write_text(json.dumps(digest, indent=2) + "\n", encoding="utf-8")
+    return digest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Closed-loop post-run calibration and trend digest.")
+    parser.add_argument("--hero", default="ronan")
+    parser.add_argument("--rank", default="gold")
+    parser.add_argument("--n-matches", type=int, default=24)
+    parser.add_argument("--dry-run", action="store_true", help="Compute trend digest without writing data/.")
+    parser.add_argument("--skip-sweep", action="store_true", help="Skip offline strategy sweep.")
+    args = parser.parse_args()
+
+    digest = run_pipeline(
+        hero=args.hero,
+        rank=args.rank,
+        n_matches=args.n_matches,
+        dry_run=args.dry_run,
+        skip_sweep=args.skip_sweep,
+    )
+    print(json.dumps(digest, indent=2))
+
+
+if __name__ == "__main__":
+    main()
