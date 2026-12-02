@@ -31,6 +31,11 @@ class ReassessmentReport:
     avg_loss_oos: float = 0.0
     zero_block_loss_pct: float = 0.0
     avg_loss_armor: float = 0.0
+    avg_loss_heal: float = 0.0
+    avg_loss_miss_pct: float = 0.0
+    avg_loss_buff_delta: float = 0.0
+    avg_loss_debuff_delta: float = 0.0
+    post_game_matches: list[dict[str, Any]] = field(default_factory=list)
     avg_end_gold: float = 0.0
     high_gold_turns_pct: float = 0.0
     zero_buy_rich_turns: int = 0
@@ -59,7 +64,9 @@ class ReassessmentReport:
                 f"  Combat ({self.battle_wins}W-{self.battle_losses}L): "
                 f"loss_bottlenecks=[{bn_str}] | avg_val_delta={self.avg_loss_value_delta:+.1f}g | "
                 f"avg_dps_delta={self.avg_loss_dps_delta:+.1f} | avg_OoS={self.avg_loss_oos:.1f} | "
-                f"0-block={self.zero_block_loss_pct:.0f}% | avg_armor={self.avg_loss_armor:.0f}"
+                f"0-block={self.zero_block_loss_pct:.0f}% | avg_armor={self.avg_loss_armor:.0f} | "
+                f"avg_heal={self.avg_loss_heal:.0f} | miss={self.avg_loss_miss_pct:.0f}% | "
+                f"buff_d={self.avg_loss_buff_delta:+.0f} | debuff_d={self.avg_loss_debuff_delta:+.0f}"
             ),
             (
                 f"  Shop: avg_end_gold={self.avg_end_gold:.1f}g | >=10g_left={self.high_gold_turns_pct:.0f}% | "
@@ -68,6 +75,16 @@ class ReassessmentReport:
             ),
             f"  Errors/Recoveries: {err_str}",
         ]
+        if self.post_game_matches:
+            lines.append("  Post-game stats (final round via Fight Statistics button):")
+            for pm in self.post_game_matches[:6]:
+                lines.append(
+                    f"    - M{pm['match_idx']} ({pm['trophies']}T, R{pm['round_num']} {pm['outcome']}): "
+                    f"DPS {pm['dps']:.1f}v{pm['opp_dps']:.1f} | Val {pm['items_value']}({pm['items_value_delta']:+d}g) | "
+                    f"Def {pm['armor']}A/{pm['blocked']}B/{pm['health_healed']}H | "
+                    f"Buff {pm['buffs_gained']}v{pm['opp_buffs']} Debuff {pm['debuffs_inflicted']}v{pm['opp_debuffs']} | "
+                    f"OoS {pm['out_of_stamina']} | {pm['primary_bottleneck']}"
+                )
         if self.recommended_fixes:
             lines.append("  Recommended fixes:")
             for fix in self.recommended_fixes[:5]:
@@ -92,10 +109,16 @@ def build_reassessment_report(
     loss_oos: list[float] = []
     loss_blocks: list[float] = []
     loss_armors: list[float] = []
+    loss_heals: list[float] = []
+    loss_misses: list[float] = []
+    loss_buff_deltas: list[float] = []
+    loss_debuff_deltas: list[float] = []
     shop_golds: list[int] = []
     shop_fill_ratios: list[float] = []
     storage_counts: list[int] = []
     trophies_by_match: dict[str, int] = {}
+    wins_by_match: Counter[int] = Counter()
+    last_battle_by_match: dict[int, dict[str, Any]] = {}
 
     with log_path.open("r", encoding="utf-8") as fh:
         for raw_line in fh:
@@ -140,15 +163,17 @@ def build_reassessment_report(
                     errors["milestone_sms_failed"] += 1
             elif ev == "battle_log_assessment":
                 report.battles_assessed += 1
+                m_idx = int(rec.get("match_idx") or 1)
                 outcome = str(rec.get("outcome", "")).upper()
+                player = rec.get("player") or {}
+                opp = rec.get("opponent") or {}
                 if outcome == "WIN":
                     report.battle_wins += 1
+                    wins_by_match[m_idx] += 1
                 elif outcome == "LOSS":
                     report.battle_losses += 1
                     bn = str(rec.get("primary_bottleneck") or "unknown")
                     bottlenecks[bn] += 1
-                    player = rec.get("player") or {}
-                    opp = rec.get("opponent") or {}
                     loss_val_deltas.append(float(player.get("items_value_delta") or 0.0))
                     loss_dps_deltas.append(
                         float(player.get("dps") or 0.0) - float(opp.get("dps") or 0.0)
@@ -156,6 +181,41 @@ def build_reassessment_report(
                     loss_oos.append(float(player.get("out_of_stamina") or 0.0))
                     loss_blocks.append(float(player.get("blocked") or 0.0))
                     loss_armors.append(float(player.get("armor") or 0.0))
+                    loss_heals.append(float(player.get("health_healed") or 0.0))
+                    loss_misses.append(float(player.get("miss_rate") or 0.0) * 100.0)
+                    loss_buff_deltas.append(
+                        float(player.get("buffs_gained") or 0.0)
+                        - float(opp.get("buffs_gained") or 0.0)
+                    )
+                    loss_debuff_deltas.append(
+                        float(player.get("debuffs_inflicted") or 0.0)
+                        - float(opp.get("debuffs_inflicted") or 0.0)
+                    )
+                val_delta = player.get("items_value_delta")
+                if val_delta is None and player.get("items_value") and opp.get("items_value"):
+                    val_delta = int(player.get("items_value", 0)) - int(opp.get("items_value", 0))
+                last_battle_by_match[m_idx] = {
+                    "match_idx": m_idx,
+                    "round_num": int(rec.get("round_num") or 0),
+                    "outcome": outcome,
+                    "is_match_end": bool(rec.get("is_match_end", False)),
+                    "duration_s": float(rec.get("duration_s") or player.get("duration_s") or 0.0),
+                    "dps": float(player.get("dps") or 0.0),
+                    "opp_dps": float(opp.get("dps") or 0.0),
+                    "damage_dealt": int(player.get("damage_dealt") or 0),
+                    "items_value": int(player.get("items_value") or 0),
+                    "items_value_delta": int(val_delta or 0),
+                    "armor": int(player.get("armor") or 0),
+                    "blocked": int(player.get("blocked") or 0),
+                    "health_healed": int(player.get("health_healed") or 0),
+                    "buffs_gained": int(player.get("buffs_gained") or 0),
+                    "opp_buffs": int(opp.get("buffs_gained") or 0),
+                    "debuffs_inflicted": int(player.get("debuffs_inflicted") or 0),
+                    "opp_debuffs": int(opp.get("debuffs_inflicted") or 0),
+                    "out_of_stamina": int(player.get("out_of_stamina") or 0),
+                    "miss_rate": float(player.get("miss_rate") or 0.0),
+                    "primary_bottleneck": str(rec.get("primary_bottleneck") or "unknown"),
+                }
             elif ev in ("round_watchdog_triggered", "extra_heart_used", "calibration_refresh_error"):
                 errors[str(ev)] += 1
             elif rec.get("screen") == "SHOP" and "turn" in rec:
@@ -179,9 +239,18 @@ def build_reassessment_report(
                 if act in ("dismiss_sidekick", "relaunch_app"):
                     errors[act] += 1
 
+    for m_idx, win_cnt in wins_by_match.items():
+        m_key = f"m{m_idx}"
+        trophies_by_match[m_key] = max(trophies_by_match.get(m_key, 0), int(win_cnt))
+        report.max_trophies = max(report.max_trophies, trophies_by_match[m_key])
+
     report.trophies_by_match = trophies_by_match
     report.top_loss_bottlenecks = bottlenecks.most_common()
     report.error_counts = dict(errors)
+    report.post_game_matches = [
+        {**last_battle_by_match[m_idx], "trophies": trophies_by_match.get(f"m{m_idx}", wins_by_match[m_idx])}
+        for m_idx in sorted(last_battle_by_match)
+    ]
 
     if loss_val_deltas:
         n_l = len(loss_val_deltas)
@@ -192,6 +261,10 @@ def build_reassessment_report(
             100.0 * sum(1 for blk in loss_blocks if blk <= 0.0) / n_l, 1
         )
         report.avg_loss_armor = round(sum(loss_armors) / n_l, 1)
+        report.avg_loss_heal = round(sum(loss_heals) / n_l, 1)
+        report.avg_loss_miss_pct = round(sum(loss_misses) / n_l, 1)
+        report.avg_loss_buff_delta = round(sum(loss_buff_deltas) / n_l, 1)
+        report.avg_loss_debuff_delta = round(sum(loss_debuff_deltas) / n_l, 1)
 
     if shop_golds:
         n_s = len(shop_golds)

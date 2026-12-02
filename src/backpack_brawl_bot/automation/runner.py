@@ -1092,14 +1092,24 @@ class BotRunner:
                         time.sleep(max(1.2, poll_delay_s * 0.6))
 
                 elif screen == ScreenState.POST_BATTLE:
+                    detect_pb = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                    pb_boxes = detect_pb(frame) if detect_pb is not None else []
+                    pb_joined = " ".join(b.text.lower() for b in pb_boxes)
                     if not assessed_battle_this_round:
+                        pb_out = (
+                            "WIN"
+                            if ("victory" in pb_joined and "defeat" not in pb_joined)
+                            else ("LOSS" if "defeat" in pb_joined else "UNKNOWN")
+                        )
+                        is_pb_match_end = any(k in pb_joined for k in ("finish", "claim"))
                         assessment, log_g = capture_and_assess_battle_log(
                             ctrl,
                             self._recognizer,
                             frame,
                             self._calibration,
-                            outcome="UNKNOWN",
+                            outcome=pb_out,
                             capture_opponent=True,
+                            save_opponent=is_pb_match_end,
                             settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                             save_dir=save_previews_dir,
                             prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
@@ -1114,13 +1124,13 @@ class BotRunner:
                                     "event": "battle_log_assessment",
                                     "match_idx": match_idx,
                                     "round_num": match_turns,
+                                    "is_match_end": is_pb_match_end,
                                     **assessment.to_dict(),
                                 },
                             )
                             frame = ctrl.screencap()
-                    detect_pb = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
-                    pb_boxes = detect_pb(frame) if detect_pb is not None else []
-                    pb_joined = " ".join(b.text.lower() for b in pb_boxes)
+                            pb_boxes = detect_pb(frame) if detect_pb is not None else []
+                            pb_joined = " ".join(b.text.lower() for b in pb_boxes)
                     hb_pb, h_uses_pb = detect_extra_heart_offer(pb_boxes)
                     if (
                         hb_pb is not None
@@ -1160,6 +1170,42 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 elif screen == ScreenState.MATCH_END:
+                    if not assessed_battle_this_round:
+                        detect_me = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        me_boxes = detect_me(frame) if detect_me is not None else []
+                        me_joined = " ".join(b.text.lower() for b in me_boxes)
+                        me_out = (
+                            "WIN"
+                            if ("victory" in me_joined and "defeat" not in me_joined)
+                            else ("LOSS" if "defeat" in me_joined else "UNKNOWN")
+                        )
+                        assessment, log_g = capture_and_assess_battle_log(
+                            ctrl,
+                            self._recognizer,
+                            frame,
+                            self._calibration,
+                            outcome=me_out,
+                            capture_opponent=True,
+                            save_opponent=True,
+                            settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
+                            save_dir=save_previews_dir,
+                            prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                        )
+                        assessed_battle_this_round = True
+                        gestures += log_g
+                        if assessment is not None:
+                            last_battle_summary = assessment.summary_line
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "battle_log_assessment",
+                                    "match_idx": match_idx,
+                                    "round_num": match_turns,
+                                    "is_match_end": True,
+                                    **assessment.to_dict(),
+                                },
+                            )
+                            frame = ctrl.screencap()
                     matches += 1
                     match_end_seen = True
                     tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
@@ -1195,15 +1241,19 @@ class BotRunner:
                         pre_joined = " ".join(b.text.lower() for b in pre_boxes)
                         is_pb_overlay = (
                             "fight statistics" not in pre_joined
-                            and any(k in pre_joined for k in ("victory!", "defeat!"))
-                            and any(k in pre_joined for k in ("next fight", "finish", "get1", "get 1"))
+                            and any(k in pre_joined for k in ("victory", "defeat"))
+                            and any(
+                                k in pre_joined
+                                for k in ("next fight", "finish", "get1", "get 1", "claim", "continue")
+                            )
                         )
                         if is_pb_overlay:
                             pb_out = (
                                 "WIN"
-                                if ("victory!" in pre_joined and "defeat!" not in pre_joined)
+                                if ("victory" in pre_joined and "defeat" not in pre_joined)
                                 else "LOSS"
                             )
+                            is_unk_match_end = any(k in pre_joined for k in ("finish", "claim"))
                             assessment, log_g = capture_and_assess_battle_log(
                                 ctrl,
                                 self._recognizer,
@@ -1211,6 +1261,7 @@ class BotRunner:
                                 self._calibration,
                                 outcome=pb_out,
                                 capture_opponent=True,
+                                save_opponent=is_unk_match_end,
                                 settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                                 save_dir=save_previews_dir,
                                 prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
@@ -1225,6 +1276,7 @@ class BotRunner:
                                         "event": "battle_log_assessment",
                                         "match_idx": match_idx,
                                         "round_num": match_turns,
+                                        "is_match_end": is_unk_match_end,
                                         **assessment.to_dict(),
                                     },
                                 )

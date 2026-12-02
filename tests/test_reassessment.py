@@ -104,3 +104,63 @@ def test_build_reassessment_report_flags_rich_zero_buy_and_combat_deficits(tmp_p
     assert saved.exists()
     loaded = json.loads(saved.read_text(encoding="utf-8"))
     assert loaded["zero_buy_rich_turns"] == 2
+
+
+def test_reassessment_extracts_post_game_stats_and_win_trophies_without_round_emails(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "run_post_game.jsonl"
+    records = [
+        {"event": "live_start", "hero": "ronan", "bot_version": "0.9.2"},
+        {
+            "event": "battle_log_assessment",
+            "match_idx": 1,
+            "round_num": 1,
+            "outcome": "WIN",
+            "primary_bottleneck": "dominant_win",
+            "player": {"dps": 18.0, "armor": 120, "blocked": 90, "health_healed": 40},
+            "opponent": {"dps": 11.0},
+        },
+        {
+            "event": "battle_log_assessment",
+            "match_idx": 1,
+            "round_num": 15,
+            "outcome": "LOSS",
+            "is_match_end": True,
+            "primary_bottleneck": "buff_debuff_gap",
+            "player": {
+                "dps": 24.4,
+                "damage_dealt": 1136,
+                "items_value": 188,
+                "items_value_delta": -11,
+                "armor": 635,
+                "blocked": 638,
+                "health_healed": 241,
+                "buffs_gained": 78,
+                "debuffs_inflicted": 47,
+                "out_of_stamina": 0,
+                "miss_rate": 0.08,
+            },
+            "opponent": {
+                "dps": 36.8,
+                "items_value": 199,
+                "buffs_gained": 140,
+                "debuffs_inflicted": 95,
+            },
+        },
+    ]
+    log_path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+    report = build_reassessment_report(log_path, stop_reason="test")
+    assert report.bot_version == "0.9.2"
+    assert report.max_trophies == 1
+    assert report.trophies_by_match == {"m1": 1}
+    assert report.avg_loss_heal == 241.0
+    assert report.avg_loss_buff_delta == -62.0
+    assert report.avg_loss_debuff_delta == -48.0
+    assert len(report.post_game_matches) == 1
+    pm = report.post_game_matches[0]
+    assert pm["is_match_end"] is True
+    assert pm["trophies"] == 1
+    assert pm["armor"] == 635
+    assert "Post-game stats (final round via Fight Statistics button):" in report.format_summary()

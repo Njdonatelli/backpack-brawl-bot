@@ -13,6 +13,17 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.2] - 2026-12-02
+
+### Added
+- Guaranteed post-game Fight Statistics capture (top-right bar-chart button) across all three end-of-battle branches (`POST_BATTLE`, `MATCH_END`, and `UNKNOWN` Victory/Defeat overlays), including saving opponent-tab screenshots (`*_battle_log_opp.jpg`) on final match-ending screens.
+- Extended `ReassessmentReport` with per-match final post-game stats (`post_game_matches`), `avg_loss_heal`, `avg_loss_miss_pct`, `avg_loss_buff_delta`, `avg_loss_debuff_delta`, and win-derived `trophies_by_match` / `max_trophies`.
+
+### Fixed
+- Stripped legacy `BoardRecognizer` template `placed_items` on live `_reconcile_tracker_state` calls, eliminating phantom `wooden_sword` weapon-count inflation (`wpn=5` locking out shop carry weapons).
+- Enforced strict junk-name allowlist in `_sell_untracked_weak_board_cell` (`sell_visual_weak`) so partial tooltip OCR reads (e.g., `"Damage"` / `"Accuracy"` on a `Jagged Blade`) can never accidentally sell carry weapons or armor.
+- Added `Throwing Hatchet` to late starter-weapon rejection (`R6+`) and R9+ disposable list.
+
 ## [0.9.1] - 2026-12-02
 
 ### Added

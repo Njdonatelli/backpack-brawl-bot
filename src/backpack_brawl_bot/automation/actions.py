@@ -409,6 +409,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     placed_items=merged_placed,
                     storage_items=observed_grid.storage_items,
                 )
+        # On live runs, never let legacy BoardRecognizer template matches (wooden_sword/cactus)
+        # inject phantom weapons into PersistentBoardTracker (which inflates wpn=4..5 and locks out
+        # real carry weapons). PersistentBoardTracker already tracks every live buy/sell accurately.
+        if self._settle_delay_s > 0 and observed_grid.placed_items:
+            observed_grid = GridState(
+                rows=observed_grid.rows,
+                cols=observed_grid.cols,
+                unlocked_mask=observed_grid.unlocked_mask,
+                bag_bonuses=observed_grid.bag_bonuses,
+                placed_items=[],
+                storage_items=observed_grid.storage_items,
+            )
         self._tracker.reconcile_observation(
             observed_grid,
             occupied_cells=occ,

@@ -370,7 +370,16 @@ class ShopOpsMixin:
                 continue
             # Never sell any real weapon (nor the last starter weapon!) during visual room carving.
             is_disposable_starter_wpn = any(
-                sw in low_name for sw in ("wooden sword", "training blade", "broom", "torch", "dagger")
+                sw in low_name
+                for sw in (
+                    "wooden sword",
+                    "training blade",
+                    "wooden club",
+                    "throwing hatchet",
+                    "broom",
+                    "torch",
+                    "dagger",
+                )
             )
             if tip.category == "weapon":
                 if not is_disposable_starter_wpn:
@@ -393,6 +402,8 @@ class ShopOpsMixin:
                         for w in (
                             "wooden sword",
                             "training blade",
+                            "wooden club",
+                            "throwing hatchet",
                             "torch",
                             "dagger",
                             "cactus",
@@ -404,16 +415,16 @@ class ShopOpsMixin:
                             "iron bar",
                             "bronze bar",
                             "steel bar",
+                            "seeds",
+                            "cherry",
+                            "wooden spoon",
                         )
                     )
                 )
             )
-            is_sellable_tier = tip.rarity.lower() == "common" or (
-                round_num >= 9
-                and tip.rarity.lower() == "uncommon"
-                and offer_rarity in ("rare", "epic", "legendary", "mythic")
-            )
-            if not (is_known_junk or is_sellable_tier):
+            # Strict allowlist: ONLY sell explicitly verified junk/starter names so a partial OCR
+            # tooltip read (e.g. "Damage" or "Accuracy" on a Jagged Blade) can NEVER sell real gear!
+            if not is_known_junk:
                 continue
 
             before_occ_cnt = len(occupied)

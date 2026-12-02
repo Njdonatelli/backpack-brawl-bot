@@ -403,6 +403,7 @@ def capture_and_assess_battle_log(
     *,
     outcome: str,
     capture_opponent: bool = True,
+    save_opponent: bool = False,
     settle_delay_s: float = 0.55,
     save_dir: Path | None = None,
     prefix: str | None = None,
@@ -476,6 +477,13 @@ def capture_and_assess_battle_log(
         o_boxes = detect_boxes(opp_frame)
         o_joined = " ".join(b.text.lower() for b in o_boxes)
         if "damage dealt" in o_joined or "fight statistics" in o_joined:
+            if save_opponent and save_dir is not None and prefix:
+                save_dir.mkdir(parents=True, exist_ok=True)
+                cv2.imwrite(
+                    str(save_dir / f"{prefix}_battle_log_opp.jpg"),
+                    opp_frame,
+                    [int(cv2.IMWRITE_JPEG_QUALITY), 82],
+                )
             opp_stats = parse_fight_statistics_boxes(
                 o_boxes,
                 frame_height=int(opp_frame.shape[0]),

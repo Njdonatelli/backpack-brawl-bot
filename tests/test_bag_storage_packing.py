@@ -634,3 +634,86 @@ def test_live_footprint_item_def_synthesizes_valid_platemail() -> None:
     assert len(pm.cells) == 6
     assert len({c.col for c in pm.cells}) == 2
     assert len({c.row for c in pm.cells}) == 3
+
+
+def test_live_reconcile_strips_legacy_template_phantom_weapons() -> None:
+    from unittest.mock import MagicMock
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import (
+        GameState,
+        GridState,
+        PlacedItem,
+        ScreenState,
+        load_catalog,
+    )
+    from backpack_brawl_bot.state import PersistentBoardTracker
+
+    cal = _make_cal()
+    cat = load_catalog()
+    tracker = PersistentBoardTracker()
+    act = BackpackShopTurnAction(
+        controller=MagicMock(),
+        recognizer=MagicMock(),
+        catalog=cat,
+        calibration=cal,
+        settle_delay_s=0.35,  # live run
+        tracker=tracker,
+    )
+    mask = [[True] * 6 + [False] * 3 for _ in range(4)] + [[False] * 9 for _ in range(2)]
+    phantom_items = [
+        PlacedItem(instance_id="p1", item_id="wooden_sword", origin=Coord(row=2, col=2), rotation=0),
+        PlacedItem(instance_id="p2", item_id="wooden_sword", origin=Coord(row=2, col=4), rotation=0),
+        PlacedItem(instance_id="p3", item_id="wooden_sword", origin=Coord(row=2, col=5), rotation=0),
+    ]
+    obs = GameState(
+        screen=ScreenState.SHOP,
+        hero="ronan",
+        round_num=8,
+        gold=20,
+        lives=3,
+        grid=GridState(rows=6, cols=9, unlocked_mask=mask, placed_items=phantom_items),
+        shop_offers=[],
+    )
+    act._reconcile_tracker_state(obs, frame=None)
+    assert len(tracker.placed_items) == 0
+    assert tracker.stamina_weapon_count(cat) == 0
+
+
+def test_sell_visual_weak_never_sells_unrecognized_ocr_fragment() -> None:
+    from unittest.mock import MagicMock
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.vision.ocr import OcrBox
+
+    cal = _make_cal().scale_to(1600, 720)
+    ctrl = MagicMock()
+    ctrl.screencap.return_value = np.zeros((1600, 720, 3), dtype=np.uint8)
+    rec = MagicMock()
+    rec.detect_occupied_cells.return_value = {Coord(row=1, col=2)}
+    # Simulate a partial OCR tooltip read on a Jagged Blade (returns "Damage" with default common rarity)
+    rec.ocr_fn.detect_boxes.return_value = [
+        OcrBox(text="Damage", score=0.95, x=10, y=10, w=80, h=30)
+    ]
+    act = BackpackShopTurnAction(
+        controller=ctrl,
+        recognizer=rec,
+        catalog=load_catalog(),
+        calibration=cal,
+        settle_delay_s=0.01,
+    )
+    act._sleep = lambda _s: None  # type: ignore[method-assign]
+    ops: list[dict] = []
+    sold, _ = act._sell_untracked_weak_board_cell(
+        np.zeros((1600, 720, 3), dtype=np.uint8),
+        cal,
+        {Coord(row=1, col=2)},
+        round_num=14,
+        offer_rarity="epic",
+        reason_label="test",
+        executed_ops=ops,
+    )
+    assert sold is False
+    assert ops == []
+    ctrl.drag.assert_not_called()
