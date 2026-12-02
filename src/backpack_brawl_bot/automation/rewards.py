@@ -1,0 +1,484 @@
+"""Safe Home-screen free & earned rewards collector (chests, gems, coins, quests, pass, store)."""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import cv2
+import numpy as np
+
+from backpack_brawl_bot.automation.controller import DeviceController
+from backpack_brawl_bot.vision.ocr import OcrBox
+from backpack_brawl_bot.vision.recognizer import BoardRecognizer
+
+
+@dataclass(frozen=True)
+class HomeRewardPage:
+    """Normalized Home-screen entry point for a free/earned reward surface."""
+
+    name: str
+    tap_frac: tuple[float, float]
+    badge_roi: tuple[float, float, float, float]  # (x0, y0, x1, y1) normalized
+    nav_kind: str = "modal"  # "modal" or "tab"
+    strict_free_only: bool = False
+
+
+# Verified against Backpack Brawl 8.0.x Home screen layout (proportional for 540x1200 / 720x1600 / 1080x2400).
+# Deliberately excludes right-column timed paid offers (y > 0.29), Collection item upgrades, and top HUD '+'.
+HOME_REWARD_PAGES: tuple[HomeRewardPage, ...] = (
+    HomeRewardPage(
+        name="chests",
+        tap_frac=(0.09, 0.168),
+        badge_roi=(0.11, 0.125, 0.18, 0.160),
+        nav_kind="modal",
+    ),
+    HomeRewardPage(
+        name="trophy_scroll",
+        tap_frac=(0.09, 0.247),
+        badge_roi=(0.11, 0.205, 0.18, 0.240),
+        nav_kind="modal",
+    ),
+    HomeRewardPage(
+        name="season_pass",
+        tap_frac=(0.50, 0.174),
+        badge_roi=(0.67, 0.145, 0.76, 0.180),
+        nav_kind="modal",
+    ),
+    HomeRewardPage(
+        name="quests",
+        tap_frac=(0.91, 0.168),
+        badge_roi=(0.92, 0.125, 0.995, 0.160),
+        nav_kind="modal",
+    ),
+    HomeRewardPage(
+        name="milestone_tree",
+        tap_frac=(0.91, 0.247),
+        badge_roi=(0.92, 0.205, 0.995, 0.240),
+        nav_kind="modal",
+    ),
+    HomeRewardPage(
+        name="store_free",
+        tap_frac=(0.10, 0.953),
+        badge_roi=(0.12, 0.910, 0.195, 0.945),
+        nav_kind="tab",
+        strict_free_only=True,
+    ),
+    HomeRewardPage(
+        name="guilds",
+        tap_frac=(0.70, 0.953),
+        badge_roi=(0.71, 0.910, 0.785, 0.945),
+        nav_kind="tab",
+    ),
+    HomeRewardPage(
+        name="events",
+        tap_frac=(0.90, 0.953),
+        badge_roi=(0.91, 0.910, 0.985, 0.945),
+        nav_kind="tab",
+    ),
+)
+
+_BATTLE_TAB_FRAC = (0.50, 0.953)
+_MODAL_BACK_FRAC = (0.083, 0.047)
+_MODAL_CLOSE_RIGHT_FRAC = (0.915, 0.055)
+
+_CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\beur\b|\bgbp\b", re.IGNORECASE)
+_PRICE_NUMBER_RE = re.compile(r"^\s*\d+(?:[.,]\d+)?\s*$")
+_ANY_DIGIT_RE = re.compile(r"\d")
+
+# Words that must NEVER appear on or directly beside a tapped reward button.
+_FORBIDDEN_WORDS = (
+    "buy",
+    "purchase",
+    "pass",
+    "premium",
+    "vip",
+    "bundle",
+    "offer",
+    "pack",
+    "subscribe",
+    "watch",
+    "video",
+    "reroll",
+    "refresh",
+    "speed up",
+    "instant",
+    "skip",
+    "upgrade",
+    "unlock now",
+    "activate",
+    "donate",
+    "leave",
+    "kick",
+    "delete",
+    "reset",
+    "gems",
+    "coins",
+    "shop now",
+)
+
+# Reveal / chest-opening continuation phrases (always safe once inside a reward reveal overlay).
+_REVEAL_PHRASES = (
+    "tap to open",
+    "tap to continue",
+    "tap anywhere",
+)
+
+# Explicit zero-cost claim keywords.
+_STRICT_FREE_PHRASES = (
+    "claim all",
+    "collect all",
+    "claim free",
+    "claim",
+    "collect",
+    "free",
+)
+
+_EARNED_CLAIM_PHRASES = (
+    "claim all",
+    "collect all",
+    "claim free",
+    "claim",
+    "collect",
+    "free",
+    "open",
+)
+
+
+@dataclass
+class RewardSweepResult:
+    """Summary of one Home-screen free/earned rewards sweep."""
+
+    pages_checked: list[str] = field(default_factory=list)
+    claims_made: int = 0
+    claimed_actions: list[dict[str, Any]] = field(default_factory=list)
+    gestures: int = 0
+    elapsed_s: float = 0.0
+    returned_home: bool = True
+    skipped_reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize sweep summary for JSONL logs."""
+        return {
+            "pages_checked": list(self.pages_checked),
+            "claims_made": self.claims_made,
+            "claimed_actions": list(self.claimed_actions),
+            "gestures": self.gestures,
+            "elapsed_s": round(self.elapsed_s, 2),
+            "returned_home": self.returned_home,
+            "skipped_reason": self.skipped_reason,
+        }
+
+
+def count_red_badge_pixels(
+    frame: np.ndarray,
+    roi_frac: tuple[float, float, float, float],
+) -> int:
+    """Count bright saturated red pixels inside a normalized badge ROI."""
+    if frame is None or frame.size == 0:
+        return 0
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    x0 = max(0, min(fw - 1, int(fw * roi_frac[0])))
+    y0 = max(0, min(fh - 1, int(fh * roi_frac[1])))
+    x1 = max(x0 + 1, min(fw, int(fw * roi_frac[2])))
+    y1 = max(y0 + 1, min(fh, int(fh * roi_frac[3])))
+    crop = frame[y0:y1, x0:x1]
+    if crop.size == 0:
+        return 0
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    mask = ((hsv[:, :, 0] <= 10) | (hsv[:, :, 0] >= 170)) & (hsv[:, :, 1] >= 150) & (hsv[:, :, 2] >= 140)
+    return int(mask.sum())
+
+
+def detect_home_reward_badges(
+    frame: np.ndarray,
+    pages: tuple[HomeRewardPage, ...] = HOME_REWARD_PAGES,
+) -> list[HomeRewardPage]:
+    """Return Home reward pages that currently show a red '!' notification badge."""
+    if frame is None or frame.size == 0:
+        return []
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    # Scales cleanly from 540x1200 (thresh=90) to 720x1600 (160) to 1080x2400 (360).
+    min_red_px = max(45, int(90 * (fw * fh) / (540 * 1200)))
+    return [p for p in pages if count_red_badge_pixels(frame, p.badge_roi) >= min_red_px]
+
+
+def _is_forbidden_text(text: str) -> bool:
+    """Return True if text indicates real-money spend, gem spend, ads, or destructive actions."""
+    low = text.strip().lower()
+    if not low:
+        return False
+    if _CURRENCY_RE.search(low):
+        return True
+    if low == "ad" or re.search(r"\bads?\b", low):
+        return True
+    return any(fw in low for fw in _FORBIDDEN_WORDS)
+
+
+def _has_nearby_cost_or_ad(box: OcrBox, all_boxes: list[OcrBox], frame_h: int, frame_w: int) -> bool:
+    """Check sibling OCR boxes around a button for prices, gem costs, or ad labels."""
+    dx_price = max(55, int(frame_w * 0.12))
+    dy_price = max(24, int(frame_h * 0.032))
+    dx_word = max(70, int(frame_w * 0.16))
+    dy_word = max(32, int(frame_h * 0.042))
+    for other in all_boxes:
+        if other is box:
+            continue
+        dx = abs(other.cx - box.cx)
+        dy = abs(other.cy - box.cy)
+        if dx <= dx_word and dy <= dy_word and _is_forbidden_text(other.text):
+            return True
+        if dx <= dx_price and dy <= dy_price:
+            ot = other.text.strip()
+            # Standalone numeric cost badge (e.g. '50', '250', '4.99') on the same button.
+            if _PRICE_NUMBER_RE.match(ot) or _CURRENCY_RE.search(ot):
+                return True
+    return False
+
+
+def find_safe_reward_claim_button(
+    boxes: list[OcrBox],
+    frame_h: int,
+    frame_w: int,
+    *,
+    strict_free_only: bool = False,
+) -> tuple[OcrBox, str] | None:
+    """Locate the highest-priority zero-cost Claim/Open/Free/Continue button, or None.
+
+    Enforces strict zero-spend guards: never taps real-money ($), gem/coin costs, ads,
+    top currency HUD (+), or bottom navigation tabs.
+    """
+    if not boxes:
+        return None
+
+    y_min = int(frame_h * 0.085)
+    y_max = int(frame_h * 0.895)
+
+    # 1. Reward reveal / chest opening overlays ("Tap to open", "Tap to continue")
+    for phrase in _REVEAL_PHRASES:
+        for b in boxes:
+            if not (y_min <= b.cy <= y_max):
+                continue
+            low = b.text.strip().lower()
+            if phrase in low and not _is_forbidden_text(low):
+                return b, phrase
+
+    # 2. Explicit Claim / Collect / Free (/ Open on earned pages) buttons
+    phrases = _STRICT_FREE_PHRASES if strict_free_only else _EARNED_CLAIM_PHRASES
+    for phrase in phrases:
+        pat = re.compile(rf"\b{re.escape(phrase)}\b")
+        for b in boxes:
+            if not (y_min <= b.cy <= y_max):
+                continue
+            txt = b.text.strip()
+            low = txt.lower()
+            if len(txt) > 18:
+                continue
+            # Never tap buttons containing digits (e.g. "Open 50", "Free in 3h", "Claim 1/5").
+            if _ANY_DIGIT_RE.search(txt):
+                continue
+            if _is_forbidden_text(low):
+                continue
+            if not pat.search(low):
+                continue
+            if _has_nearby_cost_or_ad(b, boxes, frame_h, frame_w):
+                continue
+            return b, txt
+
+    # 3. Standalone "Continue" / "Ok" only on a reward modal (when "play" is NOT on screen)
+    joined = " ".join(b.text.lower() for b in boxes)
+    if "play" not in joined and any(k in joined for k in ("reward", "chest", "unlocked", "received", "claimed")):
+        for kw in ("continue", "ok"):
+            for b in boxes:
+                if not (y_min <= b.cy <= y_max):
+                    continue
+                low = b.text.strip().lower()
+                if low == kw and not _has_nearby_cost_or_ad(b, boxes, frame_h, frame_w):
+                    return b, b.text.strip()
+
+    return None
+
+
+def _is_on_home_play_screen(boxes: list[OcrBox]) -> bool:
+    """Return True when the main Home Battle screen ('Play' button visible) is active."""
+    if not boxes:
+        return False
+    joined = " ".join(b.text.lower() for b in boxes)
+    has_play = any(
+        len(b.text.strip()) <= 12 and re.search(r"\bplay\b", b.text.lower()) for b in boxes
+    )
+    return has_play and "fight!" not in joined and "gold" not in joined
+
+
+def _is_home_resumable_run(boxes: list[OcrBox]) -> bool:
+    """Return True if Home shows 'Continue' (active in-progress Ranked match)."""
+    return any(
+        len(b.text.strip()) <= 14 and re.search(r"\bcontinue\b", b.text.lower()) for b in boxes
+    )
+
+
+def _return_to_home_screen(
+    ctrl: DeviceController,
+    detect_boxes: Callable[[np.ndarray], list[OcrBox]],
+    frame: np.ndarray,
+    *,
+    nav_kind: str,
+    settle_delay_s: float,
+) -> tuple[bool, np.ndarray, int]:
+    """Safely navigate back from a reward modal/tab to the main Home ('Play') screen."""
+    gestures = 0
+    cur_frame = frame
+    fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
+
+    for attempt in range(4):
+        boxes = detect_boxes(cur_frame)
+        if _is_on_home_play_screen(boxes):
+            return True, cur_frame, gestures
+
+        # Dismiss any lingering reward-reveal popup first.
+        reveal = find_safe_reward_claim_button(boxes, fh, fw, strict_free_only=True)
+        if reveal is not None and any(p in reveal[1].lower() for p in _REVEAL_PHRASES + ("continue", "ok")):
+            ctrl.click(int(reveal[0].cx), int(reveal[0].cy))
+            gestures += 1
+        elif nav_kind == "tab" or attempt >= 2:
+            ctrl.click(int(fw * _BATTLE_TAB_FRAC[0]), int(fh * _BATTLE_TAB_FRAC[1]))
+            gestures += 1
+        elif attempt == 0:
+            # Prefer explicit Close / Back OCR button if present, else top-left back arrow.
+            close_btn = next(
+                (
+                    b
+                    for b in boxes
+                    if b.text.strip().lower() in ("close", "back", "x")
+                    and not _is_forbidden_text(b.text)
+                ),
+                None,
+            )
+            if close_btn is not None:
+                ctrl.click(int(close_btn.cx), int(close_btn.cy))
+            else:
+                ctrl.click(int(fw * _MODAL_BACK_FRAC[0]), int(fh * _MODAL_BACK_FRAC[1]))
+            gestures += 1
+        else:
+            ctrl.click(int(fw * _MODAL_CLOSE_RIGHT_FRAC[0]), int(fh * _MODAL_CLOSE_RIGHT_FRAC[1]))
+            gestures += 1
+
+        if settle_delay_s > 0:
+            time.sleep(settle_delay_s)
+        cur_frame = ctrl.screencap()
+        fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
+
+    boxes = detect_boxes(cur_frame)
+    return _is_on_home_play_screen(boxes), cur_frame, gestures
+
+
+def collect_home_rewards(
+    ctrl: DeviceController,
+    recognizer: BoardRecognizer,
+    home_frame: np.ndarray,
+    *,
+    settle_delay_s: float = 0.65,
+    max_sweep_s: float = 45.0,
+    max_taps_per_page: int = 8,
+    pages: tuple[HomeRewardPage, ...] = HOME_REWARD_PAGES,
+    only_badged: bool = True,
+    thought_feed: Any = None,
+) -> tuple[RewardSweepResult, np.ndarray]:
+    """Sweep red-badged Home-screen pages to claim free & earned rewards safely.
+
+    Never spends real money, Gems, or Coins, and always returns to the Home Battle screen.
+    """
+    t0 = time.monotonic()
+    deadline = t0 + max_sweep_s
+    result = RewardSweepResult()
+    cur_frame = home_frame
+
+    detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
+    if detect_boxes is None:
+        result.skipped_reason = "no_ocr"
+        return result, cur_frame
+
+    init_boxes = detect_boxes(cur_frame)
+    if _is_home_resumable_run(init_boxes):
+        result.skipped_reason = "active_match_continue"
+        return result, cur_frame
+    if not _is_on_home_play_screen(init_boxes):
+        result.skipped_reason = "not_on_home_play"
+        return result, cur_frame
+
+    target_pages = detect_home_reward_badges(cur_frame, pages) if only_badged else list(pages)
+    if not target_pages:
+        result.skipped_reason = "no_red_badges"
+        result.elapsed_s = time.monotonic() - t0
+        return result, cur_frame
+
+    if thought_feed is not None:
+        thought_feed.emit(
+            "REWARD",
+            f"Sweeping {len(target_pages)} badged Home page(s): {', '.join(p.name for p in target_pages)}",
+        )
+
+    for page in target_pages:
+        if time.monotonic() >= deadline - 4.0:
+            break
+        fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
+        px, py = int(fw * page.tap_frac[0]), int(fh * page.tap_frac[1])
+        ctrl.click(px, py)
+        result.gestures += 1
+        result.pages_checked.append(page.name)
+        if settle_delay_s > 0:
+            time.sleep(max(0.55, settle_delay_s))
+        cur_frame = ctrl.screencap()
+
+        for _step in range(max_taps_per_page):
+            if time.monotonic() >= deadline - 3.0:
+                break
+            fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
+            boxes = detect_boxes(cur_frame)
+            if _is_on_home_play_screen(boxes):
+                break
+            match = find_safe_reward_claim_button(
+                boxes, fh, fw, strict_free_only=page.strict_free_only
+            )
+            if match is None:
+                break
+            btn_box, btn_label = match
+            ctrl.click(int(btn_box.cx), int(btn_box.cy))
+            result.gestures += 1
+            result.claims_made += 1
+            action_rec = {
+                "page": page.name,
+                "button": btn_label,
+                "x": int(btn_box.cx),
+                "y": int(btn_box.cy),
+            }
+            result.claimed_actions.append(action_rec)
+            if thought_feed is not None:
+                thought_feed.emit("REWARD", f"Claimed on {page.name}: '{btn_label}'", meta=action_rec)
+            if settle_delay_s > 0:
+                time.sleep(max(0.55, settle_delay_s))
+            cur_frame = ctrl.screencap()
+
+        returned, cur_frame, exit_g = _return_to_home_screen(
+            ctrl,
+            detect_boxes,
+            cur_frame,
+            nav_kind=page.nav_kind,
+            settle_delay_s=settle_delay_s,
+        )
+        result.gestures += exit_g
+        result.returned_home = returned
+        if not returned:
+            break
+
+    result.elapsed_s = time.monotonic() - t0
+    if thought_feed is not None:
+        thought_feed.emit(
+            "REWARD",
+            f"Home rewards sweep done: claims={result.claims_made} across {len(result.pages_checked)} page(s) ({result.elapsed_s:.1f}s)",
+            meta=result.to_dict(),
+        )
+    return result, cur_frame

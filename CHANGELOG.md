@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.9] - 2026-12-02
+
+### Added
+- Automated zero-spend Home-screen rewards collector (`automation/rewards.py`): detects red `!` notification badges on Chests, Trophy Scroll, Season Pass, Quests, Milestone Tree, Store (Daily Free), Guilds, and Events, claims free/earned gems, chests, and coins, and safely returns to the Home Battle screen.
+- Strict zero-spend guard (`find_safe_reward_claim_button`): blocks currency symbols (`$`/`€`/`£`), nearby numeric/gem prices, ads, paid pass upgrades, timed right-sidebar offers, Collection coin upgrades, and top HUD `+` icons.
+- Enabled automatically on `bbb run --live` (`--collect-rewards/--no-collect-rewards`, default on; sweeps at session start & between matches, never mid-match) plus standalone `bbb collect-rewards --device emulator-5554` CLI command and `REWARD` ThoughtFeed events.
+
 ## [0.9.8] - 2026-12-02
 
 ### Fixed

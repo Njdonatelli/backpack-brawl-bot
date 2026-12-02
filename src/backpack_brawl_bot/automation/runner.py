@@ -29,6 +29,7 @@ from backpack_brawl_bot.automation.reassessment import (
     build_reassessment_report,
     save_reassessment_report,
 )
+from backpack_brawl_bot.automation.rewards import collect_home_rewards
 from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
 from backpack_brawl_bot.state import PersistentBoardTracker
@@ -620,6 +621,8 @@ class BotRunner:
         round_email_label: str | None = "Label_41",
         reassess_every_matches: int = 0,
         reassess_every_turns: int = 0,
+        collect_rewards: bool = True,
+        rewards_cooldown_s: float = 600.0,
         thought_feed: ThoughtFeed | None = None,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
@@ -688,6 +691,7 @@ class BotRunner:
         used_extra_heart_this_battle = False
         last_battle_summary: str | None = None
         sent_milestones: set[int] = set()
+        last_rewards_sweep_ts = -1e9
         stop_reason = ""
         last_emitted_screen: str | None = None
 
@@ -835,6 +839,36 @@ class BotRunner:
                             sent_milestones.clear()
                             tracker = self._new_tracker(hero, live_start=True)
                             shop_action.set_tracker(tracker)
+                    # Sweep red-badged Home reward pages (chests, quests, pass, trophy scroll, free store,
+                    # guilds, events) at session start & between matches — never mid-match, never spending.
+                    if (
+                        collect_rewards
+                        and poll_delay_s > 0
+                        and match_turns == 0
+                        and (time.monotonic() - last_rewards_sweep_ts) >= max(0.0, rewards_cooldown_s)
+                    ):
+                        sweep_res, frame = collect_home_rewards(
+                            ctrl,
+                            self._recognizer,
+                            frame,
+                            settle_delay_s=0.65,
+                            max_sweep_s=45.0,
+                            thought_feed=feed,
+                        )
+                        last_rewards_sweep_ts = time.monotonic()
+                        round_start_ts = time.monotonic()
+                        gestures += sweep_res.gestures
+                        if sweep_res.pages_checked or sweep_res.claims_made:
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "home_rewards_sweep",
+                                    "match_idx": match_idx,
+                                    **sweep_res.to_dict(),
+                                },
+                            )
+                        fh, fw = frame.shape[:2]
+                        cal = self._calibration.scale_to(fh, fw)
                     detect_boxes_h = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
                     h_boxes = detect_boxes_h(frame) if detect_boxes_h is not None else []
                     top_hero_ok = any(

@@ -29,6 +29,7 @@ VALID_TAGS = frozenset(
         "RESCUE",
         "BATTLE",
         "STATS",
+        "REWARD",
         "WATCHDOG",
         "REASSESS",
     }
@@ -51,6 +52,7 @@ _ANSI_TAG_COLORS: dict[str, str] = {
     "RESCUE": "\033[93m",
     "BATTLE": "\033[96m",
     "STATS": "\033[92m",
+    "REWARD": "\033[92m",
     "WATCHDOG": "\033[91m",
     "REASSESS": "\033[95m",
 }
@@ -58,6 +60,7 @@ _ANSI_TAG_COLORS: dict[str, str] = {
 _LEVEL_BY_TAG: dict[str, str] = {
     "BUY": "ok",
     "STATS": "ok",
+    "REWARD": "ok",
     "SESSION": "sig",
     "REASSESS": "sig",
     "WATCHDOG": "bad",

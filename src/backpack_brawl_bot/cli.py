@@ -237,6 +237,7 @@ def run(
     every_round_sms: Annotated[bool, typer.Option("--every-round-sms", help="Text pre-fight board+storage screencap after every battle (legacy fallback when --round-email is unset).")] = False,
     reassess_every_matches: Annotated[int, typer.Option("--reassess-every-matches", help="Stop cleanly at HOME every N matches to run error/strategy reassessment (0=disabled).")] = 2,
     reassess_every_turns: Annotated[int, typer.Option("--reassess-every-turns", help="Stop cleanly between rounds every N shop turns for reassessment (0=disabled).")] = 30,
+    collect_rewards: Annotated[bool, typer.Option("--collect-rewards/--no-collect-rewards", help="Sweep red-badged Home pages for free/earned chests, gems, and coins between matches.")] = True,
     web_port: Annotated[int, typer.Option("--web-port", help="Optional port to serve the live Web SSE thought feed during the run (0=disabled).")] = 0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
@@ -278,6 +279,7 @@ def run(
                 round_email_to=round_email,
                 reassess_every_matches=reassess_every_matches,
                 reassess_every_turns=reassess_every_turns,
+                collect_rewards=collect_rewards,
             )
         else:
             frames: list[np.ndarray] = []
@@ -299,6 +301,47 @@ def run(
         f"streak={report.consecutive_wins}/{report.max_win_streak}, "
         f"gestures={report.gestures_count}, reason={report.stop_reason or 'done'}, "
         f"log={report.log_path}"
+    )
+
+
+@app.command("collect-rewards")
+def collect_rewards_cmd(
+    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    all_pages: Annotated[bool, typer.Option("--all-pages", help="Check all safe Home reward pages even without a red '!' badge.")] = False,
+    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds to spend sweeping Home rewards.")] = 45.0,
+    config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
+) -> None:
+    """Sweep Home-screen pages on a live device to claim free & earned rewards (zero spend)."""
+    from backpack_brawl_bot.automation.controller import MaaAdbController
+    from backpack_brawl_bot.automation.rewards import collect_home_rewards
+
+    catalog = load_full_catalog()
+    calibration = load_calibration(config)
+    templates = load_templates(DEFAULT_TEMPLATES)
+    ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
+    recognizer = BoardRecognizer(
+        cal=calibration,
+        templates=templates,
+        catalog=catalog,
+        ocr_fn=ocr_fn,
+    )
+    ctrl = MaaAdbController(address=device)
+    if not ctrl.connect():
+        raise typer.BadParameter(f"Failed to connect to ADB device {device}")
+    frame = ctrl.screencap()
+    res, _ = collect_home_rewards(
+        ctrl,
+        recognizer,
+        frame,
+        settle_delay_s=0.65,
+        max_sweep_s=max_seconds,
+        only_badged=(not all_pages),
+    )
+    typer.echo(
+        f"Home rewards sweep complete: claims={res.claims_made}, "
+        f"pages={res.pages_checked}, gestures={res.gestures}, "
+        f"elapsed={res.elapsed_s:.1f}s, returned_home={res.returned_home}"
+        + (f", skipped={res.skipped_reason}" if res.skipped_reason else "")
     )
 
 

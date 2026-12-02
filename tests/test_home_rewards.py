@@ -1,0 +1,160 @@
+"""Unit tests for Home-screen free & earned rewards collection (zero-spend safety)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import cv2
+import numpy as np
+
+from backpack_brawl_bot.automation.rewards import (
+    HOME_REWARD_PAGES,
+    collect_home_rewards,
+    count_red_badge_pixels,
+    detect_home_reward_badges,
+    find_safe_reward_claim_button,
+)
+from backpack_brawl_bot.vision.ocr import OcrBox
+
+
+def _make_home_frame_with_badges(badged_names: set[str], h: int = 1600, w: int = 720) -> np.ndarray:
+    """Create a synthetic dark Home frame with saturated red '!' badges on specified pages."""
+    frame = np.full((h, w, 3), (35, 30, 28), dtype=np.uint8)
+    for p in HOME_REWARD_PAGES:
+        if p.name in badged_names:
+            x0, y0, x1, y1 = p.badge_roi
+            cx = int(w * (x0 + x1) * 0.5)
+            cy = int(h * (y0 + y1) * 0.5)
+            cv2.circle(frame, (cx, cy), max(10, int(w * 0.018)), (25, 25, 235), -1)
+    return frame
+
+
+def test_detect_home_reward_badges_only_returns_red_badged_pages() -> None:
+    frame = _make_home_frame_with_badges({"chests", "season_pass", "store_free", "guilds"})
+    found = [p.name for p in detect_home_reward_badges(frame)]
+    assert found == ["chests", "season_pass", "store_free", "guilds"]
+
+    empty_frame = _make_home_frame_with_badges(set())
+    assert detect_home_reward_badges(empty_frame) == []
+    assert count_red_badge_pixels(empty_frame, HOME_REWARD_PAGES[0].badge_roi) == 0
+
+
+def test_safe_reward_claim_guard_accepts_free_earned_and_rejects_spend_and_ads() -> None:
+    h, w = 1600, 720
+
+    # Accepts clean earned Claim / Claim All / Free / Open / Tap to continue
+    for txt in ("Claim All", "Claim", "Collect", "Free", "Open", "Tap to continue"):
+        box = OcrBox(text=txt, score=0.95, x=260, y=760, w=200, h=60)
+        res = find_safe_reward_claim_button([box], h, w, strict_free_only=False)
+        assert res is not None and res[0] is box, f"Expected safe match for {txt!r}"
+
+    # Strict Store mode: accepts "Free" and "Claim", rejects "Open" (could be a paid chest)
+    open_box = OcrBox(text="Open", score=0.95, x=260, y=760, w=120, h=50)
+    assert find_safe_reward_claim_button([open_box], h, w, strict_free_only=True) is None
+    free_box = OcrBox(text="Free", score=0.95, x=260, y=760, w=120, h=50)
+    assert find_safe_reward_claim_button([free_box], h, w, strict_free_only=True) is not None
+
+    # Rejects real-money prices, gem-cost siblings, ads, buy pass, upgrades, and digit buttons
+    unsafe_cases = [
+        [OcrBox(text="$4.99", score=0.95, x=260, y=760, w=140, h=50)],
+        [OcrBox(text="Claim $1.99", score=0.95, x=260, y=760, w=180, h=50)],
+        [OcrBox(text="Open 50", score=0.95, x=260, y=760, w=160, h=50)],
+        [OcrBox(text="Free in 3h", score=0.95, x=260, y=760, w=160, h=50)],
+        [OcrBox(text="Watch Ad", score=0.95, x=260, y=760, w=160, h=50)],
+        [OcrBox(text="Buy Pass", score=0.95, x=260, y=760, w=160, h=50)],
+        # Sibling gem-price number sitting right beside an "Open" button
+        [
+            OcrBox(text="Open", score=0.95, x=260, y=760, w=100, h=45),
+            OcrBox(text="250", score=0.95, x=320, y=765, w=50, h=35),
+        ],
+        # Sibling "Ad" label sitting right beside a "Free" button
+        [
+            OcrBox(text="Free", score=0.95, x=260, y=760, w=100, h=45),
+            OcrBox(text="Ad", score=0.95, x=330, y=760, w=40, h=35),
+        ],
+        # Top HUD currency bar (+) and bottom nav bar excluded by Y bounds
+        [OcrBox(text="Free", score=0.95, x=260, y=40, w=100, h=40)],
+        [OcrBox(text="Claim", score=0.95, x=260, y=1500, w=100, h=40)],
+    ]
+    for case in unsafe_cases:
+        assert find_safe_reward_claim_button(case, h, w, strict_free_only=False) is None, (
+            f"Should have rejected unsafe boxes: {[b.text for b in case]}"
+        )
+
+
+def test_collect_home_rewards_sweeps_badged_page_claims_and_returns_home() -> None:
+    home_frame = _make_home_frame_with_badges({"chests", "store_free"})
+    blank = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    # Sequence of OCR responses:
+    # 0: initial Home check ('Play')
+    # 1: chests modal -> 'Claim' button
+    # 2: chest reveal -> 'Tap to continue'
+    # 3: chests modal empty -> exits via Back -> 4: Home ('Play')
+    # 5: store_free tab -> 'Free' button
+    # 6: store_free tab done -> exits via Battle tab -> 7: Home ('Play')
+    ocr_seq = [
+        [OcrBox(text="Play", score=0.99, x=260, y=1020, w=200, h=80)],
+        [OcrBox(text="Claim", score=0.97, x=280, y=800, w=160, h=60)],
+        [OcrBox(text="Tap to continue", score=0.97, x=220, y=1260, w=280, h=60)],
+        [OcrBox(text="Chests", score=0.95, x=280, y=160, w=160, h=50)],
+        [OcrBox(text="Chests", score=0.95, x=280, y=160, w=160, h=50)],
+        [OcrBox(text="Play", score=0.99, x=260, y=1020, w=200, h=80)],
+        [
+            OcrBox(text="Free", score=0.98, x=120, y=540, w=120, h=50),
+            OcrBox(text="$4.99", score=0.98, x=480, y=540, w=120, h=50),
+        ],
+        [OcrBox(text="$4.99", score=0.98, x=480, y=540, w=120, h=50)],
+        [OcrBox(text="$4.99", score=0.98, x=480, y=540, w=120, h=50)],
+        [OcrBox(text="Play", score=0.99, x=260, y=1020, w=200, h=80)],
+    ]
+    idx = {"i": 0}
+
+    def _fake_ocr(_img: np.ndarray) -> list[OcrBox]:
+        out = ocr_seq[min(idx["i"], len(ocr_seq) - 1)]
+        idx["i"] += 1
+        return out
+
+    ctrl = MagicMock()
+    ctrl.screencap.return_value = blank
+    rec = MagicMock()
+    rec.ocr_fn.detect_boxes.side_effect = _fake_ocr
+
+    res, _ = collect_home_rewards(ctrl, rec, home_frame, settle_delay_s=0.0)
+    assert res.pages_checked == ["chests", "store_free"]
+    assert res.claims_made == 3
+    assert [a["button"] for a in res.claimed_actions] == ["Claim", "tap to continue", "Free"]
+    assert res.returned_home is True
+    assert res.skipped_reason == ""
+
+
+def test_collect_home_rewards_skips_when_mid_match_continue_is_shown() -> None:
+    home_frame = _make_home_frame_with_badges({"chests"})
+    ctrl = MagicMock()
+    rec = MagicMock()
+    rec.ocr_fn.detect_boxes.return_value = [
+        OcrBox(text="Continue", score=0.99, x=260, y=1020, w=200, h=80),
+    ]
+    res, _ = collect_home_rewards(ctrl, rec, home_frame, settle_delay_s=0.0)
+    assert res.skipped_reason == "active_match_continue"
+    assert res.claims_made == 0
+    ctrl.click.assert_not_called()
+
+
+def test_real_preview_home_image_badges_if_present() -> None:
+    sample = Path(
+        r"C:\Users\nicol\.gemini\antigravity\brain\6c25336f-0752-4d5f-872a-6a4d3e592605\preview_home.jpg"
+    )
+    if not sample.exists():
+        return
+    img = cv2.imread(str(sample))
+    assert img is not None
+    names = [p.name for p in detect_home_reward_badges(img)]
+    assert "chests" in names
+    assert "trophy_scroll" in names
+    assert "season_pass" in names
+    assert "store_free" in names
+    assert "guilds" in names
+    assert "quests" not in names
+    assert "events" not in names
