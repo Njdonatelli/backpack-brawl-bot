@@ -526,7 +526,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 50.0 if init_gold >= 25 else 38.0
+        turn_budget_s = 56.0 if init_gold >= 35 else (50.0 if init_gold >= 22 else 38.0)
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
 
         # Rescue items and bags sitting in Storage before shopping (capped at 9s to preserve reroll budget).
@@ -1062,6 +1062,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 "whetstone": 1,
                                 "armor_kit": 2,
                                 "leather_boots": 1,
+                                "steadfast_boots": 1,
+                                "skull_cap": 1,
                                 "leather_armor": 1,
                                 "leather_cloak": 1,
                                 "gloves_of_power": 1,
@@ -1667,7 +1669,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     min_gold = 4 if (current_state.round_num or 1) <= 2 else 6
                     should_reroll = gold >= min_gold and rerolls < max_rr
                 if should_reroll and (
-                    self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 6.0
+                    self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 4.0
                 ):
                     btn = _button_center(cal, "reroll")
                     if btn is None:

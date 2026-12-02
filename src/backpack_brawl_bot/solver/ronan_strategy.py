@@ -180,6 +180,11 @@ _JUNK_ITEMS = (
     "steel bar",
     "apple",
     "torch",
+    "seeds",
+    "seed",
+    "jellybeans",
+    "cherry",
+    "wooden spoon",
 )
 
 _RARITY_BONUS = {
@@ -431,14 +436,30 @@ def score_ronan_offer(
         and any(
             any(
                 sw in bid.lower()
-                for sw in ("wooden_sword", "training_blade", "broom", "torch", "wooden_club")
+                for sw in (
+                    "wooden_sword",
+                    "training_blade",
+                    "broom",
+                    "torch",
+                    "wooden_club",
+                    "dagger",
+                )
             )
             for bid in board_item_ids
         )
     )
     is_endgame_carry = is_carry_weapon and rarity in ("epic", "legendary", "mythic")
     needs_carry_upgrade = is_carry_weapon and round_num >= 4 and not has_carry_weapon and weapons_count <= carry_cap
-    wants_endgame_swap = is_endgame_carry and round_num >= 8 and (weapons_count < carry_cap or has_starter_weapon)
+    wants_endgame_swap = (
+        is_carry_weapon
+        and round_num >= 8
+        and weapons_count <= 4
+        and (
+            weapons_count < carry_cap
+            or has_starter_weapon
+            or (is_endgame_carry and round_num >= 10)
+        )
+    )
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
@@ -488,6 +509,9 @@ def score_ronan_offer(
         and (category == "armor" or any(k in low for k in ("plate", "chainmail", "scalemail", "armor", "helmet")))
         and "armor kit" not in low
     ):
+        is_chest_piece = any(
+            k in low for k in ("platemail", "plate armor", "scalemail", "chainmail", "leather armor", "thornwall")
+        )
         has_chest_armor = bool(
             board_item_ids
             and any(
@@ -496,7 +520,11 @@ def score_ronan_offer(
                 for bid in board_item_ids
             )
         )
-        armor_bonus = 16.0 if (round_num >= 5 and not has_chest_armor) else 10.0
+        if is_chest_piece:
+            armor_bonus = 16.0 if (round_num >= 5 and not has_chest_armor) else 10.0
+        else:
+            # Cap Boots / Helmets bonus so duplicate 2x2 boots never outbid Carry Weapons or Shields.
+            armor_bonus = 4.0
         score += armor_bonus
         reasons.append(f"ronan_armor(+{armor_bonus:.0f})")
 
