@@ -349,10 +349,7 @@ def score_ronan_offer(
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
-    elif is_carry_weapon and weapons_count < carry_cap:
-        score += 20.0
-        reasons.append("high_tier_weapon(+20)")
-    elif is_stamina_weapon and is_high_tier and weapons_count < weapon_cap:
+    elif is_carry_weapon and weapons_count < carry_cap or is_stamina_weapon and is_high_tier and weapons_count < weapon_cap:
         score += 20.0
         reasons.append("high_tier_weapon(+20)")
     elif is_stamina_weapon and weapons_count < weapon_cap and round_num >= 4:
