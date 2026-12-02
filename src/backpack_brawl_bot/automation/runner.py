@@ -29,6 +29,7 @@ from backpack_brawl_bot.automation.reassessment import (
     build_reassessment_report,
     save_reassessment_report,
 )
+from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
 from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.vision import (
@@ -619,6 +620,7 @@ class BotRunner:
         round_email_label: str | None = "Label_41",
         reassess_every_matches: int = 0,
         reassess_every_turns: int = 0,
+        thought_feed: ThoughtFeed | None = None,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
@@ -629,16 +631,26 @@ class BotRunner:
             time.sleep(2.0)
 
         log_path = self._new_log_path()
-        self._append_jsonl(
-            log_path,
-            {
-                "event": "live_start",
-                "bot_version": __version__,
-                "device": device_address,
-                "hero": hero,
-                "max_matches": max_matches,
-                "max_turns": max_turns,
-            },
+        feed = thought_feed or ThoughtFeed(
+            path=self._runs_dir / "live_thoughts.jsonl",
+            enabled=(poll_delay_s > 0),
+            hero=hero,
+            bot_version=__version__,
+        )
+        start_rec = {
+            "event": "live_start",
+            "bot_version": __version__,
+            "device": device_address,
+            "hero": hero,
+            "max_matches": max_matches,
+            "max_turns": max_turns,
+        }
+        self._append_jsonl(log_path, start_rec)
+        feed.emit(
+            "SESSION",
+            f"Live run started · v{__version__} · {hero.title()} on {device_address} "
+            f"(reassess {reassess_every_matches}m/{reassess_every_turns}t)",
+            meta={"device": device_address, "log_path": str(log_path)},
         )
 
         tracker = self._new_tracker(hero, live_start=True)
@@ -652,6 +664,7 @@ class BotRunner:
             hero=hero,
             tracker=tracker,
             hero_def=self._get_hero_def(hero),
+            thought_feed=feed,
         )
 
         turns = 0
@@ -676,9 +689,11 @@ class BotRunner:
         last_battle_summary: str | None = None
         sent_milestones: set[int] = set()
         stop_reason = ""
+        last_emitted_screen: str | None = None
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
+                feed.set_context(match_idx=match_idx, round_num=match_turns)
                 frame = None
                 for _sc_try in range(3):
                     try:
@@ -692,6 +707,12 @@ class BotRunner:
                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                 cal = self._calibration.scale_to(fh, fw)
                 screen, conf = self._recognizer.classify_screen(frame)
+                if screen.value != last_emitted_screen:
+                    last_emitted_screen = screen.value
+                    feed.emit(
+                        "BATTLE" if screen == ScreenState.BATTLE else "SCREEN",
+                        f"Screen -> {screen.value} (conf={conf:.2f})",
+                    )
 
                 if (
                     poll_delay_s > 0
@@ -732,6 +753,11 @@ class BotRunner:
                             f"consecutive_shop_turns={consecutive_shop_turns}, "
                             f"screen={screen.value}, saved={wd_path}",
                             flush=True,
+                        )
+                        feed.emit(
+                            "WATCHDOG",
+                            f"Halted: elapsed={elapsed_s:.1f}s > limit={limit_s:.1f}s on {screen.value} ({wd_path.name})",
+                            level="bad",
                         )
                         stop_reason = "round_watchdog"
                         break
@@ -1128,6 +1154,12 @@ class BotRunner:
                                     **assessment.to_dict(),
                                 },
                             )
+                            feed.emit(
+                                "STATS",
+                                assessment.summary_line,
+                                level="ok" if assessment.outcome == "WIN" else "bad",
+                                meta={"outcome": assessment.outcome, "is_match_end": is_pb_match_end},
+                            )
                             frame = ctrl.screencap()
                             pb_boxes = detect_pb(frame) if detect_pb is not None else []
                             pb_joined = " ".join(b.text.lower() for b in pb_boxes)
@@ -1205,6 +1237,12 @@ class BotRunner:
                                     **assessment.to_dict(),
                                 },
                             )
+                            feed.emit(
+                                "STATS",
+                                assessment.summary_line,
+                                level="ok" if assessment.outcome == "WIN" else "bad",
+                                meta={"outcome": assessment.outcome, "is_match_end": True},
+                            )
                             frame = ctrl.screencap()
                     matches += 1
                     match_end_seen = True
@@ -1279,6 +1317,12 @@ class BotRunner:
                                         "is_match_end": is_unk_match_end,
                                         **assessment.to_dict(),
                                     },
+                                )
+                                feed.emit(
+                                    "STATS",
+                                    assessment.summary_line,
+                                    level="ok" if assessment.outcome == "WIN" else "bad",
+                                    meta={"outcome": assessment.outcome, "is_match_end": is_unk_match_end},
                                 )
                                 frame = ctrl.screencap()
 
@@ -1436,6 +1480,13 @@ class BotRunner:
                     "reassessment_path": str(reassessment_path),
                     "recommended_fixes": reassess.recommended_fixes,
                 },
+            )
+            feed.emit(
+                "REASSESS",
+                f"Stopped ({reassess.stop_reason}) · {reassess.matches_completed}m/{reassess.turns_executed}t · "
+                f"max_trophies={reassess.max_trophies} · {reassess.battle_wins}W-{reassess.battle_losses}L · "
+                f"avg_gold={reassess.avg_end_gold:.1f}g · storage={reassess.avg_storage_left:.1f}",
+                meta={"max_trophies": reassess.max_trophies, "fixes": reassess.recommended_fixes},
             )
             print(reassess.format_summary(), flush=True)
         if poll_delay_s > 0 and matches > 0:

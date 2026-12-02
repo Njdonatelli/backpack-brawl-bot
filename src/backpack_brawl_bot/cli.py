@@ -237,6 +237,7 @@ def run(
     every_round_sms: Annotated[bool, typer.Option("--every-round-sms", help="Text pre-fight board+storage screencap after every battle (legacy fallback when --round-email is unset).")] = False,
     reassess_every_matches: Annotated[int, typer.Option("--reassess-every-matches", help="Stop cleanly at HOME every N matches to run error/strategy reassessment (0=disabled).")] = 2,
     reassess_every_turns: Annotated[int, typer.Option("--reassess-every-turns", help="Stop cleanly between rounds every N shop turns for reassessment (0=disabled).")] = 30,
+    web_port: Annotated[int, typer.Option("--web-port", help="Optional port to serve the live Web SSE thought feed during the run (0=disabled).")] = 0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Run the Backpack Brawl Bot loop (defaults to --dry-run)."""
@@ -252,29 +253,45 @@ def run(
     )
     runner = BotRunner(catalog=catalog, calibration=calibration, recognizer=recognizer)
 
-    if live:
-        report = runner.run_live(
-            device_address=device,
-            hero=hero,
-            max_matches=max_matches,
-            max_turns=max_turns,
-            target_win_streak=target_win_streak,
-            save_previews_dir=previews_dir,
-            milestone_sms_to=milestone_sms,
-            every_round_sms=every_round_sms,
-            round_email_to=round_email,
-            reassess_every_matches=reassess_every_matches,
-            reassess_every_turns=reassess_every_turns,
-        )
-    else:
-        frames: list[np.ndarray] = []
-        if frames_dir is not None and frames_dir.exists():
-            for p in sorted(frames_dir.glob("*.png")):
-                img = cv2.imread(str(p))
-                if img is not None:
-                    frames.append(img)
-        ctrl = DryRunController(frames=frames or None)
-        report = runner.run_dry(controller=ctrl, max_matches=max_matches, max_turns=max_turns)
+    live_srv = None
+    if web_port > 0:
+        import threading
+
+        from backpack_brawl_bot.api import create_live_feed_server, get_lan_ip
+
+        live_srv = create_live_feed_server(host="0.0.0.0", port=web_port, runs_dir=Path("runs"))
+        threading.Thread(target=live_srv.serve_forever, daemon=True).start()
+        lan = get_lan_ip()
+        typer.echo(f"Live thought feed: http://127.0.0.1:{web_port}/live" + (f" (LAN: http://{lan}:{web_port}/live)" if lan else ""))
+
+    try:
+        if live:
+            report = runner.run_live(
+                device_address=device,
+                hero=hero,
+                max_matches=max_matches,
+                max_turns=max_turns,
+                target_win_streak=target_win_streak,
+                save_previews_dir=previews_dir,
+                milestone_sms_to=milestone_sms,
+                every_round_sms=every_round_sms,
+                round_email_to=round_email,
+                reassess_every_matches=reassess_every_matches,
+                reassess_every_turns=reassess_every_turns,
+            )
+        else:
+            frames: list[np.ndarray] = []
+            if frames_dir is not None and frames_dir.exists():
+                for p in sorted(frames_dir.glob("*.png")):
+                    img = cv2.imread(str(p))
+                    if img is not None:
+                        frames.append(img)
+            ctrl = DryRunController(frames=frames or None)
+            report = runner.run_dry(controller=ctrl, max_matches=max_matches, max_turns=max_turns)
+    finally:
+        if live_srv is not None:
+            live_srv.shutdown()
+            live_srv.server_close()
 
     typer.echo(
         f"Run complete ({report.mode}): turns={report.turns_executed}, "
@@ -579,3 +596,98 @@ def serve(
         typer.echo("Shutting down server...")
     finally:
         server.server_close()
+
+
+@app.command()
+def watch(
+    web: Annotated[bool, typer.Option("--web", help="Serve the live Web SSE dashboard instead of terminal tail.")] = False,
+    host: Annotated[str, typer.Option("--host", help="Bind host for --web (0.0.0.0 allows phone access on LAN).")] = "0.0.0.0",
+    port: Annotated[int, typer.Option("--port", help="Bind TCP port for --web.")] = 8765,
+    open_browser: Annotated[bool, typer.Option("--open", help="Open the live web feed in the default browser (with --web).")] = False,
+    file: Annotated[Path | None, typer.Option("--file", help="Explicit JSONL file to watch (defaults to newest live_thoughts or run log).")] = None,
+    runs_dir: Annotated[Path, typer.Option("--runs-dir", help="Runs directory to auto-discover live feeds.")] = Path("runs"),
+    tail: Annotated[int, typer.Option("--tail", help="Initial history lines to display.")] = 30,
+    tags: Annotated[str | None, typer.Option("--tags", help="Comma-separated tag filter (e.g. BUY,OFFER,BANISH,STATS).")] = None,
+    no_color: Annotated[bool, typer.Option("--no-color", help="Disable ANSI color output in terminal mode.")] = False,
+    once: Annotated[bool, typer.Option("--once", help="Print the latest snapshot and exit (terminal mode only).")] = False,
+) -> None:
+    """Watch the live bot thought feed in the terminal (default) or via Web SSE (--web)."""
+    import time
+    import webbrowser
+
+    from backpack_brawl_bot.api import create_live_feed_server, get_lan_ip
+    from backpack_brawl_bot.automation.thought_feed import (
+        format_thought_line,
+        parse_feed_line,
+        read_tail_thoughts,
+        resolve_live_feed_path,
+    )
+
+    if web:
+        server = create_live_feed_server(
+            host=host,
+            port=port,
+            runs_dir=runs_dir,
+            explicit_file=file,
+        )
+        _, bound_port = server.server_address[:2]
+        local_url = f"http://127.0.0.1:{bound_port}/live"
+        lan_ip = get_lan_ip() if host in ("0.0.0.0", "") else host
+        typer.echo(f"Live Thought Feed (Web SSE): {local_url}")
+        if lan_ip and lan_ip not in ("127.0.0.1", "0.0.0.0"):
+            typer.echo(f"Phone / LAN URL:            http://{lan_ip}:{bound_port}/live")
+        if open_browser:
+            webbrowser.open(local_url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            typer.echo("Stopping live thought feed...")
+        finally:
+            server.server_close()
+        return
+
+    allowed_tags = (
+        {t.strip().upper() for t in tags.split(",") if t.strip()} if tags else None
+    )
+    use_ansi = (not no_color) and sys.stdout.isatty()
+    active_path: Path | None = None
+    offset = 0
+
+    try:
+        while True:
+            target = resolve_live_feed_path(runs_dir, file)
+            if target != active_path:
+                active_path = target
+                offset = 0
+                if active_path is None:
+                    typer.echo("Waiting for live_thoughts.jsonl or run_*.jsonl in runs/ ...")
+                    if once:
+                        return
+                else:
+                    typer.echo(f"--- Watching {active_path} (Ctrl+C to stop) ---")
+                    if active_path.exists():
+                        items, offset = read_tail_thoughts(
+                            active_path, limit=tail, allowed_tags=allowed_tags
+                        )
+                        for ev in items:
+                            typer.echo(format_thought_line(ev, ansi=use_ansi))
+                    if once:
+                        return
+            elif active_path is not None and active_path.exists():
+                size = active_path.stat().st_size
+                if size < offset:
+                    offset = 0
+                if size > offset:
+                    with active_path.open("r", encoding="utf-8", errors="replace") as fh:
+                        fh.seek(offset)
+                        for raw in fh:
+                            ev = parse_feed_line(raw)
+                            if ev is None:
+                                continue
+                            if allowed_tags and str(ev.get("tag", "")).upper() not in allowed_tags:
+                                continue
+                            typer.echo(format_thought_line(ev, ansi=use_ansi))
+                        offset = fh.tell()
+            time.sleep(0.25)
+    except KeyboardInterrupt:
+        typer.echo("Stopped watching.")

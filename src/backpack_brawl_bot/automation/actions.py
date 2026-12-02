@@ -49,6 +49,7 @@ from backpack_brawl_bot.automation.storage_vision import (
     _safe_live_cpsat_slice,
     is_crafting_hammer_ready,
 )
+from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
 from backpack_brawl_bot.models import (
     Catalog,
     Coord,
@@ -218,6 +219,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         rank: str = "silver",
         shop_matcher: ShopMatcher | None = None,
         board_matcher: BoardItemRecognizer | None = None,
+        thought_feed: ThoughtFeed | None = None,
     ) -> None:
         super().__init__()
         self._recognizer = recognizer
@@ -274,6 +276,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         self._locked_item_names: set[str] = set()
         self._last_landed_rotation: Rotation = 0
         self._last_landed_cells: set[Coord] = set()
+        self._thought_feed: ThoughtFeed | None = thought_feed
+
+    def _think(
+        self,
+        tag: str,
+        message: str,
+        *,
+        level: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Emit a live thought event when a ThoughtFeed is attached."""
+        if self._thought_feed is not None:
+            self._thought_feed.emit(tag, message, level=level, meta=meta)
 
     @staticmethod
     def _sleep(seconds: float) -> None:
@@ -549,6 +564,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         init_gold = current_state.gold if current_state.gold is not None else 0
         turn_budget_s = 56.0 if init_gold >= 35 else (50.0 if init_gold >= 22 else 38.0)
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
+        if self._thought_feed is not None:
+            self._thought_feed.set_context(round_num=current_state.round_num or 1)
+            unlk_now = sum(sum(r) for r in current_state.grid.unlocked_mask)
+            self._think(
+                "THINK",
+                f"Entered Shop · {init_gold}g · {unlk_now} cells unlocked · {weapons_bought} wpn · budget {turn_budget_s:.0f}s",
+                meta={"gold": init_gold, "unlocked_cells": unlk_now, "weapons": weapons_bought},
+            )
 
         # Rescue items and bags sitting in Storage before shopping (capped at 9s to preserve reroll budget).
         pre_rescue_dl = (
@@ -1286,11 +1309,24 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 lock_candidates.append((sc, o, lbl_lk))
                         continue
                     min_buy_score = 4.0 if self._hero == "enoch" else 2.5
+                    _offer_lbl = (tip.name if tip is not None else None) or o.item_id or f"slot#{o.slot_index}"
                     if sc > min_buy_score or (
                         sc > 0
                         and ("bag" in reason or "need_weapons" in reason or "need_stamina_weapon" in reason)
                     ):
                         scored_offers.append((sc, o, tip, reason))
+                        self._think(
+                            "OFFER",
+                            f"Candidate {sc:+.1f} · {reason}",
+                            meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
+                        )
+                    else:
+                        self._think(
+                            "SKIP",
+                            f"Pass {sc:+.1f} · {reason}",
+                            level="muted",
+                            meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
+                        )
                 def _offer_sort_key(
                     entry: tuple[float, Any, ItemTooltip | None, str],
                     _uc: int = unlocked_cnt,
@@ -1397,6 +1433,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             ):
                                 item_w = max(1, len({c.col for c in place_item.cells}))
                                 item_h = max(1, len({c.row for c in place_item.cells}))
+                                self._think(
+                                    "REPACK",
+                                    f"Running CP-SAT repacker to carve {item_w}x{item_h} pocket for {label} ({_sc:+.1f})",
+                                )
                                 ok_rp, last_frame, rp_xy, rp_rot, _rp_h = self._repack_board_for_dims(
                                     last_frame,
                                     current_state,
@@ -1409,6 +1449,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     allow_zero_moves=False,
                                 )
                                 if ok_rp:
+                                    self._think("REPACK", f"Opened {item_w}x{item_h} pocket for {label}", level="ok")
                                     repacks_this_turn += 1
                                     if hasattr(self._recognizer, "detect_occupied_cells"):
                                         occupied = self._recognizer.detect_occupied_cells(
@@ -1631,7 +1672,16 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 current_state.gold = g_after
                                 if self._tracker is not None:
                                     self._tracker.gold = g_after
+                                self._think(
+                                    "RESCUE",
+                                    f"{label} bounced into Storage ({gold}g -> {g_after}g); queued for end-of-turn rescue",
+                                )
                     if ok:
+                        self._think(
+                            "BUY",
+                            f"Bought {label} ({go.cost}g, score {_sc:+.1f}) -> {reason}",
+                            meta={"name": label, "cost": go.cost, "score": round(_sc, 2), "is_bag": is_bag_offer},
+                        )
                         executed_ops.append(
                             {
                                 "kind": f"buy_{self._hero}",
@@ -1720,6 +1770,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     _lsc, lock_offer, lock_lbl = lock_candidates[0]
                     if self._try_lock_offer(lock_offer, lock_lbl, cal, executed_ops):
                         tried_slots.add(lock_offer.slot_index)
+                        self._think("LOCK", f"Locked {lock_lbl} ({lock_offer.cost}g, score {_lsc:+.1f}) for next turn")
 
                 # 2. Strategic rarity-pool thinning: banish unwanted Mythic > Legendary > Epic > Rare
                 # items BEFORE rerolling so every subsequent reroll hits a tighter high-rarity pool.
@@ -1751,6 +1802,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             break
                     if did_banish and b_offer is not None:
                         banishes += 1
+                        self._think(
+                            "BANISH",
+                            f"Banished {cand_rar.upper()} {cand_lbl} (-{b_cost}g) to thin rarity pool",
+                            meta={"name": cand_lbl, "rarity": cand_rar, "cost": b_cost},
+                        )
                         if self._tracker is not None:
                             self._tracker.gold = max(0, self._tracker.gold - b_cost)
                         if current_state.gold is not None:
@@ -1803,6 +1859,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     self._controller.click(*btn)
                     executed_ops.append({"kind": "reroll", "cost": rr_cost})
                     rerolls += 1
+                    self._think(
+                        "REROLL",
+                        f"Reroll #{rerolls}/{max_rr} (-{rr_cost}g, {max(0, gold - rr_cost)}g left)",
+                        meta={"rerolls": rerolls, "cost": rr_cost, "gold_after": max(0, gold - rr_cost)},
+                    )
                     tried_slots.clear()
                     slot_tooltips.clear()
                     if self._tracker is not None:

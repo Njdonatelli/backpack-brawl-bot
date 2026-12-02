@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.5] - 2026-12-02
+
+### Added
+- Real-time `ThoughtFeed` emitter (`automation/thought_feed.py`) streaming sub-second bot decisions (`SESSION`, `SCREEN`, `THINK`, `OFFER`, `BUY`, `SKIP`, `BANISH`, `LOCK`, `REROLL`, `REPACK`, `RESCUE`, `BATTLE`, `STATS`, `WATCHDOG`, `REASSESS`) to `runs/live_thoughts.jsonl`, with automatic read fallback for standard `runs/run_*.jsonl` logs.
+- **Option 1 (Web SSE Dashboard):** Zero-dependency `ThreadingHTTPServer` + SSE live feed (`api/live_feed.py`, dark-first `donatelli.tech` design system, mobile-friendly filters/KPIs/pause/theme toggle) launched via `bbb watch --web` or `bbb run --web-port 8765`.
+- **Option 2 (Terminal Tail):** `bbb watch` CLI command streaming colorized 1-line live bot thoughts directly in PowerShell/terminal (`--tail`, `--tags`, `--no-color`, `--once`, `--file`).
+
 ## [0.9.4] - 2026-12-02
 
 ### Added
