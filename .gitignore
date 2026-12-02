@@ -9,3 +9,8 @@ debug_*.png
 assets/templates/raw/
 
 assets/templates/items_catalog/
+assets/templates/items_wikigg/
+datasets/
+runs_obb/
+models/
+yolo*.pt

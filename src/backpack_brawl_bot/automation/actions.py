@@ -49,11 +49,13 @@ from backpack_brawl_bot.solver.enoch_strategy import (
     score_enoch_boon,
     score_enoch_offer,
 )
+from backpack_brawl_bot.solver.live_repacker import plan_minimum_move_repack
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon, score_ronan_offer
 from backpack_brawl_bot.solver.synergy import get_dynamic_craft_partners
 from backpack_brawl_bot.state import PersistentBoardTracker, TrackedItem
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
 from backpack_brawl_bot.vision.board_matcher import BoardItemRecognizer
+from backpack_brawl_bot.vision.obb_detector import get_default_obb_detector
 from backpack_brawl_bot.vision.shop_matcher import ShopMatcher
 from backpack_brawl_bot.vision.tooltip import (
     ItemTooltip,
@@ -195,6 +197,15 @@ def _find_storage_item_blobs(
 
     cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
     cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
+
+    # Pass 0 (Trained YOLO11-OBB ONNX Detector): exact oriented bounding boxes for rotated
+    # Storage bags (1x1..2x3) and items (1x1..1x4) on live phone frames (~15ms on CPU).
+    obb_blobs: list[dict[str, Any]] = []
+    obb_det = get_default_obb_detector()
+    if obb_det.is_available and float(frame[: int(fh * 0.45)].std()) >= 12.0:
+        obb_blobs = obb_det.detect_storage_blobs(frame, calibration)
+        if obb_blobs:
+            return obb_blobs
 
     # Pass 1 (Dedicated Bag Detector): detect dark brown leather bags (Medium Bag, Leather Belt),
     # dark grey steel bags (Armor Pack), and dark green bags (Champion's Bag / Stamina Sack)
@@ -550,7 +561,9 @@ def _bag_min_dims(label: str, cat_item: ItemDef | None = None) -> tuple[int, int
         return (2, 2)
     if "pouch" in low:
         return (1, 1)
-    if any(k in low for k in ("fanny", "stamina sack", "belt", "quiver")):
+    if any(k in low for k in ("stamina sack", "quiver")):
+        return (1, 3)
+    if any(k in low for k in ("fanny", "belt")):
         return (1, 2)
     return (2, 2)
 
@@ -562,7 +575,7 @@ def _bag_candidate_targets(
     min_w: int = 1,
     min_h: int = 1,
 ) -> list[tuple[int, int]]:
-    """Return up to 4 candidate locked targets matching bag geometry (never drop 2x2 bags on 1x2 strips)."""
+    """Return up to 4 candidate locked targets matching exact bag footprint (2x2, 1x3, 1x2, or 1x1)."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
     # Never place a new bag over Ronan's permanent center Champion's Bag (rows 2..3, cols 4..6).
@@ -572,8 +585,46 @@ def _bag_candidate_targets(
             if sr < rows and sc < cols:
                 safe_mask[sr][sc] = True
     scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_1x3: list[tuple[tuple[int, int], tuple[int, int]]] = []
     scored_1x2: list[tuple[tuple[int, int], tuple[int, int]]] = []
     scored_1x1: list[tuple[tuple[int, int], tuple[int, int]]] = []
+
+    # Exact 1x3 / 3x1 contiguous locked strips (for 3-cell straight bags like Stamina Sack / Leather Belt).
+    if max(min_w, min_h) >= 3 and min(min_w, min_h) == 1:
+        for r in range(rows):
+            for c in range(cols - 2):
+                strip = ((r, c), (r, c + 1), (r, c + 2))
+                if any(safe_mask[rr][cc] for rr, cc in strip):
+                    continue
+                shared = sum(
+                    1
+                    for rr, cc in strip
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if 0 <= rr + dr < rows and 0 <= cc + dc < cols and safe_mask[rr + dr][cc + dc]
+                )
+                if shared <= 0:
+                    continue
+                safe_row = 1 if r <= 4 else 0
+                xy = _cell_center(cal, Coord(row=r, col=c + 1))
+                scored_1x3.append(((safe_row, shared), xy))
+        for r in range(rows - 2):
+            for c in range(cols):
+                strip = ((r, c), (r + 1, c), (r + 2, c))
+                if any(safe_mask[rr][cc] for rr, cc in strip):
+                    continue
+                shared = sum(
+                    1
+                    for rr, cc in strip
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                    if 0 <= rr + dr < rows and 0 <= cc + dc < cols and safe_mask[rr + dr][cc + dc]
+                )
+                if shared <= 0:
+                    continue
+                safe_row = 1 if r <= 3 else 0
+                xy = _cell_center(cal, Coord(row=r + 1, col=c))
+                scored_1x3.append(((safe_row, shared), xy))
+        scored_1x3.sort(key=lambda pair: pair[0], reverse=True)
+        return [xy for _, xy in scored_1x3[:4]]
 
     for r in range(min(rows - 1, 5)):
         for c in range(cols - 1):
@@ -2199,6 +2250,143 @@ class BackpackShopTurnAction(CustomAction):
 
             if not placed_this:
                 skipped_items.append((sx, sy))
+
+        # Phase 2b: Verified OR-Tools CP-SAT minimum-move live repacking when a multi-cell
+        # Storage item couldn't fit directly into scattered pockets (e.g., 1x2 + L-shape -> 1x3 or 2x2).
+        obb_det = get_default_obb_detector()
+        if (
+            self._settle_delay_s > 0
+            and obb_det.is_available
+            and last_frame is not None
+            and (deadline_ts is None or time.monotonic() < deadline_ts - 2.0)
+            and hasattr(self._recognizer, "detect_occupied_cells")
+        ):
+            for _repack_round in range(2):
+                if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.5:
+                    break
+                occ_now = self._recognizer.detect_occupied_cells(
+                    last_frame, current_state.grid.unlocked_mask
+                )
+                empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
+                blobs_now = _find_storage_item_blobs(last_frame, cal)
+                repack_cands = [
+                    b
+                    for b in blobs_now
+                    if not b["is_likely_bag"]
+                    and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)) >= 2
+                    and len(empty_now) >= int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
+                ]
+                if not repack_cands:
+                    break
+                repack_cands.sort(
+                    key=lambda b: int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)),
+                    reverse=True,
+                )
+                target_blob = repack_cands[0]
+                tw = int(target_blob.get("est_width_cells", 1))
+                th = int(target_blob.get("est_height_cells", 2))
+                board_objs = obb_det.detect_board_objects(
+                    last_frame,
+                    cal,
+                    current_state.grid.unlocked_mask,
+                    occupied_cells=occ_now,
+                )
+                plan = plan_minimum_move_repack(
+                    current_state.grid.unlocked_mask,
+                    board_objs,
+                    occupied_all=occ_now,
+                    target_w=tw,
+                    target_h=th,
+                    max_moves=3,
+                    time_limit_s=0.35,
+                )
+                if plan is None or not plan.moves:
+                    break
+
+                repack_ok = True
+                for mv in plan.moves:
+                    if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.0:
+                        repack_ok = False
+                        break
+                    dst_pts = [_cell_center(cal, c) for c in mv.dst_cells]
+                    dst_x = round(sum(p[0] for p in dst_pts) / len(dst_pts))
+                    dst_y_raw = round(sum(p[1] for p in dst_pts) / len(dst_pts))
+                    dst_h = max(c.row for c in mv.dst_cells) - min(c.row for c in mv.dst_cells) + 1
+                    dst_y = min(fh - 110, dst_y_raw + (_drag_offset_y(cal, dst_h) if dy_off > 0 else 0))
+                    occ_before_mv = len(
+                        self._recognizer.detect_occupied_cells(
+                            last_frame, current_state.grid.unlocked_mask
+                        )
+                    )
+                    if mv.rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
+                        self._controller.drag_and_rotate(
+                            mv.src_cx,
+                            mv.src_cy,
+                            dst_x,
+                            dst_y,
+                            rotation_steps=mv.rotation_steps,
+                            tap_x=tap_x,
+                            tap_y=tap_y,
+                            duration_ms=280,
+                        )
+                    else:
+                        self._controller.drag(mv.src_cx, mv.src_cy, dst_x, dst_y, duration_ms=260)
+                    executed_ops.append(
+                        {"kind": "cpsat_live_repack_slide", "obj": mv.obj_id, "rot": mv.rotation_steps}
+                    )
+                    time.sleep(0.22)
+                    last_frame = self._controller.screencap()
+                    occ_after_mv = len(
+                        self._recognizer.detect_occupied_cells(
+                            last_frame, current_state.grid.unlocked_mask
+                        )
+                    )
+                    if occ_after_mv < occ_before_mv - 1:
+                        repack_ok = False
+                        break
+
+                if not repack_ok:
+                    break
+
+                # Seat the Storage item directly into the freshly carved contiguous pocket!
+                tgt_pts = [_cell_center(cal, c) for c in plan.target_cells]
+                tx = round(sum(p[0] for p in tgt_pts) / len(tgt_pts))
+                ty_raw = round(sum(p[1] for p in tgt_pts) / len(tgt_pts))
+                tgt_h = max(c.row for c in plan.target_cells) - min(c.row for c in plan.target_cells) + 1
+                ty = min(fh - 110, ty_raw + (_drag_offset_y(cal, tgt_h) if dy_off > 0 else 0))
+                sx_r, sy_r = int(target_blob["x"]), int(target_blob["y"])
+                occ_pre_seat = len(
+                    self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                )
+                if plan.target_rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
+                    self._controller.drag_and_rotate(
+                        sx_r,
+                        sy_r,
+                        tx,
+                        ty,
+                        rotation_steps=plan.target_rotation_steps,
+                        tap_x=tap_x,
+                        tap_y=tap_y,
+                        duration_ms=280,
+                    )
+                else:
+                    self._controller.drag(sx_r, sy_r, tx, ty, duration_ms=260)
+                executed_ops.append(
+                    {
+                        "kind": "cpsat_live_repack_seat",
+                        "dims": (tw, th),
+                        "rot": plan.target_rotation_steps,
+                    }
+                )
+                time.sleep(0.22)
+                last_frame = self._controller.screencap()
+                occ_post_seat = len(
+                    self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                )
+                if occ_post_seat <= occ_pre_seat:
+                    break
+                moved += 1
+
         return last_frame, current_state
 
     def _sell_storage_sweep(

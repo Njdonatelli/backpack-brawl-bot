@@ -459,7 +459,7 @@ def test_bag_candidate_targets_rejects_2x2_bag_when_only_1x2_strips_remain() -> 
     assert _bag_min_dims("Armor Pack") == (2, 2)
     assert _bag_min_dims("Utility Pouch") == (2, 2)
     assert _bag_min_dims("Fanny Pack") == (1, 2)
-    assert _bag_min_dims("Stamina Sack") == (1, 2)
+    assert _bag_min_dims("Stamina Sack") == (1, 3)
     assert _bag_min_dims("Pouch") == (1, 1)
 
 
@@ -484,3 +484,71 @@ def test_storage_detector_catches_olive_green_1x2_stamina_sack() -> None:
     assert blobs[0]["is_likely_bag"] is True
     assert blobs[0]["est_width_cells"] == 1
     assert blobs[0]["est_height_cells"] == 2
+
+
+def test_bag_candidate_targets_matches_exact_1x3_locked_strips() -> None:
+    cal = _make_cal()
+    # Unlock rows 0..3 cols 0..8 (36 cells) + row 4 cols 0..5 -> leaves exact 1x3 horizontal strip
+    # at row 4 cols 6..8, and row 5 cols 0..8.
+    mask = [[False] * 9 for _ in range(6)]
+    for r in range(4):
+        for c in range(9):
+            mask[r][c] = True
+    for c in range(6):
+        mask[4][c] = True
+
+    cands_1x3 = _bag_candidate_targets(cal, mask, min_w=3, min_h=1)
+    assert cands_1x3
+    # Row 4 cols 6..8 center is cell (4, 7)
+    assert _cell_center(cal, Coord(row=4, col=7)) in cands_1x3
+
+    # Now leave ONLY 1x2 strips (no 1x3 or 3x1 contiguous locked strip) -> must return []!
+    mask_no_1x3 = [[True] * 9 for _ in range(6)]
+    mask_no_1x3[0][0] = False
+    mask_no_1x3[0][1] = False
+    assert _bag_candidate_targets(cal, mask_no_1x3, min_w=3, min_h=1) == []
+
+
+def test_live_repacker_slides_single_cactus_to_open_2x2_pocket_like_image_2() -> None:
+    from backpack_brawl_bot.solver.live_repacker import plan_minimum_move_repack
+    from backpack_brawl_bot.vision.obb_detector import BoardObbObject
+
+    # Approximate Image 2 board: unlocked rows 0..3 cols 1..8, empty = (0,5),(0,6) + L at (2,8),(3,7),(3,8)
+    mask = [[False] * 9 for _ in range(6)]
+    for r in range(4):
+        for c in range(1, 9):
+            mask[r][c] = True
+
+    empty = {Coord(row=0, col=5), Coord(row=0, col=6), Coord(row=2, col=8), Coord(row=3, col=7), Coord(row=3, col=8)}
+    occ_all = {Coord(row=r, col=c) for r in range(4) for c in range(1, 9)} - empty
+
+    # Only cactus at (2,7) is needed as a movable OBB object; all other occupied cells are pinned walls!
+    cactus_obj = BoardObbObject(
+        obj_id="obb_cactus",
+        class_name="item_1x1",
+        confidence=0.92,
+        cx=420,
+        cy=750,
+        cells=(Coord(row=2, col=7),),
+        w_cells=1,
+        h_cells=1,
+        is_crooked=False,
+    )
+    plan = plan_minimum_move_repack(
+        mask,
+        [cactus_obj],
+        occupied_all=occ_all,
+        target_w=2,
+        target_h=2,
+        max_moves=2,
+    )
+    assert plan is not None
+    assert len(plan.moves) == 1
+    assert plan.moves[0].obj_id == "obb_cactus"
+    assert plan.moves[0].dst_cells[0] in (Coord(row=0, col=5), Coord(row=0, col=6))
+    assert set(plan.target_cells) == {
+        Coord(row=2, col=7),
+        Coord(row=2, col=8),
+        Coord(row=3, col=7),
+        Coord(row=3, col=8),
+    }
