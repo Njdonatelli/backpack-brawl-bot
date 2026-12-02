@@ -526,7 +526,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 48.0 if init_gold >= 25 else 40.0
+        turn_budget_s = 54.0 if init_gold >= 25 else 40.0
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
 
         # Rescue items and bags sitting in Storage before shopping (capped at 14s).
@@ -1309,6 +1309,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         ),
                                         empty_cells=empty_cells,
                                         already_scanned=scanned_board_cells,
+                                        max_inspect=(7 if gold >= 20 else 5),
                                     )
                                     if not sold_vis:
                                         break

@@ -345,7 +345,19 @@ class ShopOpsMixin:
                 round_num >= 9
                 and any(
                     w in low_name
-                    for w in ("wooden sword", "dagger", "cactus", "whetstone", "treasure chest", "tusk")
+                    for w in (
+                        "wooden sword",
+                        "dagger",
+                        "cactus",
+                        "whetstone",
+                        "treasure chest",
+                        "tusk",
+                        "leather cloak",
+                        "creepy doll",
+                        "iron bar",
+                        "bronze bar",
+                        "steel bar",
+                    )
                 )
             )
             is_sellable_tier = tip.rarity.lower() == "common" or (
