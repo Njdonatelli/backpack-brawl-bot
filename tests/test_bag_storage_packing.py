@@ -976,3 +976,43 @@ def test_ronan_rejects_frost_emblem_pitahaya_and_orphan_amethyst_pendant() -> No
         board_item_ids=["fine_sword", "banana"], gold=40,
     )
     assert sc_pair > 10.0
+
+
+def test_sell_storage_sweep_refuses_to_sell_unknown_or_partial_ocr_gear() -> None:
+    from unittest.mock import MagicMock
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import GameState, GridState, ScreenState, load_catalog
+    from backpack_brawl_bot.vision.ocr import OcrBox
+
+    cal = _make_cal().scale_to(1600, 720)
+    frame = np.full((1600, 720, 3), (24, 22, 20), dtype=np.uint8)
+    # Place a bright 2x2 item blob in Storage (e.g. Knight's Aegis / Hooked Blade)
+    frame[1440:1540, 120:240] = (90, 160, 210)
+    ctrl = MagicMock()
+    ctrl.screencap.return_value = frame
+    rec = MagicMock()
+    # Partial tooltip OCR returns "Damage" with default "common" rarity -> MUST NOT SELL!
+    rec.ocr_fn.detect_boxes.return_value = [
+        OcrBox(text="Damage", score=0.95, x=40, y=40, w=80, h=30)
+    ]
+    act = BackpackShopTurnAction(
+        controller=ctrl,
+        recognizer=rec,
+        catalog=load_catalog(),
+        calibration=cal,
+        settle_delay_s=0.01,
+    )
+    state = GameState(
+        screen=ScreenState.SHOP,
+        hero="ronan",
+        round_num=10,
+        gold=15,
+        lives=3,
+        grid=GridState(rows=6, cols=9, unlocked_mask=[[True] * 6 + [False] * 3 for _ in range(4)] + [[False] * 9 for _ in range(2)]),
+        shop_offers=[],
+    )
+    ops: list[dict] = []
+    _, _, sold = act._sell_storage_sweep(frame, state, cal, ops, max_sells=2)
+    assert sold == 0
+    ctrl.drag.assert_not_called()

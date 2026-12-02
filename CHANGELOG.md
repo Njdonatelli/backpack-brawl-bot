@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.16] - 2026-12-02
+
+### Fixed
+- Enforced strict junk-name allowlist in `_sell_storage_sweep` (`storage_ops.py`) so partial/unknown Storage tooltip OCR reads (`"Unknown"` / `"Damage"`) can NEVER sell carry gear (`Knight's Aegis`, `Jagged Blade`, `Hooked Blade`, `Platemail`, `Leather Boots`) out of Storage, and protected Storage bags whenever `unlocked_cells < 48`.
+- Expanded `_ui_noise` in `actions.py` (`reduce`, `taken by`, `by 20%`, `by 30%`, `chance`, `duration`) to prevent buying partial tooltip stat lines like `"Reducetaken by 20%"`.
+
 ## [0.9.15] - 2026-12-02
 
 ### Fixed

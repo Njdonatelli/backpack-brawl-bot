@@ -548,11 +548,12 @@ class StorageOpsMixin:
                 time.sleep(0.08)
                 low_name = tip.name.lower()
                 low_rar = tip.rarity.lower()
+                unlocked_cnt_s = sum(sum(r) for r in current_state.grid.unlocked_mask)
                 if tip.is_bag:
                     bmw, bmh = _bag_min_dims(tip.name)
-                    # Protect a bag ONLY if a locked block of its exact minimum footprint exists;
-                    # otherwise allow selling unfittable bags (e.g. 2x2 Armor Pack with only 1x2 strips left).
-                    if _bag_candidate_targets(
+                    # Never sell a Storage bag while the board is still growing (<48 cells) OR if
+                    # a locked block of its exact minimum footprint exists.
+                    if unlocked_cnt_s < 48 or _bag_candidate_targets(
                         cal,
                         current_state.grid.unlocked_mask,
                         min_w=bmw,
@@ -564,7 +565,64 @@ class StorageOpsMixin:
                 else:
                     is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique")
                     is_protected_gear = any(pw in low_name for pw in _STORAGE_PROTECTED_WORDS)
-                    if is_protected_tier or is_protected_gear:
+                    _STORAGE_JUNK_WORDS = (
+                        "rock",
+                        "pebble",
+                        "coal",
+                        "snowball",
+                        "boulder",
+                        "coconut",
+                        "rat",
+                        "stinkbug",
+                        "wild rose",
+                        "witd rose",
+                        "dahlia",
+                        "begonia",
+                        "garlic",
+                        "carrot",
+                        "potato",
+                        "watermelon",
+                        "cheese",
+                        "sausage",
+                        "donut",
+                        "carp",
+                        "fish",
+                        "fly agaric",
+                        "seeds",
+                        "seed",
+                        "cherry",
+                        "wooden spoon",
+                        "wooden stick",
+                        "wooden club",
+                        "broom",
+                        "torch",
+                        "paring knife",
+                        "sash",
+                        "bow tie",
+                        "bowtie",
+                        "traveler's hat",
+                        "cauldron",
+                        "creepy doll",
+                        "golden egg",
+                        "cactus",
+                        "tusk",
+                        "weathered skull",
+                        "apple",
+                        "poison apple",
+                        "water potion",
+                        "leather cloak",
+                        "bronze bar",
+                        "wooden sword",
+                        "training blade",
+                        "throwing hatchet",
+                        "frost emblem",
+                        "pitahaya",
+                    )
+                    is_known_storage_junk = any(jw in low_name for jw in _STORAGE_JUNK_WORDS)
+                    # Strict allowlist: ONLY sell explicitly verified junk/clutter names so a partial
+                    # OCR read (e.g. "Unknown" or "Damage" on Knight's Aegis / Jagged Blade / Hooked Blade)
+                    # can NEVER sell real carry gear out of Storage!
+                    if is_protected_tier or is_protected_gear or not is_known_storage_junk:
                         skipped.append((sx, sy))
                         attempts += 1
                         continue
