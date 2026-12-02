@@ -526,7 +526,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 64.0 if init_gold >= 30 else (54.0 if init_gold >= 20 else 40.0)
+        turn_budget_s = 50.0 if init_gold >= 25 else 38.0
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
 
         # Rescue items and bags sitting in Storage before shopping (capped at 9s to preserve reroll budget).
@@ -1103,6 +1103,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         self._tracker is not None
                         and sc > -15.0
                         and "craft_1step" not in reason
+                        and "stamina_cap" not in reason
                     ):
                         chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)

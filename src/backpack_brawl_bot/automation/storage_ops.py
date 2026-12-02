@@ -705,9 +705,13 @@ class StorageOpsMixin:
                 time.sleep(1.2)
                 post_fight = self._controller.screencap()
                 p_screen, _ = self._recognizer.classify_screen(post_fight)
-                if p_screen == ScreenState.POPUP or (
-                    p_screen == ScreenState.SHOP
-                    and self._recognizer.parse_hud_int(post_fight, "gold") is None
+                if (
+                    p_screen == ScreenState.POPUP
+                    or _is_dimmed_modal_open(post_fight)
+                    or (
+                        p_screen == ScreenState.SHOP
+                        and self._recognizer.parse_hud_int(post_fight, "gold") is None
+                    )
                 ):
                     self._handle_post_fight_popup(post_fight, executed_ops)
         return last_frame, current_state, prefight_storage_blobs
