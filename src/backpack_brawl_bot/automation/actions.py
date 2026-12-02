@@ -206,6 +206,7 @@ def _find_storage_item_blobs(
             (h_ch <= 22)
             | (h_ch >= 165)
             | (s_ch <= 55)
+            | ((h_ch >= 23) & (h_ch <= 85) & (s_ch <= 120) & (v_ch <= 88))
             | ((h_ch >= 38) & (h_ch <= 85))
         )
     ).astype(np.uint8) * 255
@@ -1309,11 +1310,15 @@ class BackpackShopTurnAction(CustomAction):
         executed_ops: list[dict[str, Any]],
         reason_label: str,
         preferred_cell: Coord | None = None,
+        empty_cells: list[Coord] | None = None,
+        already_scanned: set[Coord] | None = None,
+        max_inspect: int = 5,
     ) -> tuple[bool, Any]:
-        """Inspect up to 3 visually occupied board cells via tooltip and sell weak junk/common filler.
+        """Inspect occupied board cells via tooltip and sell weak junk/common filler.
 
-        Always verifies live tooltip OCR before dragging so stale tracker coordinates can never
-        pick up an empty bag or sell Shields, Armor, or Epic/Legendary/Mythic/Unique gear.
+        Prioritizes cells orthogonally adjacent to existing empty cells so selling clutter
+        (Snowballs, Rocks, Skulls, Apples, Cacti) carves contiguous 2x2 / 1x3 pockets for
+        Epic/Mythic weapons & armor. Always verifies live tooltip OCR before dragging.
         """
         if last_frame is None or self._settle_delay_s <= 0 or not occupied:
             return False, last_frame
@@ -1329,18 +1334,38 @@ class BackpackShopTurnAction(CustomAction):
                 else:
                     tracked_occ.add(ti.origin)
 
-        # Prefer caller-nominated weak cell first, then outer untracked cells (outside Champion's Bag).
-        untracked = sorted(
-            occupied - tracked_occ,
-            key=lambda c: (1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0, c.row, c.col),
+        empty_set = set(empty_cells or [])
+        scanned = already_scanned if already_scanned is not None else set()
+
+        def _adj_empty(c: Coord) -> int:
+            return sum(
+                1
+                for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if Coord(row=c.row + dr, col=c.col + dc) in empty_set
+            )
+
+        # Scan all occupied cells not yet inspected this turn (preferring cells adjacent to empty
+        # pockets, untracked boon spawns like Snowballs/Rocks, outside Champion's Bag, bottom rows first).
+        pool = sorted(
+            [c for c in occupied if c not in scanned],
+            key=lambda c: (
+                -_adj_empty(c),
+                0 if c not in tracked_occ else 1,
+                1 if (c.row in (2, 3) and c.col in (4, 5, 6)) else 0,
+                -c.row,
+                c.col,
+            ),
         )
         sampled: list[Coord] = []
-        if preferred_cell is not None and preferred_cell in occupied:
+        if preferred_cell is not None and preferred_cell in occupied and preferred_cell not in scanned:
             sampled.append(preferred_cell)
-        for cell in untracked:
-            if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= 2 for s in sampled):
+        for cell in pool:
+            if cell in sampled:
+                continue
+            min_dist = 1 if _adj_empty(cell) > 0 else 2
+            if all(abs(cell.row - s.row) + abs(cell.col - s.col) >= min_dist for s in sampled):
                 sampled.append(cell)
-                if len(sampled) >= 3:
+                if len(sampled) >= max_inspect:
                     break
 
         _PROTECTED_WORDS = (
@@ -1371,6 +1396,8 @@ class BackpackShopTurnAction(CustomAction):
             "quiver",
         )
         _JUNK_BOARD_WORDS = (
+            "snowball",
+            "coconut",
             "rat",
             "sausage",
             "rock",
@@ -1390,6 +1417,14 @@ class BackpackShopTurnAction(CustomAction):
             "leaf",
             "feather",
             "jellybeans",
+            "bone",
+            "slime",
+            "mushroom",
+            "flower",
+            "herb",
+            "petal",
+            "seed",
+            "branch",
         )
         # Safe empty left wood margin (outside all shop/board tooltips & Craft Recipe icons).
         dismiss_xy = (
@@ -1397,11 +1432,12 @@ class BackpackShopTurnAction(CustomAction):
             int(cal.resolution.height * 0.22),
         )
         sell_x, sell_y = _sell_drop_xy(cal)
-        scan_deadline = time.monotonic() + 4.5
+        scan_deadline = time.monotonic() + 5.5
 
         for cell in sampled:
             if time.monotonic() >= scan_deadline:
                 break
+            scanned.add(cell)
             cx, cy = _cell_center(cal, cell)
             self._controller.click(cx, cy)
             time.sleep(0.15)
@@ -1425,7 +1461,7 @@ class BackpackShopTurnAction(CustomAction):
                 round_num >= 9
                 and any(
                     w in low_name
-                    for w in ("wooden sword", "dagger", "cactus", "whetstone", "treasure chest")
+                    for w in ("wooden sword", "dagger", "cactus", "whetstone", "treasure chest", "tusk")
                 )
             )
             is_sellable_tier = tip.rarity.lower() == "common" or (
@@ -1457,8 +1493,10 @@ class BackpackShopTurnAction(CustomAction):
                     )
                 )
                 if after_occ_cnt < before_occ_cnt:
+                    scanned.discard(cell)
                     return True, after_frame
             else:
+                scanned.discard(cell)
                 return True, after_frame
         return False, last_frame
 
@@ -2398,6 +2436,7 @@ class BackpackShopTurnAction(CustomAction):
         bought_names: list[str] = []
         tried_slots: set[int] = set()
         slot_tooltips: dict[int, ItemTooltip | None] = {}
+        scanned_board_cells: set[Coord] = set()
 
         # Dismiss dimmed modals (e.g. Craft Recipe) & close expanded Storage drawer at start of turn.
         if last_frame is not None and _is_dimmed_modal_open(last_frame):
@@ -3249,7 +3288,7 @@ class BackpackShopTurnAction(CustomAction):
                                         )
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
-                    sell_weak_cap = 4 if gold >= 20 else (3 if gold >= 10 else 2)
+                    sell_weak_cap = 6 if gold >= 30 else (4 if gold >= 20 else (3 if gold >= 10 else 2))
                     if (
                         ENOCH_ENABLE_SELL_WEAK
                         and round_num >= 3
@@ -3314,28 +3353,54 @@ class BackpackShopTurnAction(CustomAction):
                                     or (
                                         fit_targets is not None
                                         and not fit_targets
-                                        and len(empty_cells) <= 6
+                                        and len(empty_cells) <= 8
                                     )
                                 )
-                                and time.monotonic() < turn_deadline - 12.0
+                                and time.monotonic() < turn_deadline - 10.0
                             ):
-                                sold_vis, last_frame = self._sell_untracked_weak_board_cell(
-                                    last_frame,
-                                    cal,
-                                    occupied,
-                                    round_num=round_num,
-                                    offer_rarity=offer_rarity,
-                                    executed_ops=executed_ops,
-                                    reason_label=f"make_room_for:{resolved_id}",
-                                    preferred_cell=(
-                                        victim.origin
-                                        if victim is not None and victim.origin in occupied
-                                        else None
-                                    ),
-                                )
-                                if sold_vis:
+                                max_carves = 2 if gold >= 20 else 1
+                                for carve_i in range(max_carves):
+                                    if (sells - storage_sells) >= sell_weak_cap or time.monotonic() >= turn_deadline - 10.0:
+                                        break
+                                    sold_vis, last_frame = self._sell_untracked_weak_board_cell(
+                                        last_frame,
+                                        cal,
+                                        occupied,
+                                        round_num=round_num,
+                                        offer_rarity=offer_rarity,
+                                        executed_ops=executed_ops,
+                                        reason_label=f"make_room_for:{resolved_id}",
+                                        preferred_cell=(
+                                            victim.origin
+                                            if carve_i == 0
+                                            and victim is not None
+                                            and victim.origin in occupied
+                                            else None
+                                        ),
+                                        empty_cells=empty_cells,
+                                        already_scanned=scanned_board_cells,
+                                    )
+                                    if not sold_vis:
+                                        break
                                     sells += 1
                                     sold_room = True
+                                    # Refresh occupied/empty/fit_targets immediately so a 2nd carve targets
+                                    # cells adjacent to the newly opened space (carving 2x2 / 1x3 pockets).
+                                    if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells"):
+                                        occupied = self._recognizer.detect_occupied_cells(
+                                            last_frame, current_state.grid.unlocked_mask
+                                        )
+                                        empty_cells = _find_empty_unlocked_cells(
+                                            current_state.grid.unlocked_mask, occupied
+                                        )
+                                        if cat_item is not None:
+                                            fit_targets = self._find_fitting_targets_for_item(
+                                                cal, current_state.grid.unlocked_mask, empty_cells, cat_item
+                                            )
+                                            if fit_targets:
+                                                break
+                                        elif len(empty_cells) >= 2:
+                                            break
 
                             if sold_room:
                                 if last_frame is not None:

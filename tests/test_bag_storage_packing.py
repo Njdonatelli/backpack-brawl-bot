@@ -472,3 +472,15 @@ def test_dimmed_modal_detector_distinguishes_recipe_overlay_from_normal_shop() -
 
     blank_frame = np.zeros((1600, 720, 3), dtype=np.uint8)
     assert _is_dimmed_modal_open(blank_frame) is False
+
+
+def test_storage_detector_catches_olive_green_1x2_stamina_sack() -> None:
+    cal = _make_cal().scale_to(1600, 720)
+    frame = np.full((1600, 720, 3), (24, 22, 20), dtype=np.uint8)
+    # Dark olive-green 1x2 Stamina Sack (BGR=(45, 72, 68) -> H~26, S~96, V~72)
+    frame[1440:1515, 380:530] = (45, 72, 68)
+    blobs = _find_storage_item_blobs(frame, cal)
+    assert len(blobs) == 1
+    assert blobs[0]["is_likely_bag"] is True
+    assert blobs[0]["est_width_cells"] == 1
+    assert blobs[0]["est_height_cells"] == 2
