@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.18] - 2026-12-02
+
+### Fixed
+- Set `saw_battle_this_round = True` on `POST_BATTLE`, post-battle `Fight statistics` overlays (`is_pb_overlay`), and `ocr_tap:Next fight` in `runner.py` so fast battles that finish without landing on a `ScreenState.BATTLE` poll still reset `round_start_ts` and `consecutive_shop_turns` cleanly on the next `SHOP` turn (fixing false `watchdog_m1_r11.jpg` at `192.5s`).
+
 ## [0.9.17] - 2026-12-02
 
 ### Fixed

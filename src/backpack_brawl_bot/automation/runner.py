@@ -1243,6 +1243,7 @@ class BotRunner:
                     if btn is not None:
                         ctrl.click(*btn)
                         gestures += 1
+                    saw_battle_this_round = True
                     idle_polls = 0
                     self._append_jsonl(
                         log_path,
@@ -1355,6 +1356,7 @@ class BotRunner:
                                 prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
                             )
                             assessed_battle_this_round = True
+                            saw_battle_this_round = True
                             gestures += log_g
                             if assessment is not None:
                                 last_battle_summary = assessment.summary_line
@@ -1384,6 +1386,8 @@ class BotRunner:
                         hero=hero,
                         allow_extra_heart=(not used_extra_heart_this_battle),
                     )
+                    if act.lower().startswith("ocr_tap:next fight"):
+                        saw_battle_this_round = True
                     if act.startswith("extra_heart:"):
                         gestures += 1
                         idle_polls = 0
