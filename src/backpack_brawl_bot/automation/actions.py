@@ -582,8 +582,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             cur_round_pre = current_state.round_num or 1
             if (
                 cur_round_pre >= 9
-                and init_gold >= 25
-                and (len(init_empty) <= 3 or not _has_contiguous_pocket(init_empty, 2, 2))
+                and init_gold >= 20
+                and (len(init_empty) <= 5 or not _has_contiguous_pocket(init_empty, 2, 2))
                 and time.monotonic() < turn_deadline - 16.0
             ):
                 purge_dl = min(turn_deadline - 14.0, time.monotonic() + 5.5)
@@ -927,90 +927,129 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         )
                     if o.item_id is None and tip is not None and not tip.is_bag:
                         chk_id = self._resolve_catalog_item_id(None, tip.name)
-                        if chk_id not in self._catalog.items and tip.category != "weapon" and not any(
-                            k in tip.name.lower()
-                            for k in (
-                                "scythe",
-                                "sickle",
-                                "sword",
-                                "dagger",
-                                "axe",
-                                "bow",
-                                "staff",
-                                "wand",
-                                "spear",
-                                "lance",
-                                "halberd",
-                                "hammer",
-                                "mace",
-                                "flail",
-                                "blade",
-                                "claymore",
-                                "katana",
-                                "broom",
-                                "reaper",
-                                "cleaver",
-                                "excalibur",
-                                "twinblade",
-                                "twinmaw",
-                                "rhongomiant",
-                                "ripper",
-                                "razor",
-                                "sigil",
-                                "tusk",
-                                "thornwall",
-                                "scalemail",
-                                "platemail",
-                                "cactrio",
-                                "present",
-                                "eggnog",
-                                "snowman",
-                                "boulder",
-                                "snowball",
-                                "aegis",
-                                "bloodletter",
-                                "abraxas",
-                                "kit",
-                                "pumpkin",
-                                "lantern",
-                                "skull",
-                                "soul",
-                                "bat",
-                                "cat",
-                                "shield",
-                                "buckler",
-                                "armor",
-                                "chainmail",
-                                "plate",
-                                "helm",
-                                "boots",
-                                "gloves",
-                                "gauntlet",
-                                "ring",
-                                "amulet",
-                                "ruby",
-                                "emerald",
-                                "topaz",
-                                "sapphire",
-                                "amethyst",
-                                "whetstone",
-                                "iron",
-                                "steel",
-                                "bar",
-                                "cactus",
-                                "spiked",
-                                "knight",
-                                "hero",
-                                "champion",
-                                "herb",
-                                "potion",
-                                "clover",
-                                "banana",
-                                "apple",
-                                "bag",
-                                "pack",
-                                "belt",
-                                "pouch",
+                        t_name = tip.name.strip()
+                        t_low = t_name.lower()
+                        _ui_noise = (
+                            "inventory",
+                            "ventor",
+                            "banish",
+                            "storage",
+                            "shop",
+                            "gains +",
+                            "reduce ",
+                            "cooldown",
+                            "accuracy",
+                            "damage",
+                            "stamina",
+                        )
+                        alpha_cnt = sum(1 for ch in t_name if ch.isalpha())
+                        is_clean_title = (
+                            len(t_name) >= 4
+                            and alpha_cnt >= max(3, int(len(t_name) * 0.65))
+                            and not any(nw in t_low for nw in _ui_noise)
+                            and not t_name.isupper()
+                        )
+                        is_high_rar_title = is_clean_title and tip.rarity.lower() in (
+                            "rare",
+                            "epic",
+                            "legendary",
+                            "mythic",
+                        )
+                        if (
+                            chk_id not in self._catalog.items
+                            and tip.category not in ("weapon", "armor")
+                            and not is_high_rar_title
+                            and not any(
+                                k in t_low
+                                for k in (
+                                    "scythe",
+                                    "sickle",
+                                    "sword",
+                                    "dagger",
+                                    "axe",
+                                    "bow",
+                                    "staff",
+                                    "wand",
+                                    "spear",
+                                    "lance",
+                                    "halberd",
+                                    "hammer",
+                                    "mace",
+                                    "flail",
+                                    "blade",
+                                    "claymore",
+                                    "katana",
+                                    "broom",
+                                    "reaper",
+                                    "cleaver",
+                                    "excalibur",
+                                    "twinblade",
+                                    "twinmaw",
+                                    "rhongomiant",
+                                    "ripper",
+                                    "razor",
+                                    "sigil",
+                                    "tusk",
+                                    "thornwall",
+                                    "scalemail",
+                                    "platemail",
+                                    "cactrio",
+                                    "present",
+                                    "eggnog",
+                                    "snowman",
+                                    "boulder",
+                                    "snowball",
+                                    "aegis",
+                                    "bloodletter",
+                                    "abraxas",
+                                    "kit",
+                                    "pumpkin",
+                                    "lantern",
+                                    "skull",
+                                    "soul",
+                                    "bat",
+                                    "cat",
+                                    "shield",
+                                    "buckler",
+                                    "armor",
+                                    "chainmail",
+                                    "plate",
+                                    "helm",
+                                    "boots",
+                                    "gloves",
+                                    "gauntlet",
+                                    "ring",
+                                    "amulet",
+                                    "ruby",
+                                    "emerald",
+                                    "topaz",
+                                    "sapphire",
+                                    "amethyst",
+                                    "whetstone",
+                                    "iron",
+                                    "steel",
+                                    "bar",
+                                    "cactus",
+                                    "spiked",
+                                    "knight",
+                                    "hero",
+                                    "champion",
+                                    "herb",
+                                    "potion",
+                                    "clover",
+                                    "banana",
+                                    "apple",
+                                    "bag",
+                                    "pack",
+                                    "belt",
+                                    "pouch",
+                                    "crown",
+                                    "rune",
+                                    "essence",
+                                    "cloak",
+                                    "collar",
+                                    "clipper",
+                                )
                             )
                         ):
                             continue
@@ -1106,16 +1145,36 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 "travelers_hat": 1,
                                 "lucky_clover": 2,
                             }
+                            _permanent_caps = {
+                                "wooden_sword",
+                                "training_blade",
+                                "leather_boots",
+                                "steadfast_boots",
+                                "skull_cap",
+                                "berserker_helmet",
+                                "leather_cloak",
+                                "tusk",
+                                "torch",
+                                "broom",
+                                "shovel",
+                                "rock",
+                                "travelers_hat",
+                                "weathered_skull",
+                                "sausage",
+                                "nightshade",
+                            }
                             chk_lbl_r = (tip.name if tip is not None else None) or o.item_id or ""
                             chk_res_r = self._resolve_catalog_item_id(o.item_id, chk_lbl_r)
                             if chk_res_r in _ronan_caps:
-                                _rcnt = max(
-                                    sum(
-                                        1
-                                        for ti in self._tracker.placed_items
-                                        if ti.item_id == chk_res_r
-                                    ),
-                                    self._match_buy_counts.get(chk_res_r, 0),
+                                _live_cnt = sum(
+                                    1
+                                    for ti in self._tracker.placed_items
+                                    if ti.item_id == chk_res_r
+                                )
+                                _rcnt = (
+                                    max(_live_cnt, self._match_buy_counts.get(chk_res_r, 0))
+                                    if chk_res_r in _permanent_caps
+                                    else _live_cnt
                                 )
                                 if _rcnt >= _ronan_caps[chk_res_r]:
                                     continue
@@ -1168,6 +1227,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             bag_priority_until_round=min(10, opt_bag_round),
                             max_stamina_ratio=opt_stam_ratio,
                             stamina_overdraft_penalty=opt_stam_pen,
+                            gold=gold,
                         )
                     if (
                         self._tracker is not None

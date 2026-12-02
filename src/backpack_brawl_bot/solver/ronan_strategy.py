@@ -75,6 +75,9 @@ _TIER_S = (
     "indomitable snowman",
     "banana",
     "clover",
+    "cleansing crown",
+    "speed essence",
+    "rune of r'lyeh",
     "unique",
 )
 
@@ -100,6 +103,11 @@ _TIER_A = (
     "lance",
     "hammer",
     "mace",
+    "crown",
+    "burning water",
+    "vampiric gloves",
+    "ethereal cloak",
+    "spiked collar",
 )
 
 _AVOID_ALWAYS = (
@@ -158,7 +166,6 @@ _JUNK_ITEMS = (
     "donut",
     "golden egg",
     "present",
-    "frost emblem",
     "flytrap",
     "mars flytrap",
     "nightshade",
@@ -168,10 +175,6 @@ _JUNK_ITEMS = (
     "feather",
     "weathered skull",
     "spice",
-    "emerald scarab",
-    "scarab",
-    "amethyst pendant",
-    "ethereal cloak",
     "leather cloak",
     "creepy doll",
     "bronze bar",
@@ -244,6 +247,7 @@ def score_ronan_offer(
     bag_priority_until_round: int = 8,
     max_stamina_ratio: float = 1.25,
     stamina_overdraft_penalty: float = 8.0,
+    gold: int = 12,
 ) -> tuple[float, str]:
     """Score a shop offer for Ronan using bag/stamina guards, wiki synergy, and craft paths."""
     label = (tooltip.name if tooltip is not None else None) or item_id or "unknown"
@@ -600,7 +604,20 @@ def score_ronan_offer(
                 score += cpath.score_delta
                 reasons.append(cpath.reason)
 
-    net = score - float(cost) * 0.9
+    if (
+        gold >= 20
+        and round_num >= 8
+        and not is_bag
+        and not is_off_class
+        and not is_junk
+        and empty_cells >= 2
+        and rarity in ("rare", "epic", "legendary", "mythic")
+    ):
+        score += 6.0
+        reasons.append("rich_spend_upgrade(+6)")
+
+    cost_weight = 0.35 if gold >= 24 else (0.55 if (gold >= 16 or round_num >= 10) else 0.9)
+    net = score - float(cost) * cost_weight
     return net, f"{label} ({cost}g): " + (", ".join(reasons) if reasons else "base")
 
 

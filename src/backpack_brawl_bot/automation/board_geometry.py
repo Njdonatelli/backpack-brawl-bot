@@ -45,12 +45,16 @@ _RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
 # where catalog JSON defaulted to 1x2 or lacked an entry (e.g., Platemail).
 _LIVE_FOOTPRINT_OVERRIDES: dict[str, tuple[int, int]] = {
     "berserker_helmet": (2, 2),
+    "bolstered_helmet": (2, 2),
     "skull_cap": (2, 2),
     "leather_boots": (2, 2),
     "steadfast_boots": (2, 2),
     "jagged_blade": (1, 3),
     "hooked_blade": (1, 3),
-    "wing_clipper": (1, 3),
+    "iron_sword": (1, 3),
+    "fine_sword": (1, 3),
+    "knight_s_razor": (1, 3),
+    "wing_clipper": (2, 1),
     "champion_s_ripper": (1, 4),
     "platemail": (2, 3),
     "plate_armor": (2, 3),

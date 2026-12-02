@@ -717,3 +717,51 @@ def test_sell_visual_weak_never_sells_unrecognized_ocr_fragment() -> None:
     assert sold is False
     assert ops == []
     ctrl.drag.assert_not_called()
+
+
+def test_ronan_rich_gold_scores_mythic_cleansing_crown_and_speed_essence_strongly() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    crown = ItemTooltip(
+        name="Cleansing Crown",
+        category="accessory",
+        rarity="mythic",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc_crown, reason_crown = score_ronan_offer(
+        crown,
+        "cleansing_crown",
+        cost=15,
+        on_sale=False,
+        round_num=14,
+        unlocked_cells=45,
+        weapons_count=3,
+        empty_cells=5,
+        gold=40,
+    )
+    assert sc_crown >= 25.0, f"Expected Cleansing Crown strong buy at 40g, got {sc_crown} ({reason_crown})"
+    assert "rich_spend_upgrade" in reason_crown
+
+    spd = ItemTooltip(
+        name="Speed Essence",
+        category="accessory",
+        rarity="epic",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=False,
+    )
+    sc_spd, _ = score_ronan_offer(
+        spd,
+        "speed_essence",
+        cost=8,
+        on_sale=False,
+        round_num=12,
+        unlocked_cells=42,
+        weapons_count=3,
+        empty_cells=6,
+        gold=30,
+    )
+    assert sc_spd >= 20.0

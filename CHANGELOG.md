@@ -13,6 +13,14 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.3] - 2026-12-02
+
+### Fixed
+- Eliminated late-game gold hoarding (`88g` unspent / `-73g` board value deficit in `v0.9.2` M2): scaled `score_ronan_offer` cost drag cleanly when rich (`0.35x` at `>=24g`, `0.55x` at `>=16g`/`R10+`) and added `+6` `rich_spend_upgrade` bonus for Rare+ non-junk offers.
+- Replaced the narrow 70-word shop tooltip drop filter in `actions.py` with an OCR-noise guard so high-tier Mythic/Legendary/Epic items (`Cleansing Crown`, `Speed Essence`, `Rune of R'lyeh`, `Burning Water`, `Ethereal Cloak`) are no longer silently discarded.
+- Changed craftable/upgradeable items in `_ronan_caps` (`wooden_buckler`, `fanged_axe`, `jagged_blade`, `leather_armor`, `banana`, `lucky_clover`) to check live `placed_items` count instead of permanent cumulative match buy counts so crafted-away pieces never lock out upgrades.
+- Updated `_LIVE_FOOTPRINT_OVERRIDES` (`wing_clipper` `2x1`, added `bolstered_helmet` `2x2` and `iron_sword`/`fine_sword`/`knight_s_razor` `1x3`) and lowered `late_rich_board_purge` trigger to `>=20g` / `<=5` empty cells.
+
 ## [0.9.2] - 2026-12-02
 
 ### Added
