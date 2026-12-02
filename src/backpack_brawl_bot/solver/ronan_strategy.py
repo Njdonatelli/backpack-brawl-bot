@@ -460,10 +460,33 @@ def score_ronan_offer(
     elif (
         round_num >= 3
         and not is_off_class
-        and (category == "armor" or any(k in low for k in ("plate", "chainmail", "armor")))
+        and (category == "armor" or any(k in low for k in ("plate", "chainmail", "scalemail", "armor", "helmet")))
+        and "armor kit" not in low
     ):
-        score += 6.0
-        reasons.append("ronan_armor(+6)")
+        has_chest_armor = bool(
+            board_item_ids
+            and any(
+                any(ak in bid.lower() for ak in ("armor", "platemail", "scalemail", "chainmail", "thornwall"))
+                and "armor_kit" not in bid.lower()
+                for bid in board_item_ids
+            )
+        )
+        armor_bonus = 16.0 if (round_num >= 5 and not has_chest_armor) else 10.0
+        score += armor_bonus
+        reasons.append(f"ronan_armor(+{armor_bonus:.0f})")
+
+    if "armor kit" in low and board_item_ids is not None:
+        has_armor_kit_partner = any(
+            any(
+                pk in bid.lower()
+                for pk in ("armor", "platemail", "scalemail", "chainmail", "thornwall", "skull_cap", "leather_belt")
+            )
+            and "armor_kit" not in bid.lower()
+            for bid in board_item_ids
+        )
+        if not has_armor_kit_partner:
+            score -= 12.0
+            reasons.append("orphan_armor_kit(-12)")
 
     if (
         weapons_count >= 1

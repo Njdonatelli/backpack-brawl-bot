@@ -406,6 +406,31 @@ class ShopOpsMixin:
                     )
                 )
                 if after_occ_cnt < before_occ_cnt:
+                    # Keep tracker synced so sold starter weapons/clutter stop inflating weapons_count!
+                    if self._tracker is not None:
+                        sold_inst = next(
+                            (
+                                ti
+                                for ti in self._tracker.placed_items
+                                if cell in ti.occupied_cells(self._catalog)
+                            ),
+                            None,
+                        )
+                        if sold_inst is None and low_name:
+                            sold_id = low_name.replace(" ", "_").replace("'", "_")
+                            sold_inst = next(
+                                (
+                                    ti
+                                    for ti in self._tracker.placed_items
+                                    if ti.item_id == sold_id
+                                    or (ti.display_name or "").lower() == low_name
+                                ),
+                                None,
+                            )
+                        if sold_inst is not None:
+                            self._tracker.record_sell(
+                                instance_id=sold_inst.instance_id, catalog=self._catalog
+                            )
                     scanned.discard(cell)
                     return True, after_frame
             else:

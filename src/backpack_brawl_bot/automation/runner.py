@@ -295,11 +295,11 @@ def _handle_unknown_screen(
         )
     )
 
-    # 1. Loading / Connecting — auto force-stop & cold-relaunch if "Stuck loading?" or hung >= 8 polls
+    # 1. Loading / Connecting — auto force-stop & cold-relaunch if "Stuck loading?" or hung >= 18 polls (~36s)
     if ("loading" in joined or "connecting" in joined) and not any(
         kw in joined for kw in ("get from cloud", "continue", "play", "claim")
     ):
-        if "stuck loading" in joined or idle_polls >= 8:
+        if "stuck loading" in joined or idle_polls >= 18:
             if hasattr(ctrl, "stop_app"):
                 ctrl.stop_app("com.rapidfiregames.backpackbrawl")
                 time.sleep(1.0)

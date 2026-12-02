@@ -1388,6 +1388,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                             break
 
                             if sold_room:
+                                if self._tracker is not None:
+                                    current_state = self._tracker.to_game_state(
+                                        screen=current_state.screen,
+                                        shop_offers=current_state.shop_offers,
+                                    )
+                                    weapons_bought = self._tracker.stamina_weapon_count(
+                                        self._catalog
+                                    )
                                 if last_frame is not None:
                                     last_frame = self._controller.screencap()
                                     if hasattr(self._recognizer, "detect_occupied_cells"):
