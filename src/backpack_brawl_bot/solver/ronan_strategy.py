@@ -307,10 +307,6 @@ def score_ronan_offer(
     if has_craft:
         score += 10.0
         reasons.append("craft(+10)")
-    # RareCroqs R1-R2 Double Broom -> Shovel opening (blind wins early + prints econ).
-    if round_num <= 2 and "broom" in low:
-        score += 6.0
-        reasons.append("early_broom_shovel(+6)")
     # Health potions trigger too late behind Ronan's heavy Armor wall.
     if any(k in low for k in ("health potion", "healing potion")):
         score -= 6.0
@@ -319,13 +315,30 @@ def score_ronan_offer(
     if round_num >= 10 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
         score -= 12.0
         reasons.append("late_econ_trap(-12)")
-    # Avoid low-tier stamina-hog starter weapons past R6.
-    if round_num >= 6 and any(k in low for k in ("training blade", "wooden sword", "wooden club")):
+    # Avoid low-tier stamina-hog starter weapons past R6 (and common Dagger past R8).
+    if round_num >= 6 and any(k in low for k in ("training blade", "wooden sword", "wooden club", "broom")):
         score -= 20.0
         reasons.append("late_starter_weapon(-20)")
+    if round_num >= 8 and rarity == "common" and "dagger" in low:
+        score -= 14.0
+        reasons.append("late_common_dagger(-14)")
 
-    # Stamina guardrail: prioritize 2 real stamina weapons first; boost Epic/Legendary/Mythic carry weapons.
-    weapon_cap = 2 if round_num <= 4 else 3
+    # Stamina-sustain-aware weapon cap: max 2 stamina weapons without Banana/sustain,
+    # 3 with >=1 sustain item, 4 with >=2 sustain items (prevents 20+ OoS lockups).
+    sustain_count = (
+        sum(
+            1
+            for bid in board_item_ids
+            if any(
+                sk in bid.lower()
+                for sk in ("banana", "stamina", "tenacity", "wrath_potion", "eggnog", "heavenly_skull")
+            )
+        )
+        if board_item_ids is not None
+        else 0
+    )
+    weapon_cap = 2 if (round_num <= 4 or (board_item_ids is not None and sustain_count == 0)) else (3 if sustain_count <= 1 else 4)
+    carry_cap = 3 if sustain_count <= 1 else 4
     is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
     is_carry_weapon = (
         category == "weapon"
@@ -336,7 +349,10 @@ def score_ronan_offer(
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
-    elif (is_stamina_weapon or is_carry_weapon) and is_high_tier and weapons_count < 4:
+    elif is_carry_weapon and weapons_count < carry_cap:
+        score += 20.0
+        reasons.append("high_tier_weapon(+20)")
+    elif is_stamina_weapon and is_high_tier and weapons_count < weapon_cap:
         score += 20.0
         reasons.append("high_tier_weapon(+20)")
     elif is_stamina_weapon and weapons_count < weapon_cap and round_num >= 4:
@@ -347,13 +363,13 @@ def score_ronan_offer(
         reasons.append("free_dps_weapon(+10)")
     elif category == "weapon" and stamina_cost > 0:
         if weapons_count >= weapon_cap:
-            score -= 12.0
-            reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-12)")
+            score -= 16.0
+            reasons.append(f"stamina_cap({weapons_count}/{weapon_cap},-16)")
     elif not is_bag and stamina_cost == 0.0 and weapons_count >= 2:
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
 
-    if is_carry_weapon and round_num >= 6 and weapons_count < 4:
+    if is_carry_weapon and round_num >= 6 and weapons_count < carry_cap:
         score += 10.0
         reasons.append("late_carry_weapon(+10)")
 
@@ -391,7 +407,11 @@ def score_ronan_offer(
             )
         )
     ):
-        stam_boost = 12.0 if ("banana" in low and weapons_count >= 2) else (8.0 if weapons_count >= 2 else 6.0)
+        stam_boost = (
+            18.0
+            if (weapons_count >= 2 and sustain_count < 2)
+            else (12.0 if ("banana" in low and weapons_count >= 2) else 8.0)
+        )
         score += stam_boost
         reasons.append(f"stamina_sustain(+{stam_boost:.0f})")
 
