@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.11] - 2026-12-02
+
+### Fixed
+- Locked Game Boy Live Thought Feed PWA (`api/live_feed.py`) to exact `100dvh` full-viewport flex layout so the entire DMG shell + speaker grille fit cleanly on mobile screens with only the inner LCD thought feed scrolling.
+- Compacted mobile chrome into single rows (1-row top bar, 4-column single-row KPI strip, 5-button single-row filter bar), fixed stretched tag badge width inside thought rows (`.row-head` flex layout), populated `BOARD` KPI from `unlocked_cells` (`39C`), and bumped Service Worker cache to `bbb-gb-pwa-v2`.
+
 ## [0.9.10] - 2026-12-02
 
 ### Fixed
