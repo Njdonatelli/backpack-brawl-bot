@@ -1,10 +1,13 @@
-"""Zero-dependency stdlib ThreadingHTTPServer + SSE live thought feed for PC and mobile."""
+"""Zero-dependency stdlib ThreadingHTTPServer + SSE live thought feed (Game Boy PWA)."""
 
 from __future__ import annotations
 
+import functools
 import json
 import socket
+import struct
 import time
+import zlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,131 +21,326 @@ from backpack_brawl_bot.automation.thought_feed import (
     resolve_live_feed_path,
 )
 
+# 16x16 pixel-art Game Boy DMG-01 icon palette & sprite (upscaled crisp nearest-neighbor).
+_ICON_PALETTE: dict[str, tuple[int, int, int, int]] = {
+    ".": (15, 56, 15, 255),      # #0F380F deep DMG ink background
+    "B": (20, 24, 20, 255),      # #141814 shell outline
+    "S": (196, 194, 184, 255),   # #C4C2B8 DMG shell gray
+    "H": (222, 220, 212, 255),   # #DEDCD4 shell highlight
+    "Z": (84, 88, 99, 255),      # #545863 screen bezel
+    "L": (155, 188, 15, 255),    # #9BBC0F LCD bright green
+    "G": (139, 172, 15, 255),    # #8BAC0F LCD mid green
+    "D": (48, 98, 48, 255),      # #306230 LCD dark green
+    "R": (229, 57, 53, 255),     # #E53935 battery LED red
+    "A": (154, 34, 87, 255),     # #9A2257 A/B button magenta
+    "K": (42, 42, 46, 255),      # #2A2A2E D-pad charcoal
+}
+
+_ICON_GRID: tuple[str, ...] = (
+    "................",
+    "..BBBBBBBBBBBB..",
+    ".BHHHHHHHHHHHSB.",
+    ".BHZZZZZZZZZZSB.",
+    ".BHZRLGLLGLZZSB.",
+    ".BHZLLDDDDLZZSB.",
+    ".BHZLLDLDLLZZSB.",
+    ".BHZLLGGGGZZZSB.",
+    ".BHZZZZZZZZZZSB.",
+    ".BHSSSSSSSSSSSB.",
+    ".BHSSKSSSSSSASB.",
+    ".BHSKKKSSSASSSB.",
+    ".BHSSKSSSSSSSSB.",
+    ".BHSSSSDDSSSB...",
+    "..BBBBBBBBBB....",
+    "................",
+)
+
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+
+@functools.lru_cache(maxsize=4)
+def build_gameboy_icon_png(size: int = 192) -> bytes:
+    """Render a crisp nearest-neighbor PNG Game Boy icon using Python stdlib only."""
+    grid_n = len(_ICON_GRID)
+    raw = bytearray()
+    for y in range(size):
+        raw.append(0)  # PNG filter type 0 (None)
+        gy = min(grid_n - 1, (y * grid_n) // size)
+        row_str = _ICON_GRID[gy]
+        for x in range(size):
+            gx = min(grid_n - 1, (x * grid_n) // size)
+            r, g, b, a = _ICON_PALETTE[row_str[gx]]
+            raw.extend((r, g, b, a))
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw), level=9)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", idat)
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+MANIFEST_JSON = json.dumps(
+    {
+        "id": "/live",
+        "name": "BBB Live · Game Boy Feed",
+        "short_name": "BBB Live",
+        "description": "Real-time Game Boy style thought feed for Backpack Brawl Bot.",
+        "start_url": "/live",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "portrait",
+        "background_color": "#0F380F",
+        "theme_color": "#306230",
+        "icons": [
+            {
+                "src": "/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": "/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+        ],
+    },
+    indent=2,
+)
+
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v1";
+const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (url.pathname.startsWith("/events") || url.pathname.startsWith("/api/")) {
+    return;
+  }
+  event.respondWith(
+    fetch(event.request)
+      .then((resp) => {
+        if (resp && resp.status === 200 && event.request.method === "GET") {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request))
+  );
+});
+"""
+
 LIVE_FEED_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Backpack Brawl Bot · Live Thought Feed</title>
+<meta name="theme-color" content="#306230">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BBB Live">
+<title>BBB Live · Game Boy Thought Feed</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap">
 <style>
 :root{
-  --ink-50:#FAF9F7;--ink-100:#F2F0EC;--ink-200:#E4E1DB;--ink-300:#CFCBC2;--ink-400:#A8A399;
-  --ink-500:#7D7871;--ink-600:#5C5852;--ink-700:#423F3A;--ink-750:#37342F;--ink-800:#2B2926;
-  --ink-850:#1E1D1B;--ink-900:#1A1917;--ink-925:#141312;--ink-950:#0E0D0C;--ink-975:#10100F;
-  --sig-50:#FFF4EC;--sig-100:#FFE3D0;--sig-200:#FFC5A1;--sig-300:#FF9F6B;--sig-400:#F97A38;
-  --sig-500:#E85D10;--sig-600:#C44A08;--sig-700:#9A3B08;--sig-800:#712D08;--sig-900:#4A1E06;
-  --dt-bg:#141312;--dt-bg-sunk:#10100F;--dt-surface:#1E1D1B;
-  --dt-text:#FAF9F7;--dt-text-muted:#A8A399;--dt-text-faint:#7D7871;--dt-text-on-signal:#0E0D0C;
-  --dt-border:#2B2926;--dt-border-strong:#7D7871;--dt-border-strong-raised:#A8A399;
-  --dt-signal:#F97A38;--dt-signal-hover:#FF9F6B;--dt-signal-tint:#2A150A;--dt-signal-text:#FF9F6B;--dt-focus:#F97A38;
-  --dt-success:#4FBF85;--dt-success-tint:#0E2419;--dt-warning:#E8B93A;--dt-warning-tint:#2A2008;
-  --dt-danger:#F2726A;--dt-danger-tint:#2B100D;--dt-info:#6BA9EE;--dt-info-tint:#0E1A28;
-  --dt-elev-0-bg:#141312;--dt-elev-0-line:#2B2926;--dt-elev-0-shadow:none;
-  --dt-elev-1-bg:#1E1D1B;--dt-elev-1-line:#423F3A;--dt-elev-1-shadow:0 1px 2px rgba(0,0,0,.5);
-  --dt-elev-2-bg:#2B2926;--dt-elev-2-line:#423F3A;--dt-elev-2-shadow:0 2px 4px rgba(0,0,0,.5),0 4px 12px rgba(0,0,0,.45);
-  --sans:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --gb-shell:#C8C6BC;
+  --gb-shell-hi:#DFDDD5;
+  --gb-shell-lo:#8F8D84;
+  --gb-bezel:#585C68;
+  --gb-bezel-lo:#393C46;
+  --gb-stripe-a:#7D2558;
+  --gb-stripe-b:#2B3970;
+  --gb-accent:#9A2257;
+  --gb-accent-hi:#B82C6B;
+  --gb-accent-text:#FAF9F5;
+  --gb-led-on:#FF3B30;
+  --gb-led-off:#613333;
+  /* Authentic 4-shade DMG-01 LCD olive palette */
+  --lcd-0:#9BBC0F;
+  --lcd-1:#8BAC0F;
+  --lcd-2:#306230;
+  --lcd-3:#0F380F;
+  --lcd-grid:rgba(15,56,15,.07);
+  --pixel:"Press Start 2P",ui-monospace,monospace;
   --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
-  --dt-radius-xs:2px;--dt-radius-sm:4px;--dt-radius-md:6px;
-  --dt-ease:cubic-bezier(.2,0,0,1);--dt-fast:120ms;
-  color-scheme:dark;
-}
-:root[data-theme="light"]{
-  --dt-bg:#FAF9F7;--dt-bg-sunk:#F2F0EC;--dt-surface:#FFFFFF;
-  --dt-text:#1A1917;--dt-text-muted:#5C5852;--dt-text-faint:#7D7871;--dt-text-on-signal:#0E0D0C;
-  --dt-border:#E4E1DB;--dt-border-strong:#7D7871;--dt-border-strong-raised:#7D7871;
-  --dt-signal:#E85D10;--dt-signal-hover:#C44A08;--dt-signal-tint:#FFF4EC;--dt-signal-text:#9A3B08;--dt-focus:#E85D10;
-  --dt-success:#1F7A4D;--dt-success-tint:#E8F5EE;--dt-warning:#8A6100;--dt-warning-tint:#FFF6DD;
-  --dt-danger:#B42318;--dt-danger-tint:#FDECEA;--dt-info:#1E5FA8;--dt-info-tint:#E9F1FB;
-  --dt-elev-0-bg:#FAF9F7;--dt-elev-0-line:#E4E1DB;--dt-elev-0-shadow:none;
-  --dt-elev-1-bg:#FFFFFF;--dt-elev-1-line:#E4E1DB;--dt-elev-1-shadow:0 1px 2px rgba(14,13,12,.06);
-  --dt-elev-2-bg:#FFFFFF;--dt-elev-2-line:#E4E1DB;--dt-elev-2-shadow:0 2px 4px rgba(14,13,12,.06);
   color-scheme:light;
 }
+:root[data-theme="night"]{
+  --gb-shell:#26282E;
+  --gb-shell-hi:#383B44;
+  --gb-shell-lo:#15161A;
+  --gb-bezel:#1A1C21;
+  --gb-bezel-lo:#0E1013;
+  --gb-stripe-a:#9A2257;
+  --gb-stripe-b:#4458A8;
+  /* Night phosphor Game Boy Light / backlit LCD */
+  --lcd-0:#0D1F12;
+  --lcd-1:#142E1B;
+  --lcd-2:#4B8B4B;
+  --lcd-3:#A8E05A;
+  --lcd-grid:rgba(168,224,90,.05);
+  color-scheme:dark;
+}
 *{box-sizing:border-box}
-::selection{background:var(--dt-signal-tint);color:var(--dt-text)}
-body{margin:0;background:var(--dt-bg);color:var(--dt-text);font:400 14px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
-code,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
-:focus-visible{outline:2px solid var(--dt-focus);outline-offset:2px}
-.shell{max-width:960px;margin:0 auto;padding:16px 16px 40px}
-.topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--dt-border)}
-h1{margin:0;font:600 24px/1.2 var(--sans);letter-spacing:-.011em}
-h1 .dot{color:var(--dt-signal)}
-.sub{font:400 12px/1.4 var(--mono);color:var(--dt-text-muted);margin-top:4px;word-break:break-all}
-.status-row{display:flex;align-items:center;gap:8px}
-.live-pill{display:inline-flex;align-items:center;gap:6px;font:500 11px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:4px 8px;border-radius:var(--dt-radius-xs);border:1px solid var(--dt-border);background:var(--dt-elev-1-bg);color:var(--dt-success)}
-.live-pill.off{color:var(--dt-warning)}
-.live-dot{width:7px;height:7px;border-radius:50%;background:currentColor}
-.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:12px}
-.metric{background:var(--dt-elev-1-bg);border:1px solid var(--dt-elev-1-line);border-radius:var(--dt-radius-md);padding:10px 12px;box-shadow:var(--dt-elev-1-shadow)}
-.metric .k{font:500 12px/1.3 var(--mono);color:var(--dt-text-muted)}
-.metric .v{font:600 20px/1.2 var(--mono);font-variant-numeric:tabular-nums;margin-top:2px}
-.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
-.filters{display:flex;flex-wrap:wrap;gap:6px}
-.btn{font:500 13px/1.4 var(--sans);min-height:36px;border-radius:var(--dt-radius-sm);padding:6px 12px;border:1px solid var(--dt-border-strong);background:transparent;color:var(--dt-text);cursor:pointer;transition:background var(--dt-fast) var(--dt-ease)}
-.btn:hover{background:var(--dt-bg-sunk)}
-.btn.active{background:var(--dt-elev-2-bg);border-color:var(--dt-text)}
-.btn-primary{background:var(--dt-signal);border-color:transparent;color:var(--dt-text-on-signal)}
-.btn-primary:hover{background:var(--dt-signal-hover)}
-.search{flex:1 1 180px;min-height:36px;padding:6px 10px;border-radius:var(--dt-radius-sm);border:1px solid var(--dt-border-strong);background:var(--dt-surface);color:var(--dt-text);font:400 13px/1.4 var(--sans)}
-.search::placeholder{color:var(--dt-text-faint)}
-.feed{margin-top:12px;background:var(--dt-bg-sunk);border:1px solid var(--dt-elev-1-line);border-radius:var(--dt-radius-md);padding:8px;display:flex;flex-direction:column;gap:6px;min-height:55vh;max-height:72vh;overflow-y:auto}
-.row{display:grid;grid-template-columns:auto auto 1fr;gap:8px;align-items:baseline;padding:8px 10px;border-radius:var(--dt-radius-sm);border:1px solid var(--dt-border);background:var(--dt-elev-1-bg)}
-.ts{font:400 12px/1.4 var(--mono);color:var(--dt-text-muted);white-space:nowrap}
-.badge{font:500 11px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:3px 7px;border-radius:var(--dt-radius-xs);white-space:nowrap}
-.b-ok{background:var(--dt-success-tint);color:var(--dt-success)}
-.b-warn{background:var(--dt-warning-tint);color:var(--dt-warning)}
-.b-bad{background:var(--dt-danger-tint);color:var(--dt-danger)}
-.b-info{background:var(--dt-info-tint);color:var(--dt-info)}
-.b-sig{background:var(--dt-signal-tint);color:var(--dt-signal-text)}
-.b-muted{background:var(--dt-bg-sunk);color:var(--dt-text-muted);border:1px solid var(--dt-border)}
-.msg{font:400 13px/1.45 var(--sans);color:var(--dt-text);word-break:break-word}
-.ctx{font:500 12px/1.4 var(--mono);color:var(--dt-text-muted);margin-right:6px}
-.empty{padding:24px;text-align:center;color:var(--dt-text-muted);font:400 13px/1.5 var(--mono)}
-@media (max-width:520px){
-  .shell{padding:12px 12px 32px}
-  .row{grid-template-columns:auto 1fr;gap:6px}
+html,body{margin:0;padding:0;min-height:100%;background:var(--gb-shell);color:var(--lcd-3);font-family:var(--mono);-webkit-font-smoothing:antialiased}
+body{padding:env(safe-area-inset-top) 8px calc(16px + env(safe-area-inset-bottom)) 8px}
+.unit{max-width:860px;margin:8px auto 0;background:var(--gb-shell);border:3px solid var(--gb-shell-lo);border-radius:12px 12px 34px 12px;box-shadow:inset 3px 3px 0 var(--gb-shell-hi),inset -3px -3px 0 var(--gb-shell-lo),0 8px 24px rgba(0,0,0,.28);padding:12px}
+.unit-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px 10px}
+.brand{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.brand-name{font:400 11px/1.2 var(--pixel);color:var(--gb-stripe-b);letter-spacing:.04em}
+.brand-sub{font:600 11px/1.2 var(--mono);color:var(--gb-bezel);text-transform:uppercase;letter-spacing:.08em}
+.head-actions{display:flex;gap:6px;flex-wrap:wrap}
+.hw-btn{font:400 9px/1.2 var(--pixel);letter-spacing:.04em;min-height:32px;padding:6px 10px;border-radius:4px;border:2px solid var(--gb-bezel-lo);background:var(--gb-bezel);color:#F3F2EC;cursor:pointer;box-shadow:0 2px 0 var(--gb-bezel-lo)}
+.hw-btn:active{transform:translateY(1px);box-shadow:0 1px 0 var(--gb-bezel-lo)}
+.hw-btn.ab{background:var(--gb-accent);border-color:#5E1335;color:var(--gb-accent-text);box-shadow:0 2px 0 #5E1335}
+.hw-btn.ab:hover{background:var(--gb-accent-hi)}
+.hw-btn.hidden{display:none}
+.bezel{background:var(--gb-bezel);border:3px solid var(--gb-bezel-lo);border-radius:10px 10px 28px 10px;padding:10px 12px 14px;box-shadow:inset 2px 2px 0 rgba(255,255,255,.12)}
+.bezel-top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.stripes{flex:1;height:7px;background:linear-gradient(to bottom,var(--gb-stripe-a) 0 2px,transparent 2px 5px,var(--gb-stripe-b) 5px 7px)}
+.bezel-label{font:600 9px/1 var(--mono);letter-spacing:.12em;color:#D6D5CE;text-transform:uppercase;white-space:nowrap}
+.bezel-body{display:grid;grid-template-columns:28px 1fr;gap:8px;align-items:start}
+.battery-col{display:flex;flex-direction:column;align-items:center;gap:6px;padding-top:18px}
+.led{width:10px;height:10px;border-radius:50%;background:var(--gb-led-off);border:2px solid #2A1616}
+.led.on{background:var(--gb-led-on);box-shadow:0 0 8px var(--gb-led-on)}
+.bat-txt{font:600 7px/1 var(--mono);color:#D6D5CE;letter-spacing:.08em;writing-mode:vertical-rl;transform:rotate(180deg)}
+.lcd{background-color:var(--lcd-0);background-image:linear-gradient(var(--lcd-grid) 1px,transparent 1px),linear-gradient(90deg,var(--lcd-grid) 1px,transparent 1px);background-size:4px 4px;border:3px solid var(--lcd-3);border-radius:4px;padding:10px;box-shadow:inset 3px 3px 0 rgba(15,56,15,.22)}
+.lcd-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding-bottom:8px;border-bottom:2px solid var(--lcd-3)}
+.lcd-title{margin:0;font:400 13px/1.35 var(--pixel);color:var(--lcd-3)}
+.conn-badge{font:400 9px/1.2 var(--pixel);padding:4px 7px;background:var(--lcd-3);color:var(--lcd-0);border:2px solid var(--lcd-3)}
+.conn-badge.off{background:var(--lcd-1);color:var(--lcd-3)}
+.src-line{font:500 11px/1.35 var(--mono);color:var(--lcd-2);margin-top:5px;word-break:break-all}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.kpi{background:var(--lcd-1);border:2px solid var(--lcd-3);padding:6px 8px}
+.kpi .k{font:600 10px/1.2 var(--mono);text-transform:uppercase;color:var(--lcd-2)}
+.kpi .v{font:400 11px/1.35 var(--pixel);color:var(--lcd-3);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.filters{display:flex;flex-wrap:wrap;gap:4px}
+.px-btn{font:400 9px/1.2 var(--pixel);min-height:32px;padding:6px 8px;border:2px solid var(--lcd-3);background:var(--lcd-0);color:var(--lcd-3);cursor:pointer}
+.px-btn.active{background:var(--lcd-3);color:var(--lcd-0)}
+.search{flex:1 1 150px;min-height:32px;padding:5px 8px;border:2px solid var(--lcd-3);background:var(--lcd-0);color:var(--lcd-3);font:500 12px/1.3 var(--mono)}
+.search::placeholder{color:var(--lcd-2)}
+.feed{margin-top:8px;background:var(--lcd-1);border:2px solid var(--lcd-3);padding:6px;display:flex;flex-direction:column;gap:5px;min-height:52vh;max-height:66vh;overflow-y:auto}
+.row{display:grid;grid-template-columns:auto auto 1fr;gap:6px;align-items:baseline;padding:6px 8px;border:2px solid var(--lcd-2);background:var(--lcd-0)}
+.row.lvl-ok,.row.lvl-sig{border-color:var(--lcd-3)}
+.row.lvl-bad{border-color:var(--lcd-3);background:var(--lcd-1)}
+.ts{font:600 11px/1.3 var(--mono);color:var(--lcd-2);white-space:nowrap}
+.tag{font:400 8px/1.2 var(--pixel);padding:3px 5px;border:2px solid var(--lcd-3);background:var(--lcd-1);color:var(--lcd-3);white-space:nowrap}
+.tag.lvl-ok,.tag.lvl-sig,.tag.lvl-bad{background:var(--lcd-3);color:var(--lcd-0)}
+.tag.lvl-muted{border-color:var(--lcd-2);color:var(--lcd-2);background:var(--lcd-0)}
+.msg{font:500 13px/1.4 var(--mono);color:var(--lcd-3);word-break:break-word}
+.ctx{font:600 11px/1.3 var(--mono);color:var(--lcd-2);margin-right:6px}
+.empty{padding:20px;text-align:center;font:400 10px/1.6 var(--pixel);color:var(--lcd-2)}
+.install-tip{display:none;margin-top:8px;padding:8px;border:2px dashed var(--lcd-3);background:var(--lcd-1);font:500 11px/1.45 var(--mono);color:var(--lcd-3)}
+.install-tip.show{display:block}
+.unit-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 6px 2px;font:600 10px/1.2 var(--mono);color:var(--gb-bezel)}
+.speaker{display:flex;gap:5px}
+.slot{width:5px;height:22px;border-radius:3px;background:var(--gb-shell-lo);transform:rotate(-28deg);box-shadow:inset 1px 1px 0 rgba(0,0,0,.35)}
+@media (max-width:560px){
+  body{padding:env(safe-area-inset-top) 4px calc(12px + env(safe-area-inset-bottom)) 4px}
+  .unit{padding:8px;border-radius:10px 10px 24px 10px}
+  .bezel{padding:8px 8px 10px}
+  .bezel-body{grid-template-columns:1fr;gap:0}
+  .battery-col{flex-direction:row;padding:0 0 6px 2px;justify-content:flex-start}
+  .bat-txt{writing-mode:horizontal-tb;transform:none}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .row{grid-template-columns:auto 1fr;gap:4px}
   .msg{grid-column:1 / -1}
 }
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
-<div class="shell">
-  <div class="topbar">
-    <div>
-      <h1>Live Thought Feed<span class="dot">.</span></h1>
-      <div class="sub" id="source-line">Connecting to stream...</div>
+<div class="unit">
+  <div class="unit-head">
+    <div class="brand">
+      <span class="brand-name">BBB-01</span>
+      <span class="brand-sub">BRAWL BOY LIVE</span>
     </div>
-    <div class="status-row">
-      <span class="live-pill off" id="conn-pill"><span class="live-dot"></span><span id="conn-txt">CONNECTING</span></span>
-      <button class="btn" id="theme-btn" type="button">Light</button>
+    <div class="head-actions">
+      <button class="hw-btn ab hidden" id="install-btn" type="button">INSTALL APP</button>
+      <button class="hw-btn" id="theme-btn" type="button">NIGHT LCD</button>
+      <button class="hw-btn ab" id="pause-btn" type="button">PAUSE</button>
     </div>
   </div>
 
-  <div class="metrics">
-    <div class="metric"><div class="k">Match / Round</div><div class="v" id="m-round">--</div></div>
-    <div class="metric"><div class="k">Gold</div><div class="v" id="m-gold">--</div></div>
-    <div class="metric"><div class="k">Board / Storage</div><div class="v" id="m-board">--</div></div>
-    <div class="metric"><div class="k">Battle W-L</div><div class="v" id="m-record">0-0</div></div>
-  </div>
-
-  <div class="controls">
-    <div class="filters" role="group" aria-label="Filter thoughts">
-      <button class="btn active" data-group="ALL" type="button">All</button>
-      <button class="btn" data-group="SHOP" type="button">Shop</button>
-      <button class="btn" data-group="BOARD" type="button">Board</button>
-      <button class="btn" data-group="COMBAT" type="button">Combat</button>
-      <button class="btn" data-group="ALERTS" type="button">Alerts</button>
+  <div class="bezel">
+    <div class="bezel-top">
+      <div class="stripes"></div>
+      <span class="bezel-label">DOT MATRIX THOUGHT STREAM</span>
+      <div class="stripes"></div>
     </div>
-    <input class="search" id="q" type="search" placeholder="Filter item, score, reason...">
-    <button class="btn btn-primary" id="pause-btn" type="button">Pause Scroll</button>
-    <button class="btn" id="clear-btn" type="button">Clear</button>
+    <div class="bezel-body">
+      <div class="battery-col">
+        <span class="led" id="led"></span>
+        <span class="bat-txt">BATTERY</span>
+      </div>
+      <div class="lcd">
+        <div class="lcd-head">
+          <h1 class="lcd-title">LIVE FEED</h1>
+          <span class="conn-badge off" id="conn-badge">LINKING</span>
+        </div>
+        <div class="src-line" id="source-line">Waiting for cartridge stream...</div>
+
+        <div class="kpis">
+          <div class="kpi"><div class="k">Round</div><div class="v" id="m-round">--</div></div>
+          <div class="kpi"><div class="k">Gold</div><div class="v" id="m-gold">--</div></div>
+          <div class="kpi"><div class="k">Board</div><div class="v" id="m-board">--</div></div>
+          <div class="kpi"><div class="k">W-L</div><div class="v" id="m-record">0-0</div></div>
+        </div>
+
+        <div class="controls">
+          <div class="filters" role="group" aria-label="Filter thoughts">
+            <button class="px-btn active" data-group="ALL" type="button">ALL</button>
+            <button class="px-btn" data-group="SHOP" type="button">SHOP</button>
+            <button class="px-btn" data-group="BOARD" type="button">BOARD</button>
+            <button class="px-btn" data-group="COMBAT" type="button">COMBAT</button>
+            <button class="px-btn" data-group="ALERTS" type="button">ALERTS</button>
+          </div>
+          <input class="search" id="q" type="search" placeholder="Filter item / score...">
+          <button class="px-btn" id="clear-btn" type="button">CLR</button>
+        </div>
+
+        <div class="install-tip" id="install-tip"></div>
+
+        <div class="feed" id="feed" aria-live="polite">
+          <div class="empty" id="empty-msg">WAITING FOR LIVE THOUGHTS...</div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <div class="feed" id="feed" aria-live="polite">
-    <div class="empty" id="empty-msg">Waiting for live bot thoughts...</div>
+  <div class="unit-foot">
+    <span>PHONES · STANDALONE PWA</span>
+    <div class="speaker" aria-hidden="true">
+      <span class="slot"></span><span class="slot"></span><span class="slot"></span><span class="slot"></span>
+    </div>
   </div>
 </div>
 <script>
@@ -153,14 +351,16 @@ const GROUPS={
   COMBAT:new Set(["BATTLE","STATS","SCREEN"]),
   ALERTS:new Set(["SESSION","WATCHDOG","REASSESS","BANISH"])
 };
-const state={group:"ALL",query:"",paused:false,rows:[],wins:0,losses:0,maxRows:400};
+const state={group:"ALL",query:"",paused:false,rows:[],wins:0,losses:0,maxRows:400,deferredPrompt:null};
 const feedEl=document.getElementById("feed");
 const emptyEl=document.getElementById("empty-msg");
-const pillEl=document.getElementById("conn-pill");
-const connTxt=document.getElementById("conn-txt");
+const ledEl=document.getElementById("led");
+const connBadge=document.getElementById("conn-badge");
 const srcLine=document.getElementById("source-line");
 const pauseBtn=document.getElementById("pause-btn");
 const themeBtn=document.getElementById("theme-btn");
+const installBtn=document.getElementById("install-btn");
+const installTip=document.getElementById("install-tip");
 
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function matchesFilter(ev){
@@ -176,13 +376,13 @@ function updateKpis(ev){
   if(ev.match_idx||ev.round_num){
     const m=ev.match_idx?`M${ev.match_idx}`:"";
     const r=ev.round_num?`R${ev.round_num}`:"";
-    if(m||r)document.getElementById("m-round").textContent=`${m} ${r}`.trim();
+    if(m||r)document.getElementById("m-round").textContent=`${m}${r}`;
   }
   const meta=ev.meta||{};
-  if(meta.gold!==undefined&&meta.gold!==null)document.getElementById("m-gold").textContent=`${meta.gold}g`;
-  if(meta.gold_after!==undefined)document.getElementById("m-gold").textContent=`${meta.gold_after}g`;
+  if(meta.gold!==undefined&&meta.gold!==null)document.getElementById("m-gold").textContent=`${meta.gold}G`;
+  if(meta.gold_after!==undefined)document.getElementById("m-gold").textContent=`${meta.gold_after}G`;
   if(meta.occupied_cells!==undefined&&meta.unlocked_cells!==undefined){
-    const sb=meta.storage_blobs!==undefined?` · S${meta.storage_blobs}`:"";
+    const sb=meta.storage_blobs!==undefined?` S${meta.storage_blobs}`:"";
     document.getElementById("m-board").textContent=`${meta.occupied_cells}/${meta.unlocked_cells}${sb}`;
   }
   if(ev.tag==="STATS"&&meta.outcome){
@@ -195,9 +395,9 @@ function makeRow(ev){
   const lvl=["ok","warn","bad","info","sig","muted"].includes(ev.level)?ev.level:"info";
   const ctx=(ev.match_idx>0&&ev.round_num>0)?`M${ev.match_idx}R${ev.round_num}`:(ev.match_idx>0?`M${ev.match_idx}`:"");
   const div=document.createElement("div");
-  div.className="row";
+  div.className=`row lvl-${lvl}`;
   div.innerHTML=`<span class="ts">${esc(ev.time||"--:--:--")}</span>`+
-    `<span class="badge b-${lvl}">${esc(ev.tag||"THINK")}</span>`+
+    `<span class="tag lvl-${lvl}">${esc(ev.tag||"THINK")}</span>`+
     `<div class="msg">${ctx?`<span class="ctx">${esc(ctx)}</span>`:""}${esc(ev.msg||"")}</div>`;
   return div;
 }
@@ -205,7 +405,7 @@ function renderAll(){
   feedEl.innerHTML="";
   const vis=state.rows.filter(matchesFilter);
   if(!vis.length){
-    const e=document.createElement("div");e.className="empty";e.textContent="No matching thought events yet.";
+    const e=document.createElement("div");e.className="empty";e.textContent="NO MATCHING EVENTS.";
     feedEl.appendChild(e);return;
   }
   const frag=document.createDocumentFragment();
@@ -225,9 +425,9 @@ function pushEvent(ev){
   if(!state.paused)feedEl.scrollTop=feedEl.scrollHeight;
 }
 
-document.querySelectorAll(".filters .btn").forEach(btn=>{
+document.querySelectorAll(".filters .px-btn").forEach(btn=>{
   btn.addEventListener("click",()=>{
-    document.querySelectorAll(".filters .btn").forEach(b=>b.classList.remove("active"));
+    document.querySelectorAll(".filters .px-btn").forEach(b=>b.classList.remove("active"));
     btn.classList.add("active");
     state.group=btn.dataset.group;
     renderAll();
@@ -236,26 +436,73 @@ document.querySelectorAll(".filters .btn").forEach(btn=>{
 document.getElementById("q").addEventListener("input",e=>{state.query=e.target.value.trim().toLowerCase();renderAll();});
 pauseBtn.addEventListener("click",()=>{
   state.paused=!state.paused;
-  pauseBtn.textContent=state.paused?"Resume Scroll":"Pause Scroll";
+  pauseBtn.textContent=state.paused?"RESUME":"PAUSE";
   if(!state.paused)feedEl.scrollTop=feedEl.scrollHeight;
 });
 document.getElementById("clear-btn").addEventListener("click",()=>{state.rows=[];renderAll();});
+
+function applyTheme(mode){
+  if(mode==="night"){
+    document.documentElement.setAttribute("data-theme","night");
+    themeBtn.textContent="DMG LCD";
+  }else{
+    document.documentElement.removeAttribute("data-theme");
+    themeBtn.textContent="NIGHT LCD";
+  }
+  try{localStorage.setItem("bbb_gb_theme",mode);}catch(_){}
+}
+try{applyTheme(localStorage.getItem("bbb_gb_theme")||"dmg");}catch(_){}
 themeBtn.addEventListener("click",()=>{
-  const isLight=document.documentElement.getAttribute("data-theme")==="light";
-  if(isLight){document.documentElement.removeAttribute("data-theme");themeBtn.textContent="Light";}
-  else{document.documentElement.setAttribute("data-theme","light");themeBtn.textContent="Dark";}
+  const isNight=document.documentElement.getAttribute("data-theme")==="night";
+  applyTheme(isNight?"dmg":"night");
 });
+
+if("serviceWorker" in navigator){
+  window.addEventListener("load",()=>{navigator.serviceWorker.register("/sw.js").catch(()=>{});});
+}
+window.addEventListener("beforeinstallprompt",(e)=>{
+  e.preventDefault();
+  state.deferredPrompt=e;
+  installBtn.classList.remove("hidden");
+});
+window.addEventListener("appinstalled",()=>{
+  state.deferredPrompt=null;
+  installBtn.classList.add("hidden");
+  installTip.classList.remove("show");
+});
+installBtn.addEventListener("click",async()=>{
+  if(state.deferredPrompt){
+    state.deferredPrompt.prompt();
+    await state.deferredPrompt.userChoice;
+    state.deferredPrompt=null;
+    installBtn.classList.add("hidden");
+  }else{
+    installTip.textContent="In Chrome menu (⋮), tap 'Install app' or 'Add to Home screen'. For full standalone install over LAN, open via HTTPS (Tailscale) or enable chrome://flags/#unsafely-treat-insecure-origin-as-secure.";
+    installTip.classList.toggle("show");
+  }
+});
+if(!window.matchMedia("(display-mode: standalone)").matches && !window.isSecureContext){
+  installBtn.classList.remove("hidden");
+}
 
 function connect(){
   const es=new EventSource("/events?tail=80");
-  es.addEventListener("open",()=>{pillEl.classList.remove("off");connTxt.textContent="LIVE";});
+  es.addEventListener("open",()=>{
+    ledEl.classList.add("on");
+    connBadge.classList.remove("off");
+    connBadge.textContent="LIVE";
+  });
   es.addEventListener("source",e=>{
-    try{const d=JSON.parse(e.data);srcLine.textContent=`Source: ${d.path||"waiting"} · bot v${d.version||"?"}`;}catch(_){}
+    try{const d=JSON.parse(e.data);srcLine.textContent=`SRC: ${d.path||"waiting"} · v${d.version||"?"}`;}catch(_){}
   });
   es.addEventListener("thought",e=>{
     try{pushEvent(JSON.parse(e.data));}catch(_){}
   });
-  es.addEventListener("error",()=>{pillEl.classList.add("off");connTxt.textContent="RECONNECTING";});
+  es.addEventListener("error",()=>{
+    ledEl.classList.remove("on");
+    connBadge.classList.add("off");
+    connBadge.textContent="LINKING";
+  });
 }
 connect();
 </script>
@@ -284,7 +531,7 @@ def create_live_feed_server(
     explicit_file: Path | None = None,
     poll_interval_s: float = 0.25,
 ) -> ThreadingHTTPServer:
-    """Create a stdlib ThreadingHTTPServer serving the SSE live thought feed."""
+    """Create a stdlib ThreadingHTTPServer serving the Game Boy PWA + SSE live thought feed."""
 
     class LiveFeedHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -292,11 +539,22 @@ def create_live_feed_server(
         def log_message(self, format: str, *args: Any) -> None:
             del format, args
 
-        def _send_bytes(self, status: int, content_type: str, body: bytes) -> None:
+        def _send_bytes(
+            self,
+            status: int,
+            content_type: str,
+            body: bytes,
+            *,
+            cache_control: str = "no-store",
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache_control)
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
@@ -318,7 +576,44 @@ def create_live_feed_server(
                 self._send_bytes(
                     HTTPStatus.OK,
                     "text/html; charset=utf-8",
-                    LIVE_FEED_HTML.encode("utf-8"),
+                    LIVE_FEED_HTML.encode(),
+                )
+                return
+
+            if route == "/manifest.webmanifest":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "application/manifest+json; charset=utf-8",
+                    MANIFEST_JSON.encode(),
+                    cache_control="public, max-age=3600",
+                )
+                return
+
+            if route == "/sw.js":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "application/javascript; charset=utf-8",
+                    SERVICE_WORKER_JS.encode(),
+                    cache_control="no-cache",
+                    extra_headers={"Service-Worker-Allowed": "/"},
+                )
+                return
+
+            if route == "/icon-192.png":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "image/png",
+                    build_gameboy_icon_png(192),
+                    cache_control="public, max-age=86400",
+                )
+                return
+
+            if route == "/icon-512.png":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "image/png",
+                    build_gameboy_icon_png(512),
+                    cache_control="public, max-age=86400",
                 )
                 return
 
@@ -340,7 +635,7 @@ def create_live_feed_server(
                 self._send_bytes(
                     HTTPStatus.OK,
                     "application/json; charset=utf-8",
-                    json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    json.dumps(payload, ensure_ascii=False).encode(),
                 )
                 return
 

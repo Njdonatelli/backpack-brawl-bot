@@ -13,6 +13,14 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.7] - 2026-12-02
+
+### Changed
+- Replaced the `donatelli.tech` Live Thought Feed theme in `api/live_feed.py` with a retro **Game Boy DMG-01** LCD interface (`#9BBC0F` / `#8BAC0F` / `#306230` / `#0F380F` dot-matrix screen, DMG shell bezel, glowing red Battery LED, magenta A/B action buttons, and persisted `DMG LCD` / `NIGHT LCD` toggle).
+
+### Added
+- Full installable Chrome PWA support on the Live Thought Feed (`GET /manifest.webmanifest`, `GET /sw.js` with SSE bypass, stdlib pixel-art PNG icons `GET /icon-192.png` & `GET /icon-512.png`, `beforeinstallprompt` `INSTALL APP` button, and standalone mobile safe-area layout).
+
 ## [0.9.6] - 2026-12-02
 
 ### Fixed

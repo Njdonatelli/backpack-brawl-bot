@@ -101,12 +101,34 @@ def test_web_sse_server_serves_html_json_and_live_events(tmp_path: Path) -> None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        # 1. HTML page with donatelli.tech dark-first design tokens
+        # 1. HTML page with retro Game Boy DMG-01 theme & PWA install hooks
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=3) as resp:
             html = resp.read().decode("utf-8")
             assert resp.status == 200
-            assert "--dt-bg:#141312" in html
+            assert "--lcd-0:#9BBC0F" in html
+            assert "/manifest.webmanifest" in html
+            assert "beforeinstallprompt" in html
             assert "EventSource" in html
+
+        # 1b. PWA manifest, service worker, and 192/512 PNG icons
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=3) as resp:
+            manifest = json.loads(resp.read().decode("utf-8"))
+            assert resp.status == 200
+            assert manifest["display"] == "standalone"
+            assert manifest["start_url"] == "/live"
+            assert len(manifest["icons"]) == 2
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=3) as resp:
+            sw = resp.read().decode("utf-8")
+            assert resp.status == 200
+            assert 'url.pathname.startsWith("/events")' in sw
+
+        for icon_size in (192, 512):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/icon-{icon_size}.png", timeout=3) as resp:
+                png = resp.read()
+                assert resp.status == 200
+                assert png.startswith(b"\x89PNG\r\n\x1a\n")
+                assert len(png) > 200
 
         # 2. JSON snapshot endpoint
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/thoughts?tail=10", timeout=3) as resp:
