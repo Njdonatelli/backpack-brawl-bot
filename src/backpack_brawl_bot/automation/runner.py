@@ -377,9 +377,30 @@ def _handle_unknown_screen(
     ):
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         return "relaunch_app", False, texts
+    # 3b. Post-battle Board Review / inspection screen (timer e.g. "22.4s" + HP/stamina "/" bars,
+    # no Victory/Defeat/Next fight overlay) -> tap top-left Back Arrow to return to round summary.
+    if (
+        idle_polls >= 2
+        and re.search(r"\b\d+\.\d+s\b", joined)
+        and "/" in joined
+        and not any(
+            kw in joined for kw in ("fight!", "gold", "next fight", "finish", "defeat", "victory")
+        )
+    ):
+        h, w = frame.shape[:2]
+        ctrl.click(int(w * 0.083), int(h * 0.047))
+        return "battle_review_back", False, texts
+
     if idle_polls >= 8 and not any(
         kw in joined for kw in ("loading", "connecting", "battle", "fight", "defeat", "victory")
     ):
+        if idle_polls < 11:
+            h, w = frame.shape[:2]
+            ctrl.click(int(w * 0.083), int(h * 0.047))
+            return "unmatched_back_tap", False, texts
+        if hasattr(ctrl, "stop_app"):
+            ctrl.stop_app("com.rapidfiregames.backpackbrawl")
+            time.sleep(1.0)
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         return "relaunch_app", False, texts
 
@@ -633,6 +654,7 @@ class BotRunner:
         gestures = 0
         match_end_seen = False
         round_start_ts = time.monotonic()
+        relaunch_resets_this_round = 0
         round_durations: list[float] = []
         max_avg_round_s = 0.0
         consecutive_shop_turns = 0
@@ -846,6 +868,7 @@ class BotRunner:
                             cur_avg = sum(round_durations) / len(round_durations)
                             max_avg_round_s = max(max_avg_round_s, cur_avg)
                         round_start_ts = time.monotonic()
+                        relaunch_resets_this_round = 0
                         consecutive_shop_turns = 0
                         saw_battle_this_round = False
                         assessed_battle_this_round = False
@@ -1223,8 +1246,11 @@ class BotRunner:
                             time.sleep(1.0)
                         continue
                     if act == "relaunch_app":
-                        # Reset round watchdog timer across cold app relaunch (~20s Unity boot).
-                        round_start_ts = time.monotonic()
+                        # Reset round watchdog timer at most once per round across cold app relaunch
+                        # (~20s Unity boot) so repeated relaunches can never mask a genuine hang.
+                        if relaunch_resets_this_round < 1:
+                            round_start_ts = time.monotonic()
+                            relaunch_resets_this_round += 1
                         consecutive_shop_turns = 0
                         idle_polls = 0
                     else:
