@@ -377,6 +377,12 @@ def _handle_unknown_screen(
     ):
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         return "relaunch_app", False, texts
+    # 3a. Paused pre-battle VS splash ("0.0s" + "0.0x") waiting for tap to start battle
+    if idle_polls >= 2 and "0.0s" in joined and "0.0x" in joined:
+        h, w = frame.shape[:2]
+        ctrl.click(int(w * 0.50), int(h * 0.50))
+        return "tap_start_battle", False, texts
+
     # 3b. Post-battle Board Review / inspection screen (non-zero timer e.g. "22.4s" + HP/stamina "/"
     # bars, NOT the "0.0s"/"0.0x" pre-battle VS splash, and no Victory/Defeat/Next fight overlay)
     # -> tap top-left Back Arrow to return to round summary.
