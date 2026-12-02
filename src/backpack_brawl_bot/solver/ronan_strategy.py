@@ -267,7 +267,7 @@ def score_ronan_offer(
     )
     category = tooltip.category if tooltip is not None else ("bag" if is_bag else "accessory")
     rarity = tooltip.rarity if tooltip is not None else "common"
-    stamina_cost = tooltip.stamina_cost if tooltip is not None else 0.0
+    stamina_cost = 0.0 if "dagger" in low else (tooltip.stamina_cost if tooltip is not None else 0.0)
     has_craft = tooltip.has_craft if tooltip is not None else False
 
     score = 2.0
@@ -369,7 +369,16 @@ def score_ronan_offer(
             for bid in board_item_ids
             if any(
                 sk in bid.lower()
-                for sk in ("banana", "stamina", "tenacity", "wrath_potion", "eggnog", "heavenly_skull")
+                for sk in (
+                    "banana",
+                    "stamina",
+                    "tenacity",
+                    "wrath_potion",
+                    "eggnog",
+                    "heavenly_skull",
+                    "leather_boots",
+                    "steadfast_boots",
+                )
             )
         )
         if board_item_ids is not None
@@ -463,13 +472,19 @@ def score_ronan_offer(
     is_endgame_carry = is_carry_weapon and rarity in ("epic", "legendary", "mythic")
     needs_carry_upgrade = is_carry_weapon and round_num >= 4 and not has_carry_weapon and weapons_count <= carry_cap
     wants_endgame_swap = (
-        is_endgame_carry
-        and round_num >= 8
+        is_carry_weapon
+        and (
+            (is_endgame_carry and round_num >= 8)
+            or (rarity in ("rare", "epic", "legendary", "mythic") and round_num >= 5 and has_starter_weapon)
+        )
         and (weapons_count < carry_cap or (has_starter_weapon and weapons_count <= 3))
     )
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
         reasons.append("need_stamina_weapon(+26)")
+        if is_carry_weapon:
+            score += 12.0
+            reasons.append("early_carry_weapon(+12)")
     elif needs_carry_upgrade:
         score += 24.0
         reasons.append("upgrade_to_carry_weapon(+24)")

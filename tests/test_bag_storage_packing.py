@@ -1016,3 +1016,35 @@ def test_sell_storage_sweep_refuses_to_sell_unknown_or_partial_ocr_gear() -> Non
     _, _, sold = act._sell_storage_sweep(frame, state, cal, ops, max_sells=2)
     assert sold == 0
     ctrl.drag.assert_not_called()
+
+
+def test_ronan_dagger_never_hits_stamina_cap_and_rare_carry_swaps_over_starters() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    # OCR misread stamina_cost=1.0 on Dagger must still be treated as 0-stamina free DPS weapon!
+    dagger = ItemTooltip(
+        name="Dagger", category="weapon", rarity="rare", is_bag=False, stamina_cost=1.0, has_craft=False
+    )
+    sc_dag, r_dag = score_ronan_offer(
+        dagger, "dagger", cost=4, on_sale=False, round_num=9,
+        unlocked_cells=40, weapons_count=3, empty_cells=4,
+        board_item_ids=["fanged_axe", "wooden_sword", "banana"], gold=18,
+    )
+    assert sc_dag > 15.0 and "stamina_cap" not in r_dag
+
+    # R1 Fanged Axe must cleanly outscore a duplicate Wooden Sword
+    axe = ItemTooltip(name="Fanged Axe", category="weapon", rarity="common", is_bag=False, stamina_cost=1.3, has_craft=True)
+    sword = ItemTooltip(name="Wooden Sword", category="weapon", rarity="common", is_bag=False, stamina_cost=1.0, has_craft=True)
+    sc_axe_r1, _ = score_ronan_offer(axe, "fanged_axe", cost=4, on_sale=False, round_num=1, unlocked_cells=10, weapons_count=1, empty_cells=4)
+    sc_sw_r1, _ = score_ronan_offer(sword, "wooden_sword", cost=3, on_sale=False, round_num=1, unlocked_cells=10, weapons_count=1, empty_cells=4)
+    assert sc_axe_r1 > sc_sw_r1 + 10.0
+
+    # R6 Rare Jagged Blade swaps over starter Wooden Sword when holding Banana + Leather Boots (sustain=2)
+    jb = ItemTooltip(name="Jagged Blade", category="weapon", rarity="rare", is_bag=False, stamina_cost=1.3, has_craft=True)
+    sc_jb, r_jb = score_ronan_offer(
+        jb, "jagged_blade", cost=6, on_sale=False, round_num=6,
+        unlocked_cells=36, weapons_count=3, empty_cells=5,
+        board_item_ids=["wooden_sword", "fanged_axe", "banana", "leather_boots"], gold=16,
+    )
+    assert sc_jb >= 40.0 and "stamina_cap" not in r_jb

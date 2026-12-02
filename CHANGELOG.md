@@ -13,6 +13,16 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.17] - 2026-12-02
+
+### Fixed
+- Unlocked mid-to-late-game carry weapon DPS (solving `0.0` avg OoS / `16` DPS bottleneck in `v0.9.16`):
+  - Counted `Leather Boots` and `Steadfast Boots` (`+1` stamina every `4.1s`) in `sustain_count` so Ronan's weapon cap accurately reflects his actual stamina regen.
+  - Allowed `rare+` carry weapons (`Jagged Blade`, `Hooked Blade`, `Tournament Lance`, `Iron Sword`, etc.) to swap over starter weapons (`Wooden Sword`, `Training Blade`) starting at `R5+` instead of being hard-rejected by `stamina_cap(3/3)`.
+  - Removed `+completes_recipe(+24)` from starter weapons (`wooden_sword`, `training_blade`, `wooden_club`) from `R1+` and added `+12` `early_carry_weapon` so `Fanged Axe` always outbids a duplicate `Wooden Sword` on R1.
+  - Forced `stamina_cost = 0.0` on `Dagger` so OCR stamina misreads never trigger `stamina_cap` on 0-stamina daggers.
+  - Blocked `"unknown"` shop labels from buying and tightened Storage-capture fallback (`cur_st_blobs < 2` and `empty_cells >= 2 or gold >= 16`).
+
 ## [0.9.16] - 2026-12-02
 
 ### Fixed

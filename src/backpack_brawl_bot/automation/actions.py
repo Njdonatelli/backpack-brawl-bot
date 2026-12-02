@@ -963,6 +963,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         chk_id = self._resolve_catalog_item_id(None, tip.name)
                         t_name = tip.name.strip()
                         t_low = t_name.lower()
+                        if t_low in ("", "unknown"):
+                            continue
                         _ui_noise = (
                             "inventory",
                             "ventor",
@@ -1276,7 +1278,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     ):
                         chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)
-                        is_late_starter = round_num >= 8 and chk_res_any in (
+                        is_late_starter = chk_res_any in (
                             "wooden_sword",
                             "wooden_club",
                             "training_blade",
@@ -1685,7 +1687,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         if (
                             self._settle_delay_s > 0
                             and is_high_priority_gear
-                            and cur_st_blobs < 3
+                            and cur_st_blobs < 2
+                            and (len(empty_cells) >= 2 or gold >= 16)
                         ):
                             st_x, st_y = _storage_center(cal, 0)
                             self._controller.drag(sx, sy, st_x, st_y, duration_ms=260)
