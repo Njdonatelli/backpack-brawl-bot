@@ -295,10 +295,16 @@ def _handle_unknown_screen(
         )
     )
 
-    # 1. Loading / Connecting (no taps)
+    # 1. Loading / Connecting — auto force-stop & cold-relaunch if "Stuck loading?" or hung >= 8 polls
     if ("loading" in joined or "connecting" in joined) and not any(
         kw in joined for kw in ("get from cloud", "continue", "play", "claim")
     ):
+        if "stuck loading" in joined or idle_polls >= 8:
+            if hasattr(ctrl, "stop_app"):
+                ctrl.stop_app("com.rapidfiregames.backpackbrawl")
+                time.sleep(1.0)
+            ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+            return "relaunch_app", False, texts
         return "loading_wait", False, texts
 
     # 2. Cloud Sync (Choose Progress) — click the button, not the column header
@@ -1200,8 +1206,6 @@ class BotRunner:
                         round_start_ts = time.monotonic()
                         consecutive_shop_turns = 0
                         idle_polls = 0
-                    elif act == "loading_wait":
-                        idle_polls = min(idle_polls + 1, 2)
                     else:
                         idle_polls += 1
                     if act == "unmatched_ocr" and idle_polls in (5, 10) and poll_delay_s > 0:

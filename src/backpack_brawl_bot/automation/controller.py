@@ -191,6 +191,11 @@ class MaaAdbController:
         job = self.raw_controller.post_start_app(intent).wait()
         return bool(job.succeeded)
 
+    def stop_app(self, package: str) -> bool:
+        """Force-stop an Android application package."""
+        job = self.raw_controller.post_stop_app(package).wait()
+        return bool(job.succeeded)
+
 
 class DryRunController:
     """In-memory controller that records gestures without touching ADB."""
@@ -277,4 +282,9 @@ class DryRunController:
     def start_app(self, intent: str) -> bool:
         """Record an app launch."""
         self.gesture_log.append({"op": "start_app", "intent": intent})
+        return True
+
+    def stop_app(self, package: str) -> bool:
+        """Record an app force-stop."""
+        self.gesture_log.append({"op": "stop_app", "package": package})
         return True
