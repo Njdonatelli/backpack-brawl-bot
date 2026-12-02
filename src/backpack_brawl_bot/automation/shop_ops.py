@@ -333,6 +333,10 @@ class ShopOpsMixin:
             "cloak",
             "doll",
             "quiver",
+            "present",
+            "gift",
+            "pet collar",
+            "teapot",
         )
         # Safe empty left wood margin (outside all shop/board tooltips & Craft Recipe icons).
         dismiss_xy = (

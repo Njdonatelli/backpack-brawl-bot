@@ -538,18 +538,69 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
         last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
-        # Sell leftover Storage clutter ONLY when Storage is actually crowded (>= 5 blobs),
-        # capped at 5s so tooltip OCR never eats the shopping budget on rich turns.
+        # Sell leftover Storage clutter when Storage is crowded (>= 5 blobs) OR when a late board
+        # is nearly full (<= 2 empty cells) with >= 3 stranded Storage blobs, capped at 4.5s.
         storage_sells = 0
         if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2 and last_frame is not None:
             rem_storage_blobs = _find_storage_item_blobs(last_frame, cal)
-            if len(rem_storage_blobs) >= 5:
-                sell_st_dl = min(turn_deadline, time.monotonic() + 5.0)
+            init_occ = (
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set()
+            )
+            init_empty = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, init_occ)
+            if len(rem_storage_blobs) >= 5 or (
+                len(rem_storage_blobs) >= 3 and len(init_empty) <= 2
+            ):
+                sell_st_dl = min(turn_deadline, time.monotonic() + 4.5)
                 last_frame, current_state, storage_sells = self._sell_storage_sweep(
                     last_frame, current_state, cal, executed_ops, deadline_ts=sell_st_dl
                 )
                 sells += storage_sells
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
+
+            # Proactive late-game board declutter: when entering R9+ rich (>= 25g) with a packed
+            # board (<= 3 empty cells), evict up to 2 junk/common items (Cheese, Cactus, Present,
+            # Dagger, Whetstone) BEFORE shopping so 2x2 Armor / 1x3 Carry Weapons can land!
+            cur_round_pre = current_state.round_num or 1
+            if (
+                cur_round_pre >= 9
+                and init_gold >= 25
+                and len(init_empty) <= 3
+                and time.monotonic() < turn_deadline - 18.0
+            ):
+                purge_dl = min(turn_deadline - 16.0, time.monotonic() + 5.0)
+                for _purge_i in range(2):
+                    if time.monotonic() >= purge_dl or len(init_empty) >= 5:
+                        break
+                    sold_p, last_frame = self._sell_untracked_weak_board_cell(
+                        last_frame,
+                        cal,
+                        init_occ,
+                        round_num=cur_round_pre,
+                        offer_rarity="epic",
+                        executed_ops=executed_ops,
+                        reason_label="late_rich_board_purge",
+                        empty_cells=init_empty,
+                        already_scanned=scanned_board_cells,
+                        max_inspect=5,
+                    )
+                    if not sold_p:
+                        break
+                    sells += 1
+                    if self._tracker is not None:
+                        current_state = self._tracker.to_game_state(
+                            screen=current_state.screen,
+                            shop_offers=current_state.shop_offers,
+                        )
+                        weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
+                    if last_frame is not None and hasattr(self._recognizer, "detect_occupied_cells"):
+                        init_occ = self._recognizer.detect_occupied_cells(
+                            last_frame, current_state.grid.unlocked_mask
+                        )
+                        init_empty = _find_empty_unlocked_cells(
+                            current_state.grid.unlocked_mask, init_occ
+                        )
 
         banishes = 0
         repacks_this_turn = 0
@@ -1343,7 +1394,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 )
                                 and time.monotonic() < turn_deadline - 10.0
                             ):
-                                max_carves = 2 if gold >= 20 else 1
+                                max_carves = 3 if gold >= 30 else (2 if gold >= 18 else 1)
                                 for carve_i in range(max_carves):
                                     if (sells - storage_sells) >= sell_weak_cap or time.monotonic() >= turn_deadline - 10.0:
                                         break

@@ -336,8 +336,7 @@ def score_ronan_offer(
         score -= 20.0
         reasons.append("late_starter_weapon(-20)")
     if round_num >= 8 and rarity == "common" and "dagger" in low:
-        score -= 14.0
-        reasons.append("late_common_dagger(-14)")
+        return -20.0, f"{label} ({cost}g): hard_reject_late_common_dagger(-20)"
 
     # Stamina-sustain-aware weapon cap: max 2 stamina weapons without Banana/sustain,
     # 3 with >=1 sustain item, 4 with >=2 sustain items (prevents 20+ OoS lockups).
