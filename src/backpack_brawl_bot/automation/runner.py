@@ -997,6 +997,15 @@ class BotRunner:
                                 ctrl.click(int(fw * 0.854), int(fh * 0.538))
                                 gestures += 1
                                 time.sleep(0.22)
+                            not_now_box = next(
+                                (
+                                    b
+                                    for b in p_boxes
+                                    if "not now" in b.text.strip().lower()
+                                    and int(fh * 0.35) <= b.cy <= int(fh * 0.75)
+                                ),
+                                None,
+                            )
                             fight_box = next(
                                 (
                                     b
@@ -1006,7 +1015,9 @@ class BotRunner:
                                 ),
                                 None,
                             )
-                            if fight_box is not None:
+                            if not_now_box is not None:
+                                btn = (int(not_now_box.cx), int(not_now_box.cy))
+                            elif fight_box is not None:
                                 btn = (int(fight_box.cx), int(fight_box.cy))
                             elif "gold unspent" in p_joined:
                                 btn = (int(fw * 0.67), int(fh * 0.465))
