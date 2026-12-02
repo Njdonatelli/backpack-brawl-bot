@@ -624,3 +624,13 @@ def test_leather_belt_is_not_classified_as_bag_and_cache_sanitizes_old_belt_entr
     loaded = load_tooltip_cache(cache_file)
     assert loaded["abc123"].is_bag is False
     assert loaded["abc123"].category == "accessory"
+
+
+def test_live_footprint_item_def_synthesizes_valid_platemail() -> None:
+    from backpack_brawl_bot.automation.board_geometry import _live_footprint_item_def
+
+    pm = _live_footprint_item_def("platemail", None)
+    assert pm is not None
+    assert len(pm.cells) == 6
+    assert len({c.col for c in pm.cells}) == 2
+    assert len({c.row for c in pm.cells}) == 3

@@ -70,7 +70,10 @@ def _live_footprint_item_def(resolved_id: str, cat_item: ItemDef | None) -> Item
         id=resolved_id,
         name=resolved_id.replace("_", " ").title(),
         cost=8,
+        sell_value=4,
         rarity="epic",
+        tags=["armor"],
+        base_power=10.0,
         cells=rect_cells,
     )
 
