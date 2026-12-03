@@ -97,6 +97,7 @@ def test_live_feed_post_feedback_roundtrip(tmp_path: Path) -> None:
             html = resp.read().decode()
         assert 'id="teach-btn"' in html and "/api/feedback" in html
         assert 'id="teach-target"' in html and "selectFeedTarget" in html
+        assert 'id="bell-btn"' in html and "interactive-widget=resizes-content" in html
         assert "fonts.googleapis.com" not in html.split("</head>")[0]
 
         # Selecting an older feed row overrides live context with that row's round/event/item.
@@ -144,6 +145,36 @@ def test_read_tail_thoughts_seeks_large_file(tmp_path: Path) -> None:
     filtered, offset_f = read_tail_thoughts(p, limit=10, allowed_tags={"BUY"})
     assert offset_f == p.stat().st_size
     assert [e["seq"] for e in filtered] == [i for i in range(500, 1000, 50)]
+
+
+def test_push_event_result_emits_thought_and_sms(tmp_path: Path, monkeypatch: object) -> None:
+    import subprocess
+    from types import SimpleNamespace
+
+    from backpack_brawl_bot.automation.notifications import push_event_result
+    from backpack_brawl_bot.automation.thought_feed import read_tail_thoughts
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: object) -> SimpleNamespace:
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout='{"id":"1"}', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)  # type: ignore[attr-defined]
+    tp = tmp_path / "live_thoughts.jsonl"
+    res = push_event_result(
+        "Merge Madness Done",
+        "2 run(s) | Best 42,100 | Rewards claimed: 5",
+        tag="MINIGAME",
+        sms_to="6199079955@tmomail.net",
+        thoughts_path=tp,
+    )
+    assert res["sms_ok"] is True
+    assert len(calls) == 1 and "6199079955@tmomail.net" in calls[0]
+    evts, _ = read_tail_thoughts(tp, limit=5)
+    assert len(evts) == 1
+    assert evts[0]["tag"] == "MINIGAME"
+    assert evts[0]["meta"]["notify"] is True
 
 
 def test_capture_settled_end_board_peeks_and_restores(tmp_path: Path) -> None:

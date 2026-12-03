@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 
 from backpack_brawl_bot.automation.controller import DeviceController
+from backpack_brawl_bot.automation.notifications import push_event_result
 from backpack_brawl_bot.automation.revenue_ledger import (
     DailyRevenueState,
     parse_active_quests,
@@ -1233,7 +1234,41 @@ def collect_daily_revenue(
     ledger.save(cfg.ledger_path)
 
     report.elapsed_s = time.monotonic() - t0
-    if thought_feed is not None:
+    summary_parts: list[str] = []
+    if report.claims_made:
+        summary_parts.append(f"{report.claims_made} claims")
+    if report.garden_actions:
+        summary_parts.append(f"Garden {report.garden_actions} acts")
+    if report.merge_moves_played:
+        summary_parts.append(f"Merge Madness {report.merge_moves_played} moves")
+    if report.relic_mines:
+        summary_parts.append(f"Relic mines {report.relic_mines}")
+    if report.event_tickets_claimed:
+        summary_parts.append(f"Event tickets +{report.event_tickets_claimed}")
+    if report.chests_opened:
+        summary_parts.append(f"Chests {report.chests_opened}")
+    if report.coins_delta or report.gems_delta:
+        summary_parts.append(f"{report.coins_delta:+d} coins, {report.gems_delta:+d} gems")
+
+    event_surfaces = {"wild_garden", "yule_event", "endless_riches", "events", "collection"}
+    did_minigame_or_event = bool(
+        set(report.surfaces_run) & event_surfaces
+        or report.garden_actions
+        or report.merge_moves_played
+        or report.relic_mines
+        or report.event_tickets_claimed
+    )
+    if did_minigame_or_event and summary_parts:
+        tag = "MINIGAME" if (report.garden_actions or report.merge_moves_played or report.relic_mines) else "EVENT"
+        push_event_result(
+            f"Events & Minigames ({', '.join(report.surfaces_run[:4])})",
+            " | ".join(summary_parts) + f" ({report.elapsed_s:.0f}s)",
+            tag=tag,
+            meta=report.to_dict(),
+            thought_feed=thought_feed,
+            send_sms=(cfg.settle_delay_s > 0),
+        )
+    elif thought_feed is not None:
         thought_feed.emit(
             "REVENUE",
             (

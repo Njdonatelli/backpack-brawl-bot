@@ -122,7 +122,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v6";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v7";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -139,6 +139,17 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      if (list.length > 0 && "focus" in list[0]) return list[0].focus();
+      if (self.clients.openWindow) return self.clients.openWindow("/live");
+      return undefined;
+    })
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") {
     return;
@@ -147,15 +158,30 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin || url.pathname.startsWith("/events") || url.pathname.startsWith("/api/")) {
     return;
   }
-  // Stale-while-revalidate: paint cached shell instantly even on flaky Wi-Fi, refresh in background.
+  // HTML navigations (/live): fast 500ms network-first so updates appear on first refresh,
+  // falling back to cache immediately if the LAN server is offline.
+  if (event.request.mode === "navigate" || url.pathname === "/" || url.pathname === "/live") {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) => {
+        const net = fetch(event.request).then((resp) => {
+          if (resp && resp.status === 200) cache.put(event.request, resp.clone());
+          return resp;
+        });
+        const fallback = new Promise((resolve) => {
+          setTimeout(() => cache.match(event.request).then((c) => { if (c) resolve(c); }), 500);
+        });
+        return Promise.race([net, fallback]).catch(() => cache.match(event.request));
+      })
+    );
+    return;
+  }
+  // Static icons/manifest: stale-while-revalidate.
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
       cache.match(event.request).then((cached) => {
         const net = fetch(event.request)
           .then((resp) => {
-            if (resp && resp.status === 200) {
-              cache.put(event.request, resp.clone());
-            }
+            if (resp && resp.status === 200) cache.put(event.request, resp.clone());
             return resp;
           })
           .catch(() => cached);
@@ -170,7 +196,7 @@ LIVE_FEED_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#306230">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -221,7 +247,7 @@ LIVE_FEED_HTML = """<!doctype html>
   color-scheme:dark;
 }
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;height:100%;height:100dvh;overflow:hidden;background:var(--gb-shell);color:var(--lcd-3);font-family:var(--mono);-webkit-font-smoothing:antialiased}
+html,body{margin:0;padding:0;height:100%;height:var(--app-h,100dvh);overflow:hidden;background:var(--gb-shell);color:var(--lcd-3);font-family:var(--mono);-webkit-font-smoothing:antialiased}
 body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-top)) 6px calc(6px + env(safe-area-inset-bottom)) 6px}
 .unit{flex:1;min-height:0;width:100%;max-width:860px;margin:0 auto;display:flex;flex-direction:column;background:var(--gb-shell);border:3px solid var(--gb-shell-lo);border-radius:12px 12px 28px 12px;box-shadow:inset 3px 3px 0 var(--gb-shell-hi),inset -3px -3px 0 var(--gb-shell-lo),0 6px 18px rgba(0,0,0,.25);padding:8px 10px}
 .unit-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px 6px}
@@ -229,7 +255,7 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .brand-name{font:400 10px/1.2 var(--pixel);color:var(--gb-stripe-b);letter-spacing:.03em;white-space:nowrap}
 .brand-sub{font:600 10px/1.2 var(--mono);color:var(--gb-bezel);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .head-actions{display:flex;gap:5px;flex-shrink:0}
-.hw-btn{font:400 8px/1.2 var(--pixel);letter-spacing:.03em;min-height:28px;padding:5px 8px;border-radius:4px;border:2px solid var(--gb-bezel-lo);background:var(--gb-bezel);color:#F3F2EC;cursor:pointer;box-shadow:0 2px 0 var(--gb-bezel-lo);white-space:nowrap}
+.hw-btn{font:400 8px/1.2 var(--pixel);letter-spacing:.03em;min-height:28px;padding:5px 7px;border-radius:4px;border:2px solid var(--gb-bezel-lo);background:var(--gb-bezel);color:#F3F2EC;cursor:pointer;box-shadow:0 2px 0 var(--gb-bezel-lo);white-space:nowrap;touch-action:manipulation}
 .hw-btn:active{transform:translateY(1px);box-shadow:0 1px 0 var(--gb-bezel-lo)}
 .hw-btn.ab{background:var(--gb-accent);border-color:#5E1335;color:var(--gb-accent-text);box-shadow:0 2px 0 #5E1335}
 .hw-btn.ab:hover{background:var(--gb-accent-hi)}
@@ -256,17 +282,18 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .kpi .v{font:400 9px/1.3 var(--pixel);color:var(--lcd-3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .controls{flex:0 0 auto;display:flex;flex-direction:column;gap:5px;margin-top:6px}
 .filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
-.px-btn{font:400 7.5px/1.2 var(--pixel);min-height:28px;padding:4px 3px;border:2px solid var(--lcd-3);background:var(--lcd-0);color:var(--lcd-3);cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden}
+.px-btn{font:400 7.5px/1.2 var(--pixel);min-height:28px;padding:4px 3px;border:2px solid var(--lcd-3);background:var(--lcd-0);color:var(--lcd-3);cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;touch-action:manipulation}
 .px-btn.active{background:var(--lcd-3);color:var(--lcd-0)}
 .search-row{display:flex;gap:4px;align-items:center}
 .search{flex:1;min-width:0;min-height:28px;padding:4px 7px;border:2px solid var(--lcd-3);background:var(--lcd-0);color:var(--lcd-3);font:500 12px/1.2 var(--mono)}
 .search::placeholder{color:var(--lcd-2)}
 .clr-btn{flex:0 0 auto;padding:4px 8px}
 .feed{flex:1;min-height:0;margin-top:6px;background:var(--lcd-1);border:2px solid var(--lcd-3);padding:5px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-.row{display:flex;flex-direction:column;gap:3px;padding:5px 7px;border:2px solid var(--lcd-2);background:var(--lcd-0);cursor:pointer}
+.row{display:flex;flex-direction:column;gap:3px;padding:5px 7px;border:2px solid var(--lcd-2);background:var(--lcd-0);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .row.lvl-ok,.row.lvl-sig{border-color:var(--lcd-3)}
 .row.lvl-bad{border-color:var(--lcd-3);background:var(--lcd-1)}
 .row.selected{border-color:var(--lcd-3);background:var(--lcd-1);box-shadow:inset 5px 0 0 var(--lcd-3)}
+.row.selected .tag{background:var(--lcd-3);color:var(--lcd-0)}
 .row-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ts{font:600 11px/1.2 var(--mono);color:var(--lcd-2);white-space:nowrap}
 .tag{display:inline-block;font:400 8px/1.2 var(--pixel);padding:2px 5px;border:2px solid var(--lcd-3);background:var(--lcd-1);color:var(--lcd-3);white-space:nowrap}
@@ -285,7 +312,24 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .teach-target-txt{font:600 11px/1.25 var(--mono);color:var(--lcd-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .kinds{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
 .teach-status{font:600 11px/1.35 var(--mono);color:var(--lcd-3);word-break:break-word}
+.toast{display:none;flex:0 0 auto;margin-top:4px;padding:5px 7px;border:2px solid var(--lcd-3);background:var(--lcd-3);color:var(--lcd-0);font:600 11.5px/1.3 var(--mono);cursor:pointer;word-break:break-word}
+.toast.show{display:block}
 .hw-btn.on{background:var(--lcd-3);color:var(--lcd-0)}
+/* Compact spacing when TEACH is open or on-screen keyboard is active */
+body.teach-open .kpis{margin-top:4px}
+body.teach-open .kpi{padding:2px 4px}
+body.teach-open .controls{margin-top:4px;gap:3px}
+body.teach-open .feed{margin-top:4px}
+body.kbd-open{padding:2px 3px}
+body.kbd-open .unit{padding:4px 5px;border-radius:6px}
+body.kbd-open .unit-head{padding:0 1px 3px}
+body.kbd-open .bezel{padding:4px 5px;border-radius:6px}
+body.kbd-open .bezel-top,body.kbd-open .battery-col,body.kbd-open .lcd-head,body.kbd-open .kpis,body.kbd-open .unit-foot{display:none}
+body.kbd-open.kbd-teach .controls{display:none}
+body.kbd-open .lcd{padding:4px}
+body.kbd-open .teach{margin-top:0;padding:4px;gap:3px}
+body.kbd-open .feed{margin-top:4px;padding:4px;gap:3px}
+body.kbd-open .row{padding:4px 6px}
 .speaker{display:flex;gap:4px}
 .slot{width:4px;height:14px;border-radius:2px;background:var(--gb-shell-lo);transform:rotate(-28deg);box-shadow:inset 1px 1px 0 rgba(0,0,0,.35)}
 @media (max-width:560px){
@@ -313,6 +357,7 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
     </div>
     <div class="head-actions">
       <button class="hw-btn ab hidden" id="install-btn" type="button">APP</button>
+      <button class="hw-btn" id="bell-btn" type="button" title="Minigame & event push alerts">BELL</button>
       <button class="hw-btn" id="teach-btn" type="button">TEACH</button>
       <button class="hw-btn" id="theme-btn" type="button">NIGHT</button>
       <button class="hw-btn ab" id="pause-btn" type="button">PAUSE</button>
@@ -360,6 +405,7 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
         </div>
 
         <div class="install-tip" id="install-tip"></div>
+        <div class="toast" id="toast" role="status" aria-live="assertive"></div>
 
         <div class="teach" id="teach" aria-label="Teach the bot">
           <div class="teach-target" id="teach-target">
@@ -400,9 +446,17 @@ const GROUPS={
   SHOP:new Set(["THINK","OFFER","BUY","SKIP","BANISH","LOCK","REROLL"]),
   BOARD:new Set(["SELL","REPACK","RESCUE"]),
   COMBAT:new Set(["BATTLE","STATS","SCREEN"]),
-  ALERTS:new Set(["SESSION","WATCHDOG","REASSESS","BANISH","YOU"])
+  ALERTS:new Set(["SESSION","WATCHDOG","REASSESS","BANISH","MINIGAME","EVENT","REVENUE","REWARD","HEART","YOU"])
 };
-const state={group:"ALL",query:"",paused:false,rows:[],wins:0,losses:0,maxRows:400,deferredPrompt:null};
+const NOTIFY_TAGS=new Set(["MINIGAME","EVENT","REVENUE","REWARD","REASSESS","WATCHDOG"]);
+const state={group:"ALL",query:"",paused:false,rows:[],wins:0,losses:0,maxRows:400,deferredPrompt:null,connectedAt:0};
+const rowEvMap=new WeakMap();
+let teachKind="note";
+let selectedTarget=null;
+let autoFilledVal="";
+let notifyOn=false;
+let toastTimer=null;
+
 const feedEl=document.getElementById("feed");
 const emptyEl=document.getElementById("empty-msg");
 const ledEl=document.getElementById("led");
@@ -410,8 +464,10 @@ const connBadge=document.getElementById("conn-badge");
 const srcLine=document.getElementById("source-line");
 const pauseBtn=document.getElementById("pause-btn");
 const themeBtn=document.getElementById("theme-btn");
+const bellBtn=document.getElementById("bell-btn");
 const installBtn=document.getElementById("install-btn");
 const installTip=document.getElementById("install-tip");
+const toastEl=document.getElementById("toast");
 
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function matchesFilter(ev){
@@ -455,10 +511,16 @@ function makeRow(ev){
     `${ctx?`<span class="ctx">${esc(ctx)}</span>`:""}</div>`+
     `<div class="msg">${esc(ev.msg||"")}</div>`;
   if((ev.tag||"").toUpperCase()!=="YOU"){
-    div.addEventListener("click",()=>selectFeedTarget(ev,div));
+    rowEvMap.set(div,ev);
   }
   return div;
 }
+feedEl.addEventListener("click",e=>{
+  const row=e.target&&e.target.closest?e.target.closest(".row"):null;
+  if(!row)return;
+  const ev=rowEvMap.get(row);
+  if(ev)selectFeedTarget(ev,row);
+});
 function renderAll(){
   feedEl.innerHTML="";
   const vis=state.rows.filter(matchesFilter);
@@ -471,10 +533,11 @@ function renderAll(){
   feedEl.appendChild(frag);
   if(!state.paused)feedEl.scrollTop=feedEl.scrollHeight;
 }
-function pushEvent(ev){
+function pushEvent(ev,isLive){
   state.rows.push(ev);
   if(state.rows.length>state.maxRows)state.rows.shift();
   updateKpis(ev);
+  if(isLive)maybeNotifyEvent(ev);
   if(!matchesFilter(ev))return;
   if(emptyEl&&emptyEl.parentNode)emptyEl.remove();
   if(feedEl.firstElementChild&&feedEl.firstElementChild.classList.contains("empty"))feedEl.innerHTML="";
@@ -551,9 +614,73 @@ if(!window.matchMedia("(display-mode: standalone)").matches && !window.isSecureC
   installBtn.title="Chrome install instructions";
 }
 
+function showToast(txt){
+  toastEl.textContent=txt;
+  toastEl.classList.add("show");
+  if(toastTimer)clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>toastEl.classList.remove("show"),6500);
+}
+toastEl.addEventListener("click",()=>toastEl.classList.remove("show"));
+function playGbChime(){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return;
+    const ac=new AC();
+    const now=ac.currentTime;
+    [[587.3,0,0.09],[880,0.09,0.14]].forEach(([f,dt,dur])=>{
+      const o=ac.createOscillator(),g=ac.createGain();
+      o.type="square";o.frequency.value=f;
+      g.gain.setValueAtTime(0.06,now+dt);g.gain.exponentialRampToValueAtTime(0.001,now+dt+dur);
+      o.connect(g);g.connect(ac.destination);o.start(now+dt);o.stop(now+dt+dur);
+    });
+    setTimeout(()=>ac.close().catch(()=>{}),400);
+  }catch(_){}
+}
+function applyBellUi(){
+  bellBtn.classList.toggle("on",notifyOn);
+  bellBtn.textContent=notifyOn?"BELL*":"BELL";
+}
+try{notifyOn=localStorage.getItem("bbb_gb_notify")==="1";}catch(_){}
+applyBellUi();
+bellBtn.addEventListener("click",async()=>{
+  notifyOn=!notifyOn;
+  try{localStorage.setItem("bbb_gb_notify",notifyOn?"1":"0");}catch(_){}
+  applyBellUi();
+  if(!notifyOn){showToast("Browser alerts muted (lock-screen SMS still active).");return;}
+  playGbChime();
+  if("Notification" in window&&window.isSecureContext){
+    try{
+      const perm=await Notification.requestPermission();
+      showToast(perm==="granted"?"Push alerts ON (OS + chime + SMS).":"Chime+toast ON (browser permission denied; SMS still active).");
+      return;
+    }catch(_){}
+  }
+  showToast("Chime+toast ON. Lock-screen SMS is active; OS browser push requires HTTPS (Tailscale).");
+});
+function maybeNotifyEvent(ev){
+  if(!state.connectedAt||(Date.now()-state.connectedAt)<1800)return;
+  const tag=String(ev.tag||"").toUpperCase();
+  const meta=ev.meta||{};
+  if(!meta.notify&&!NOTIFY_TAGS.has(tag))return;
+  const title=meta.title||`BBB ${tag}`;
+  const body=String(ev.msg||"");
+  showToast(`[${tag}] ${body}`);
+  if(!notifyOn)return;
+  playGbChime();
+  if("Notification" in window&&Notification.permission==="granted"){
+    const opts={body:body,icon:"/icon-192.png",tag:`bbb-${tag.toLowerCase()}`};
+    if(navigator.serviceWorker&&navigator.serviceWorker.ready){
+      navigator.serviceWorker.ready.then(reg=>reg.showNotification(title,opts)).catch(()=>{try{new Notification(title,opts);}catch(_){}});
+    }else{
+      try{new Notification(title,opts);}catch(_){}
+    }
+  }
+}
+
 function connect(){
   const es=new EventSource("/events?tail=80");
   es.addEventListener("open",()=>{
+    state.connectedAt=Date.now();
     ledEl.classList.add("on");
     connBadge.classList.remove("off");
     connBadge.textContent="LIVE";
@@ -567,7 +694,7 @@ function connect(){
     }catch(_){}
   });
   es.addEventListener("thought",e=>{
-    try{pushEvent(JSON.parse(e.data));}catch(_){}
+    try{pushEvent(JSON.parse(e.data),true);}catch(_){}
   });
   es.addEventListener("error",()=>{
     ledEl.classList.remove("on");
@@ -575,7 +702,6 @@ function connect(){
     connBadge.textContent="LINKING";
   });
 }
-connect();
 
 const TEACH_HINTS={
   note:"Note for the tuning agent...",
@@ -592,9 +718,30 @@ const teachStatus=document.getElementById("teach-status");
 const teachTargetEl=document.getElementById("teach-target");
 const teachTargetTxt=document.getElementById("teach-target-txt");
 const teachTargetClr=document.getElementById("teach-target-clr");
-let teachKind="note";
-let selectedTarget=null;
-let autoFilledVal="";
+const filterInput=document.getElementById("q");
+
+// Keyboard-aware compact layout using visualViewport + input focus.
+function syncKeyboardLayout(){
+  const vv=window.visualViewport;
+  const active=document.activeElement;
+  const inTeach=active===teachText;
+  const inInput=inTeach||active===filterInput;
+  const shrunk=vv?(vv.height<window.innerHeight*0.80):false;
+  const kbd=shrunk||(inInput&&window.innerWidth<=760);
+  if(vv){
+    document.documentElement.style.setProperty("--app-h",`${Math.round(vv.height)}px`);
+  }
+  document.body.classList.toggle("kbd-open",kbd);
+  document.body.classList.toggle("kbd-teach",kbd&&inTeach);
+}
+if(window.visualViewport){
+  window.visualViewport.addEventListener("resize",syncKeyboardLayout);
+  window.visualViewport.addEventListener("scroll",syncKeyboardLayout);
+}
+[teachText,filterInput].forEach(inp=>{
+  inp.addEventListener("focus",()=>setTimeout(syncKeyboardLayout,60));
+  inp.addEventListener("blur",()=>setTimeout(syncKeyboardLayout,120));
+});
 
 function extractTargetItem(ev){
   const meta=ev.meta||{};
@@ -673,10 +820,11 @@ function selectFeedTarget(ev,rowEl){
   if(!teachEl.classList.contains("show")){
     teachEl.classList.add("show");
     teachBtn.classList.add("on");
+    document.body.classList.add("teach-open");
     refreshSteering();
   }
   syncTeachTargetUi();
-  teachText.focus();
+  rowEl.scrollIntoView({block:"nearest"});
 }
 teachTargetClr.addEventListener("click",clearFeedTarget);
 
@@ -695,7 +843,9 @@ teachBtn.addEventListener("click",()=>{
   const show=!teachEl.classList.contains("show");
   teachEl.classList.toggle("show",show);
   teachBtn.classList.toggle("on",show);
-  if(show){refreshSteering();teachText.focus();}
+  document.body.classList.toggle("teach-open",show);
+  if(show){refreshSteering();}
+  else{teachText.blur();}
 });
 document.querySelectorAll(".kinds .px-btn").forEach(btn=>{
   btn.addEventListener("click",()=>{
@@ -742,6 +892,7 @@ async function sendTeach(){
 }
 teachSend.addEventListener("click",sendTeach);
 teachText.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();sendTeach();}});
+connect();
 </script>
 </body>
 </html>
