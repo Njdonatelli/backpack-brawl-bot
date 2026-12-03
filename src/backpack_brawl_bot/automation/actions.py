@@ -1523,7 +1523,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         ),
                                         empty_cells=empty_cells,
                                         already_scanned=scanned_board_cells,
-                                        max_inspect=4,
+                                        max_inspect=(8 if (gold >= 20 or _sc >= 40.0) else 5),
                                     )
                                     if not sold_vis:
                                         break
@@ -1589,6 +1589,60 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     fit_targets = self._find_fitting_targets_for_item(
                                         cal, current_state.grid.unlocked_mask, empty_cells, place_item
                                     )
+                                    if (
+                                        not fit_targets
+                                        and self._settle_delay_s > 0
+                                        and last_frame is not None
+                                        and len(place_item.cells) >= 2
+                                        and len(empty_cells) >= len(place_item.cells)
+                                        and _sc >= 12.0
+                                        and repacks_this_turn < (3 if _sc >= 40.0 else 2)
+                                        and time.monotonic() < turn_deadline - 7.0
+                                    ):
+                                        item_w = max(1, len({c.col for c in place_item.cells}))
+                                        item_h = max(1, len({c.row for c in place_item.cells}))
+                                        self._think(
+                                            "REPACK",
+                                            f"Post-carve CP-SAT repack for {item_w}x{item_h} {label} ({_sc:+.1f})",
+                                        )
+                                        ok_rp, last_frame, rp_xy, rp_rot, _rp_h = self._repack_board_for_dims(
+                                            last_frame,
+                                            current_state,
+                                            cal,
+                                            dy_off,
+                                            item_w,
+                                            item_h,
+                                            executed_ops,
+                                            deadline_ts=turn_deadline,
+                                            allow_zero_moves=False,
+                                        )
+                                        if ok_rp:
+                                            self._think(
+                                                "REPACK",
+                                                f"Opened post-carve {item_w}x{item_h} pocket for {label}",
+                                                level="ok",
+                                            )
+                                            repacks_this_turn += 1
+                                            if hasattr(self._recognizer, "detect_occupied_cells"):
+                                                occupied = self._recognizer.detect_occupied_cells(
+                                                    last_frame, current_state.grid.unlocked_mask
+                                                )
+                                            empty_cells = _find_empty_unlocked_cells(
+                                                current_state.grid.unlocked_mask, occupied
+                                            )
+                                            fit_targets = self._find_fitting_targets_for_item(
+                                                cal,
+                                                current_state.grid.unlocked_mask,
+                                                empty_cells,
+                                                place_item,
+                                                partner_cells=p_cells or None,
+                                                placed_items=current_state.grid.placed_items,
+                                                occupied_cells=occupied,
+                                                bag_bonuses=current_state.grid.bag_bonuses,
+                                            )
+                                            if not fit_targets and rp_xy is not None:
+                                                rp_deg: Rotation = ((rp_rot * 90) % 360)  # type: ignore[assignment]
+                                                fit_targets = [(rp_xy, rp_deg)]
 
                     landed_origin: Coord | None = None
                     if is_bag_offer:

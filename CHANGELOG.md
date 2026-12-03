@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.25] - 2026-12-02
+
+### Fixed
+- Added post-carve OR-Tools CP-SAT repacking in `actions.py` immediately after `_sell_untracked_weak_board_cell` frees enough scattered empty cells for a multi-cell upgrade (e.g., `Jagged Blade (+93.0)` on R11), and widened board junk scanning (`max_inspect=8` when `gold >= 20` or `score >= 40`).
+- Expanded `_RONAN_JUNK_BOARD` in `hero_policy.py` (`watermelon`, `fence`, `spiked fence`, `soul`, `ghost`, `bite trap`, `discordant harp`, `ancient vessel`, `emerald scarab`, `serpent's tongue`, `treasure chest`, `donut`, `carrot`, `potato`, `stinkbug`, `wild rose`) so free Relic/Boon board clutter (`Watermelon` 2x2!) gets carved cleanly instead of stranding `67g` unspent.
+- Added clamped-dimension fallback in `_rescue_storage_sweep` (`storage_ops.py`) so touching sprites in a crowded Storage tray (`st >= 2`, merged bbox >2x2) still get rescued onto open board cells (`wasted=6` fix).
+
 ## [0.9.24] - 2026-12-02
 
 ### Fixed

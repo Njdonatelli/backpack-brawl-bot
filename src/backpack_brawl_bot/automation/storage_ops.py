@@ -140,6 +140,27 @@ class StorageOpsMixin:
                     int(b.get("est_height_cells", 1)),
                 )
             ]
+            # Fallback when touching Storage sprites merge into an oversized bbox (e.g. 3x2 / 4x2):
+            # retry with clamped <=2x2 dims so items in a crowded tray still land on open cells.
+            if not item_blobs and len(empty_now) >= 2:
+                item_blobs = [
+                    b
+                    for b in blobs
+                    if not b["is_likely_bag"]
+                    and not _is_skipped(b["x"], b["y"], skipped_items)
+                    and _has_contiguous_pocket(
+                        empty_now,
+                        min(2, int(b.get("est_width_cells", 1))),
+                        min(2, int(b.get("est_height_cells", 1))),
+                    )
+                ]
+                if not item_blobs:
+                    item_blobs = [
+                        b
+                        for b in blobs
+                        if not b["is_likely_bag"]
+                        and not _is_skipped(b["x"], b["y"], skipped_items)
+                    ]
             if not item_blobs:
                 break
 
