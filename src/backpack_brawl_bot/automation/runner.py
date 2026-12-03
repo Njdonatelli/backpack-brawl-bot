@@ -760,6 +760,8 @@ class BotRunner:
         last_rewards_sweep_ts = -1e9
         stop_reason = ""
         last_emitted_screen: str | None = None
+        last_battle_frame: Any = None
+        static_battle_polls = 0
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -796,7 +798,7 @@ class BotRunner:
                         if len(round_durations) >= 3
                         else max(max_avg_round_s, 60.0)
                     )
-                    limit_s = max(115.0, 2.0 * baseline_avg)
+                    limit_s = max(175.0, 2.0 * baseline_avg)
                     eff_limit_s = limit_s
                     if saw_battle_this_round and elapsed_s > limit_s and elapsed_s <= limit_s + 25.0:
                         if screen in (ScreenState.POST_BATTLE, ScreenState.MATCH_END):
@@ -1249,6 +1251,26 @@ class BotRunner:
                     assessed_battle_this_round = False
                     extra_heart_taps_this_battle = 0
                     consecutive_shop_turns = 0
+                    if (
+                        poll_delay_s > 0
+                        and last_battle_frame is not None
+                        and getattr(last_battle_frame, "shape", None) == getattr(frame, "shape", None)
+                        and float(np.abs(frame.astype(np.int16) - last_battle_frame.astype(np.int16)).mean()) < 1.2
+                    ):
+                        static_battle_polls += 1
+                        if static_battle_polls >= 2:
+                            # An accidental tooltip popup during BATTLE pauses the fight; tap safe border to dismiss it.
+                            fh_b, fw_b = int(frame.shape[0]), int(frame.shape[1])
+                            ctrl.click(int(fw_b * 0.04), int(fh_b * 0.14))
+                            gestures += 1
+                            static_battle_polls = 0
+                            self._append_jsonl(
+                                log_path,
+                                {"event": "battle_tooltip_dismissed", "match_idx": match_idx, "round_num": match_turns},
+                            )
+                    else:
+                        static_battle_polls = 0
+                    last_battle_frame = frame
                     if save_previews_dir is not None:
                         _save_preview(
                             frame, save_previews_dir / f"{hero.lower()}_m{match_idx}_late_battle.jpg"

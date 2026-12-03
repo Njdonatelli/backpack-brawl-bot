@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.37] - 2026-12-03
+
+### Fixed
+- **Paused-Battle Tooltip Auto-Dismiss & Watchdog Floor (`automation/runner.py`):** Added static-frame detection during `ScreenState.BATTLE` (2 identical polls -> tap safe margin `(0.04, 0.14)`) to automatically dismiss accidental battle item tooltips that pause the fight (`watchdog_m1_r9.jpg`), and raised `round_watchdog` floor from `115s` to `175s` so `90s` rich shop turns + `24s` Storage rescue + long battles never false-trigger the watchdog.
+
 ## [0.9.36] - 2026-12-03
 
 ### Fixed
