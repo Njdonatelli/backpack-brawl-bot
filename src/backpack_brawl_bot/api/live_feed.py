@@ -20,6 +20,14 @@ from backpack_brawl_bot.automation.thought_feed import (
     read_tail_thoughts,
     resolve_live_feed_path,
 )
+from backpack_brawl_bot.automation.user_feedback import (
+    DEFAULT_FEEDBACK_PATH,
+    build_item_directives,
+    read_feedback,
+    record_feedback,
+)
+
+MAX_FEEDBACK_BODY_BYTES = 4096
 
 # 16x16 pixel-art Game Boy DMG-01 icon palette & sprite (upscaled crisp nearest-neighbor).
 _ICON_PALETTE: dict[str, tuple[int, int, int, int]] = {
@@ -114,7 +122,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v2";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v3";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -264,6 +272,11 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .install-tip{flex:0 0 auto;display:none;margin-top:5px;padding:6px;border:2px dashed var(--lcd-3);background:var(--lcd-1);font:500 11px/1.4 var(--mono);color:var(--lcd-3)}
 .install-tip.show{display:block}
 .unit-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:6px 4px 0;font:600 9px/1.2 var(--mono);color:var(--gb-bezel)}
+.teach{display:none;flex-direction:column;gap:4px;margin-top:5px;padding:5px;border:2px solid var(--lcd-3);background:var(--lcd-1)}
+.teach.show{display:flex}
+.kinds{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
+.teach-status{font:600 11px/1.35 var(--mono);color:var(--lcd-3);word-break:break-word}
+.hw-btn.on{background:var(--lcd-3);color:var(--lcd-0)}
 .speaker{display:flex;gap:4px}
 .slot{width:4px;height:14px;border-radius:2px;background:var(--gb-shell-lo);transform:rotate(-28deg);box-shadow:inset 1px 1px 0 rgba(0,0,0,.35)}
 @media (max-width:560px){
@@ -291,6 +304,7 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
     </div>
     <div class="head-actions">
       <button class="hw-btn ab hidden" id="install-btn" type="button">APP</button>
+      <button class="hw-btn" id="teach-btn" type="button">TEACH</button>
       <button class="hw-btn" id="theme-btn" type="button">NIGHT</button>
       <button class="hw-btn ab" id="pause-btn" type="button">PAUSE</button>
     </div>
@@ -338,6 +352,21 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 
         <div class="install-tip" id="install-tip"></div>
 
+        <div class="teach" id="teach" aria-label="Teach the bot">
+          <div class="kinds" role="group" aria-label="Feedback type">
+            <button class="px-btn active" data-kind="note" type="button">NOTE</button>
+            <button class="px-btn" data-kind="bad" type="button">BAD</button>
+            <button class="px-btn" data-kind="avoid" type="button">AVOID</button>
+            <button class="px-btn" data-kind="prefer" type="button">PREFER</button>
+            <button class="px-btn" data-kind="rule" type="button">RULE</button>
+          </div>
+          <div class="search-row">
+            <input class="search" id="teach-text" type="text" maxlength="600" autocomplete="off" placeholder="Note for the tuning agent...">
+            <button class="px-btn clr-btn" id="teach-send" type="button">SEND</button>
+          </div>
+          <div class="teach-status" id="teach-status">Steering: none</div>
+        </div>
+
         <div class="feed" id="feed" aria-live="polite">
           <div class="empty" id="empty-msg">WAITING FOR LIVE THOUGHTS...</div>
         </div>
@@ -358,7 +387,7 @@ const GROUPS={
   SHOP:new Set(["THINK","OFFER","BUY","SKIP","BANISH","LOCK","REROLL"]),
   BOARD:new Set(["SELL","REPACK","RESCUE"]),
   COMBAT:new Set(["BATTLE","STATS","SCREEN"]),
-  ALERTS:new Set(["SESSION","WATCHDOG","REASSESS","BANISH"])
+  ALERTS:new Set(["SESSION","WATCHDOG","REASSESS","BANISH","YOU"])
 };
 const state={group:"ALL",query:"",paused:false,rows:[],wins:0,losses:0,maxRows:400,deferredPrompt:null};
 const feedEl=document.getElementById("feed");
@@ -522,6 +551,64 @@ function connect(){
   });
 }
 connect();
+
+const TEACH_HINTS={
+  note:"Note for the tuning agent...",
+  bad:"What went wrong this round?",
+  avoid:"Item to NEVER buy (e.g. Treasure Chest)",
+  prefer:"Item to buy MORE (e.g. Banana)",
+  rule:"Game fact (e.g. Leather Boots give no stamina)"
+};
+const teachEl=document.getElementById("teach");
+const teachBtn=document.getElementById("teach-btn");
+const teachText=document.getElementById("teach-text");
+const teachSend=document.getElementById("teach-send");
+const teachStatus=document.getElementById("teach-status");
+let teachKind="note";
+function renderSteering(d){
+  const av=(d.directives&&d.directives.avoid)||[];
+  const pr=(d.directives&&d.directives.prefer)||[];
+  const parts=[];
+  if(av.length)parts.push(`AVOID ${av.join(", ")}`);
+  if(pr.length)parts.push(`PREFER ${pr.join(", ")}`);
+  teachStatus.textContent=parts.length?`Steering: ${parts.join(" · ")}`:"Steering: none";
+}
+async function refreshSteering(){
+  try{const r=await fetch("/api/feedback?tail=0",{cache:"no-store"});if(r.ok)renderSteering(await r.json());}catch(_){}
+}
+teachBtn.addEventListener("click",()=>{
+  const show=!teachEl.classList.contains("show");
+  teachEl.classList.toggle("show",show);
+  teachBtn.classList.toggle("on",show);
+  if(show){refreshSteering();teachText.focus();}
+});
+document.querySelectorAll(".kinds .px-btn").forEach(btn=>{
+  btn.addEventListener("click",()=>{
+    document.querySelectorAll(".kinds .px-btn").forEach(b=>b.classList.remove("active"));
+    btn.classList.add("active");
+    teachKind=btn.dataset.kind;
+    teachText.placeholder=TEACH_HINTS[teachKind]||"";
+  });
+});
+async function sendTeach(){
+  const text=teachText.value.trim();
+  if(!text)return;
+  teachSend.disabled=true;
+  try{
+    const r=await fetch("/api/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:teachKind,text:text})});
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);
+    const rec=d.record||{};
+    const ctx=(rec.match_idx&&rec.round_num)?` @M${rec.match_idx}R${rec.round_num}`:"";
+    pushEvent({tag:"YOU",level:"sig",time:(rec.time||"").slice(11),match_idx:rec.match_idx||0,round_num:rec.round_num||0,msg:`${teachKind.toUpperCase()}${ctx}: ${text}`});
+    teachText.value="";
+    renderSteering(d);
+  }catch(err){
+    teachStatus.textContent=`Send failed: ${err.message||err}`;
+  }finally{teachSend.disabled=false;}
+}
+teachSend.addEventListener("click",sendTeach);
+teachText.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();sendTeach();}});
 </script>
 </body>
 </html>
@@ -547,6 +634,7 @@ def create_live_feed_server(
     runs_dir: Path = Path("runs"),
     explicit_file: Path | None = None,
     poll_interval_s: float = 0.25,
+    feedback_path: Path = DEFAULT_FEEDBACK_PATH,
 ) -> ThreadingHTTPServer:
     """Create a stdlib ThreadingHTTPServer serving the Game Boy PWA + SSE live thought feed."""
 
@@ -583,6 +671,72 @@ def create_live_feed_server(
                 return True
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return False
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            self._send_bytes(
+                status,
+                "application/json; charset=utf-8",
+                json.dumps(payload, ensure_ascii=False).encode(),
+            )
+
+        def _feedback_payload(self, *, tail: int) -> dict[str, Any]:
+            entries = read_feedback(feedback_path)
+            directives = build_item_directives(entries)
+            return {
+                "version": __version__,
+                "count": len(entries),
+                "entries": entries[-tail:] if tail else [],
+                "directives": {
+                    "avoid": sorted(directives.avoid),
+                    "prefer": sorted(directives.prefer),
+                },
+            }
+
+        def _live_context(self) -> dict[str, Any]:
+            """Tag feedback with the bot's current match/round and latest thought."""
+            feed_path = resolve_live_feed_path(runs_dir, explicit_file)
+            if feed_path is None or not feed_path.exists():
+                return {}
+            items, _ = read_tail_thoughts(feed_path, limit=1)
+            if not items:
+                return {}
+            last = items[-1]
+            return {
+                "match_idx": last.get("match_idx") or None,
+                "round_num": last.get("round_num") or None,
+                "version": last.get("version"),
+                "last_event": f"{last.get('tag', '')}: {str(last.get('msg', ''))[:200]}",
+            }
+
+        def do_POST(self) -> None:
+            route = urlparse(self.path).path.rstrip("/") or "/"
+            if route != "/api/feedback":
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > MAX_FEEDBACK_BODY_BYTES:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "body must be 1-4096 bytes of JSON"})
+                return
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise TypeError("JSON body must be an object")
+                rec = record_feedback(
+                    str(body.get("kind") or "note"),
+                    str(body.get("text") or ""),
+                    item=(str(body["item"]) if body.get("item") else None),
+                    context=self._live_context(),
+                    path=feedback_path,
+                )
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            payload = self._feedback_payload(tail=0)
+            payload["record"] = rec
+            self._send_json(HTTPStatus.OK, payload)
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -654,6 +808,14 @@ def create_live_feed_server(
                     "application/json; charset=utf-8",
                     json.dumps(payload, ensure_ascii=False).encode(),
                 )
+                return
+
+            if route == "/api/feedback":
+                try:
+                    tail = max(0, min(200, int((qs.get("tail") or ["30"])[0])))
+                except ValueError:
+                    tail = 30
+                self._send_json(HTTPStatus.OK, self._feedback_payload(tail=tail))
                 return
 
             if route == "/events":

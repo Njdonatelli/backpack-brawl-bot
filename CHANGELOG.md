@@ -13,6 +13,15 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.26] - 2026-12-02
+
+### Added
+- **Game Boy TEACH panel** (`api/live_feed.py`, new `automation/user_feedback.py`): `TEACH` button opens NOTE / BAD / AVOID / PREFER / RULE input; `POST /api/feedback` appends to `runs/user_feedback.jsonl` tagged with the live match/round + last thought; `GET /api/feedback` lists entries and active steering.
+- Live AVOID (`-25`, hard) / PREFER (`+15`) item steering applied by the shop scorer on the next shop turn (mtime-cached, no restart needed); `clear` removes a directive.
+- Reassessment reports now print "Nick's input" (all TEACH entries since the previous run started) and put "Review N TEACH notes" at the top of recommended fixes.
+- **Settled end-of-fight archive** (`vision/battle_log.py::capture_settled_end_board`, `runner.py::_archive_fight_end`): every round waits 2.5s after the Victory/Defeat banner, saves full-res `*_end_overlay.jpg`, taps the eye icon to hide the overlay, saves `*_end_board.jpg` (both final boards, no item grow/pulse effects), and restores the overlay; disable the eye peek with `BBB_END_BOARD_EYE=0`.
+- Per-round `fight_end_snapshot` JSONL event (tracked board items + origins/rotations, gold, lives, screenshot paths) and opponent Fight Statistics tab (`*_battle_log_opp.jpg`) saved every round, not only on match end.
+
 ## [0.9.25] - 2026-12-02
 
 ### Fixed

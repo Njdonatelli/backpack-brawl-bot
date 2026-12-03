@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -39,6 +40,7 @@ from backpack_brawl_bot.vision import (
     capture_and_assess_battle_log,
     detect_extra_heart_offer,
 )
+from backpack_brawl_bot.vision.battle_log import capture_settled_end_board
 
 
 @dataclass
@@ -537,6 +539,57 @@ class BotRunner:
     def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def _archive_fight_end(
+        self,
+        ctrl: Any,
+        *,
+        save_dir: Path | None,
+        prefix: str,
+        log_path: Path,
+        tracker: PersistentBoardTracker,
+        match_idx: int,
+        round_num: int,
+        outcome: str,
+    ) -> tuple[np.ndarray | None, int]:
+        """Save settled end-of-fight board screenshots + a structured board snapshot for this round."""
+        if save_dir is None:
+            return None, 0
+        try:
+            frame, gestures, saved = capture_settled_end_board(
+                ctrl,
+                self._recognizer,
+                self._calibration,
+                save_dir=save_dir,
+                prefix=prefix,
+                settle_s=2.5,
+                peek_board=os.environ.get("BBB_END_BOARD_EYE", "1") != "0",
+            )
+        except (OSError, cv2.error, RuntimeError) as exc:
+            self._append_jsonl(log_path, {"event": "fight_end_snapshot_failed", "error": str(exc)})
+            return None, 0
+        self._append_jsonl(
+            log_path,
+            {
+                "event": "fight_end_snapshot",
+                "match_idx": match_idx,
+                "round_num": round_num,
+                "outcome": outcome,
+                "gold": getattr(tracker, "gold", None),
+                "lives": getattr(tracker, "lives", None),
+                "board_items": [
+                    {
+                        "item_id": ti.item_id,
+                        "row": ti.origin.row,
+                        "col": ti.origin.col,
+                        "rotation": ti.rotation,
+                    }
+                    for ti in getattr(tracker, "placed_items", [])
+                ],
+                "screenshots": saved,
+            },
+        )
+        return frame, gestures
 
     def run_dry(
         self,
@@ -1179,6 +1232,20 @@ class BotRunner:
                             else ("LOSS" if "defeat" in pb_joined else "UNKNOWN")
                         )
                         is_pb_match_end = any(k in pb_joined for k in ("finish", "claim"))
+                        if poll_delay_s > 0:
+                            end_frame, end_g = self._archive_fight_end(
+                                ctrl,
+                                save_dir=save_previews_dir,
+                                prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                                log_path=log_path,
+                                tracker=tracker,
+                                match_idx=match_idx,
+                                round_num=match_turns,
+                                outcome=pb_out,
+                            )
+                            gestures += end_g
+                            if end_frame is not None:
+                                frame = end_frame
                         assessment, log_g = capture_and_assess_battle_log(
                             ctrl,
                             self._recognizer,
@@ -1186,7 +1253,7 @@ class BotRunner:
                             self._calibration,
                             outcome=pb_out,
                             capture_opponent=True,
-                            save_opponent=is_pb_match_end,
+                            save_opponent=True,
                             settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                             save_dir=save_previews_dir,
                             prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
@@ -1270,6 +1337,20 @@ class BotRunner:
                             if ("victory" in me_joined and "defeat" not in me_joined)
                             else ("LOSS" if "defeat" in me_joined else "UNKNOWN")
                         )
+                        if poll_delay_s > 0:
+                            end_frame, end_g = self._archive_fight_end(
+                                ctrl,
+                                save_dir=save_previews_dir,
+                                prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                                log_path=log_path,
+                                tracker=tracker,
+                                match_idx=match_idx,
+                                round_num=match_turns,
+                                outcome=me_out,
+                            )
+                            gestures += end_g
+                            if end_frame is not None:
+                                frame = end_frame
                         assessment, log_g = capture_and_assess_battle_log(
                             ctrl,
                             self._recognizer,
@@ -1387,6 +1468,20 @@ class BotRunner:
                                 else "LOSS"
                             )
                             is_unk_match_end = any(k in pre_joined for k in ("finish", "claim"))
+                            if poll_delay_s > 0:
+                                end_frame, end_g = self._archive_fight_end(
+                                    ctrl,
+                                    save_dir=save_previews_dir,
+                                    prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                                    log_path=log_path,
+                                    tracker=tracker,
+                                    match_idx=match_idx,
+                                    round_num=match_turns,
+                                    outcome=pb_out,
+                                )
+                                gestures += end_g
+                                if end_frame is not None:
+                                    frame = end_frame
                             assessment, log_g = capture_and_assess_battle_log(
                                 ctrl,
                                 self._recognizer,
@@ -1394,7 +1489,7 @@ class BotRunner:
                                 self._calibration,
                                 outcome=pb_out,
                                 capture_opponent=True,
-                                save_opponent=is_unk_match_end,
+                                save_opponent=True,
                                 settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                                 save_dir=save_previews_dir,
                                 prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",

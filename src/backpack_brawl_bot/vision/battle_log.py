@@ -395,6 +395,69 @@ def _button_xy(cal: CalibrationConfig, name: str, fallback_frac: tuple[float, fl
     )
 
 
+_END_BANNER_KEYS = ("victory", "defeat", "next fight", "finish")
+
+
+def _has_end_banner(boxes: list[OcrBox]) -> bool:
+    joined = " ".join(b.text.lower() for b in boxes)
+    return any(k in joined for k in _END_BANNER_KEYS)
+
+
+def capture_settled_end_board(
+    ctrl: DeviceController,
+    recognizer: BoardRecognizer,
+    cal: CalibrationConfig,
+    *,
+    save_dir: Path,
+    prefix: str,
+    settle_s: float = 2.5,
+    peek_board: bool = True,
+) -> tuple[np.ndarray, int, list[str]]:
+    """Wait for end-of-fight animations to finish, then save the final board state at full resolution.
+
+    Saves `{prefix}_end_overlay.jpg` (banner, trophies, hearts) after `settle_s`, then taps the
+    top-left eye icon to hide the overlay and saves `{prefix}_end_board.jpg` (both final boards,
+    no item pulse/grow effects). Always restores the overlay before returning.
+    Returns `(overlay_frame, gestures_used, saved_paths)`.
+    """
+    detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
+    gestures = 0
+    saved: list[str] = []
+    save_dir.mkdir(parents=True, exist_ok=True)
+    jpeg_q = [int(cv2.IMWRITE_JPEG_QUALITY), 88]
+
+    time.sleep(max(0.0, settle_s))
+    overlay = ctrl.screencap()
+    p_overlay = save_dir / f"{prefix}_end_overlay.jpg"
+    cv2.imwrite(str(p_overlay), overlay, jpeg_q)
+    saved.append(str(p_overlay))
+    if not peek_board or detect_boxes is None or not _has_end_banner(detect_boxes(overlay)):
+        return overlay, gestures, saved
+
+    fh, fw = int(overlay.shape[0]), int(overlay.shape[1])
+    eye_x, eye_y = _button_xy(cal.scale_to(fh, fw), "end_board_eye", (0.081, 0.047))
+    ctrl.click(eye_x, eye_y)
+    gestures += 1
+    time.sleep(1.2)
+    board = ctrl.screencap()
+    if _has_end_banner(detect_boxes(board)):
+        # Eye icon did not hide the overlay (hold-to-peek or absent): keep the settled overlay only.
+        return board, gestures, saved
+    p_board = save_dir / f"{prefix}_end_board.jpg"
+    cv2.imwrite(str(p_board), board, jpeg_q)
+    saved.append(str(p_board))
+
+    restored = board
+    for _ in range(2):
+        ctrl.click(eye_x, eye_y)
+        gestures += 1
+        time.sleep(1.0)
+        restored = ctrl.screencap()
+        if _has_end_banner(detect_boxes(restored)):
+            break
+    return restored, gestures, saved
+
+
 def capture_and_assess_battle_log(
     ctrl: DeviceController,
     recognizer: BoardRecognizer,

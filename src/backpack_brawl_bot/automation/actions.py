@@ -50,6 +50,7 @@ from backpack_brawl_bot.automation.storage_vision import (
     is_crafting_hammer_ready,
 )
 from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
+from backpack_brawl_bot.automation.user_feedback import item_directive_delta
 from backpack_brawl_bot.models import (
     Catalog,
     Coord,
@@ -1216,6 +1217,13 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             stamina_overdraft_penalty=opt_stam_pen,
                             gold=gold,
                         )
+                    # Nick's live AVOID/PREFER steering from the Game Boy app (runs/user_feedback.jsonl).
+                    if self._settle_delay_s > 0:
+                        nd_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                        nd_delta, nd_reason = item_directive_delta(nd_lbl)
+                        if nd_reason is not None:
+                            sc = nd_delta if nd_delta < 0 else sc + nd_delta
+                            reason = f"{reason}, {nd_reason}"
                     if (
                         self._tracker is not None
                         and sc > -15.0
