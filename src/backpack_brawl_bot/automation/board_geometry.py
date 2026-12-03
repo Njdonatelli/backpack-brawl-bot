@@ -10,9 +10,9 @@ from backpack_brawl_bot.vision import CalibrationConfig
 
 # Verified Ronan crafting adjacency pairs from wiki.gg guides & wikigg_recipes.json.
 _RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
-    "wooden_sword": ("wooden_sword", "cactus", "whetstone", "iron_bar"),
+    "wooden_sword": ("wooden_sword", "cactus", "iron_bar"),
     "iron_sword": ("whetstone", "iron_bar"),
-    "whetstone": ("iron_sword", "wooden_sword", "fine_sword", "training_blade", "dagger"),
+    "whetstone": ("iron_sword", "fine_sword", "training_blade", "dagger"),
     "iron_bar": ("jagged_blade", "wooden_sword", "leather_armor", "heater_shield", "leather_cap"),
     "cactus": ("wooden_sword", "cactus", "spiked_shield", "heater_shield"),
     "cactrio": ("spiked_shield",),
@@ -43,25 +43,14 @@ _RONAN_CRAFT_PARTNERS: dict[str, tuple[str, ...]] = {
 }
 
 
-# Exact in-game (width_cols, height_rows) footprints verified against live 8.0.1 & wiki.gg sprites
-# where catalog JSON defaulted to 1x2 or lacked an entry (e.g., Platemail).
+# Live 8.0.1 rectangular footprint overrides ONLY where wiki.gg/enrichment lags an in-game resize.
+# L-shaped and T-shaped items (Leather Boots, Steadfast Boots, Woodsman's Axe) come directly from
+# canonical `Catalog` cells so their open notches remain available for 1x1 placement.
 _LIVE_FOOTPRINT_OVERRIDES: dict[str, tuple[int, int]] = {
-    "berserker_helmet": (2, 2),
-    "bolstered_helmet": (2, 2),
-    "skull_cap": (2, 2),
-    "leather_boots": (2, 2),
-    "steadfast_boots": (2, 2),
     "jagged_blade": (1, 3),
-    "hooked_blade": (1, 3),
-    "iron_sword": (1, 3),
-    "fine_sword": (1, 3),
     "knight_s_razor": (1, 3),
-    "wing_clipper": (2, 1),
-    "woodsman_s_axe": (2, 2),
-    "woodsmans_axe": (2, 2),
-    "champion_s_ripper": (1, 4),
-    "platemail": (2, 3),
     "plate_armor": (2, 3),
+    "platemail": (2, 3),
 }
 
 

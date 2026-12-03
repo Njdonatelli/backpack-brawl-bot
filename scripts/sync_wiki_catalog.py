@@ -56,15 +56,24 @@ def fetch_builder_items() -> list[dict[str, Any]]:
     return items
 
 
-def parse_grid(grid: list[list[str]]) -> tuple[list[list[int]], list[list[int]]]:
-    """Extract normalized (cells, stars) from a 2D builder grid."""
+def parse_grid(
+    grid: list[list[str]],
+    *,
+    is_bag: bool = False,
+) -> tuple[list[list[int]], list[list[int]]]:
+    """Extract normalized (cells, stars) from a 2D builder grid.
+
+    For bags (`is_bag=True`), `'is'` denotes a bag-bonus tile on the bag's own footprint
+    rather than an external adjacency star, so only pure `'s'` tiles become `stars`.
+    """
     raw_cells: list[tuple[int, int]] = []
     raw_stars: list[tuple[int, int]] = []
     for r, row in enumerate(grid):
         for c, val in enumerate(row):
-            if val == "i":
+            code = str(val or "").strip().lower()
+            if "i" in code:
                 raw_cells.append((r, c))
-            elif val == "s":
+            if code == "s" or (not is_bag and "s" in code):
                 raw_stars.append((r, c))
 
     if not raw_cells:
@@ -104,7 +113,8 @@ def build_enrichment() -> dict[str, Any]:
         if not slug:
             continue
         grid = entry.get("grid") or []
-        cells, stars = parse_grid(grid)
+        is_bag_flag = bool(entry.get("isBag", False))
+        cells, stars = parse_grid(grid, is_bag=is_bag_flag)
         if not cells:
             continue
         desc = str(entry.get("description") or "")

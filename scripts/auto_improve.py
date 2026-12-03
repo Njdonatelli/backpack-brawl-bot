@@ -160,7 +160,7 @@ def run_pipeline(
         cwd=repo_root,
     )
 
-    # 2. Refresh data/live_calibration_feedback.json (consumed live by solver/synergy.py).
+    # 2. Refresh data/live_calibration_feedback.json (round-normalized v0.9.19+ only).
     _run_step(
         [
             py,
@@ -175,9 +175,31 @@ def run_pipeline(
             "12",
             "--runs-dir",
             str(runs_dir),
+            "--min-bot-version",
+            "0.9.19",
         ],
         cwd=repo_root,
     )
+
+    # 2b. Periodic architecture & data-integrity audit (Carbon Medium review / Neon High fixes).
+    from backpack_brawl_bot.automation.architecture_audit import (
+        run_architecture_and_data_audit,
+        save_architecture_audit,
+    )
+
+    audit_rep = run_architecture_and_data_audit(repo_root)
+    audit_json, audit_md = save_architecture_audit(audit_rep, runs_dir / "audits")
+    digest["architecture_audit"] = {
+        "healthy": audit_rep.healthy,
+        "verified_shapes": f"{audit_rep.verified_shape_count}/{audit_rep.total_items}",
+        "missing_shape_count": audit_rep.missing_shape_count,
+        "tooltip_cache_corrupt_count": audit_rep.tooltip_cache_corrupt_count,
+        "blocking_issues": audit_rep.blocking_issues,
+        "review_model": audit_rep.review_model,
+        "implementation_model": audit_rep.implementation_model,
+        "json_path": str(audit_json),
+        "md_path": str(audit_md),
+    }
 
     # 3. Regression-gated offline strategy sweep.
     if not skip_sweep:

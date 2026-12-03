@@ -1,0 +1,27 @@
+{
+  "source": "live_8.0.1_verified_and_ingame_catalog_scraper",
+  "notes": "Verified live 8.0.1 item cell footprints and star offsets overriding stale wiki grids or filling unindexed hero items. Updated automatically by scripts/scrape_ingame_catalog.py.",
+  "items": {
+    "jagged_blade": {
+      "name": "Jagged Blade",
+      "hero": "Ronan",
+      "cells": [[0, 0], [1, 0], [2, 0]],
+      "stars": [[1, 1]],
+      "verified_source": "live_8.0.1_screenshot"
+    },
+    "knight_s_razor": {
+      "name": "Knight's Razor",
+      "hero": "Ronan",
+      "cells": [[0, 0], [1, 0], [2, 0]],
+      "stars": [[1, 1]],
+      "verified_source": "live_8.0.1_screenshot"
+    },
+    "mild_cheese": {
+      "name": "Mild Cheese",
+      "hero": "Shared",
+      "cells": [[0, 0]],
+      "stars": [[-1, 0], [0, -1], [0, 1], [1, 0]],
+      "verified_source": "alias_of_cheese_wiki"
+    }
+  }
+}

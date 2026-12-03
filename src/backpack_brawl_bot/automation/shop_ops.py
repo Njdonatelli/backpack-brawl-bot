@@ -16,6 +16,7 @@ from backpack_brawl_bot.automation.board_geometry import (
 from backpack_brawl_bot.automation.storage_vision import is_crafting_hammer_ready
 from backpack_brawl_bot.models import Coord, GameState, ScreenState
 from backpack_brawl_bot.solver.enoch_strategy import score_enoch_boon
+from backpack_brawl_bot.solver.hero_policy import get_hero_policy
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon
 from backpack_brawl_bot.state import TrackedItem
 from backpack_brawl_bot.vision import CalibrationConfig
@@ -241,50 +242,7 @@ class ShopOpsMixin:
         if detect_boxes is None:
             return False, last_frame
 
-        _PROTECTED_WORDS = (
-            "shield",
-            "buckler",
-            "aegis",
-            "thornwall",
-            "armor",
-            "platemail",
-            "scalemail",
-            "chainmail",
-            "helmet",
-            "helm",
-            "sigil",
-            "cactrio",
-            "excalibur",
-            "champion",
-            "knight",
-            "fanged",
-            "jagged",
-            "hooked",
-            "axe",
-            "lance",
-            "clipper",
-            "ripper",
-            "razor",
-            "twinblade",
-            "twinmaw",
-            "rhongomiant",
-            "bloodletter",
-            "abraxas",
-            "spear",
-            "hammer",
-            "mace",
-            "iron sword",
-            "fine sword",
-            "hero sword",
-            "banner",
-            "clover",
-            "banana",
-            "belt",
-            "crown",
-            "vanguard",
-            "quiver",
-            "boots",
-        )
+        policy = getattr(self, "_hero_policy", None) or get_hero_policy(getattr(self, "_hero", "ronan"))
         tracked_occ: set[Coord] = set()
         protected_tracked_occ: set[Coord] = set()
         if self._tracker is not None:
@@ -295,8 +253,8 @@ class ShopOpsMixin:
                     else [ti.origin]
                 )
                 tracked_occ.update(ti_cells)
-                ti_low = f"{ti.item_id} {ti.display_name or ''}".lower().replace("_", " ")
-                if any(pw in ti_low for pw in _PROTECTED_WORDS):
+                ti_low = f"{ti.item_id} {ti.display_name or ''}"
+                if policy.is_protected_board(ti_low):
                     protected_tracked_occ.update(ti_cells)
 
         empty_set = set(empty_cells or [])
@@ -336,49 +294,6 @@ class ShopOpsMixin:
                 sampled.append(cell)
                 if len(sampled) >= max_inspect:
                     break
-        _JUNK_BOARD_WORDS = (
-            "snowball",
-            "coconut",
-            "rat",
-            "sausage",
-            "rock",
-            "pebble",
-            "coal",
-            "torch",
-            "wooden stick",
-            "broom",
-            "skull",
-            "fish",
-            "carp",
-            "cheese",
-            "garlic",
-            "apple",
-            "flytrap",
-            "nightshade",
-            "leaf",
-            "feather",
-            "jellybeans",
-            "bone",
-            "slime",
-            "mushroom",
-            "flower",
-            "herb",
-            "petal",
-            "seed",
-            "branch",
-            "essence",
-            "scarab",
-            "spice",
-            "pendant",
-            "water potion",
-            "cloak",
-            "doll",
-            "quiver",
-            "present",
-            "gift",
-            "pet collar",
-            "teapot",
-        )
         # Safe empty left wood margin (outside all shop/board tooltips & Craft Recipe icons).
         dismiss_xy = (
             int(cal.resolution.width * 0.05),
@@ -407,21 +322,10 @@ class ShopOpsMixin:
                 continue
             if tip.rarity.lower() in ("epic", "legendary", "mythic", "unique"):
                 continue
-            if any(pw in low_name for pw in _PROTECTED_WORDS):
+            if policy.is_protected_board(low_name):
                 continue
             # Never sell any real weapon (nor the last starter weapon!) during visual room carving.
-            is_disposable_starter_wpn = any(
-                sw in low_name
-                for sw in (
-                    "wooden sword",
-                    "training blade",
-                    "wooden club",
-                    "throwing hatchet",
-                    "broom",
-                    "torch",
-                    "dagger",
-                )
-            )
+            is_disposable_starter_wpn = policy.is_disposable_starter_weapon(low_name)
             # Never sell Ronan's last stamina weapon even if partial tooltip OCR missed category=="weapon"!
             if (
                 is_disposable_starter_wpn
@@ -433,8 +337,7 @@ class ShopOpsMixin:
                 continue
 
             is_known_junk = (
-                any(jw in low_name for jw in _JUNK_BOARD_WORDS)
-                or "boulder" in low_name
+                policy.is_junk_board(low_name)
                 or (
                     round_num >= 7
                     and offer_rarity in ("rare", "epic", "legendary", "mythic")

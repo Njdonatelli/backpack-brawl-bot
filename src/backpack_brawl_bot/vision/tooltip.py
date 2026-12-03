@@ -96,7 +96,124 @@ _BAD_NAME_PREFIXES = (
     "level ",
 )
 
-_BAD_NAME_EXACT = {"unknown", "inventory", "storage", "shop", "gold", "sale", "ale", "gol"}
+_BAD_NAME_EXACT = {
+    "unknown",
+    "inventory",
+    "iventory",
+    "storage",
+    "shop",
+    "gold",
+    "sale",
+    "salle",
+    "ale",
+    "gol",
+    "kss",
+    "ass",
+    "locked",
+    "locked!",
+}
+
+_BAD_NAME_SUBSTRINGS = (
+    "reduce duration",
+    "8.0.",
+    "gold:",
+    "uses:",
+    "level bonus",
+    "chance to",
+    "inflict ",
+    "gain ",
+    "every ",
+    "on hit",
+    "on shop",
+)
+
+
+def _canonical_category_for_item(item_def: Any) -> str:
+    """Derive canonical tooltip category from a Catalog `ItemDef`."""
+    if getattr(item_def, "is_bag", False):
+        return "bag"
+    tags = {str(t).lower() for t in getattr(item_def, "tags", ())}
+    if "bag" in tags:
+        return "bag"
+    if tags & {"weapon", "melee", "ranged"}:
+        return "weapon"
+    if tags & {"armor", "shield", "helmet"}:
+        return "armor"
+    if "potion" in tags:
+        return "potion"
+    if tags & {"food", "plant", "fruit"}:
+        return "food"
+    if "relic" in tags:
+        return "relic"
+    from backpack_brawl_bot.models.guide_rules import lookup_wiki_item_category
+
+    wiki_cat = lookup_wiki_item_category(str(getattr(item_def, "name", "")))
+    return wiki_cat or "accessory"
+
+
+def sanitize_tooltip(
+    tooltip: ItemTooltip,
+    catalog: Any | None = None,
+) -> ItemTooltip | None:
+    """Validate and normalize a tooltip against canonical `Catalog` stats; return None if OCR junk."""
+    name = tooltip.name.strip()
+    if len(name) < 3 or any(ord(ch) > 127 for ch in name):
+        return None
+    low = name.lower()
+    if (
+        low in _BAD_NAME_EXACT
+        or low.startswith(_BAD_NAME_PREFIXES)
+        or any(sub in low for sub in _BAD_NAME_SUBSTRINGS)
+        or sum(ch.isalpha() for ch in name) < 3
+    ):
+        return None
+
+    is_bag = tooltip.is_bag
+    category = tooltip.category
+    rarity = tooltip.rarity
+    stamina_cost = float(tooltip.stamina_cost)
+    has_craft = tooltip.has_craft
+
+    # Belts are board accessories, never bags.
+    if is_bag and "belt" in low:
+        is_bag = False
+        if category == "bag":
+            category = "accessory"
+
+    # Clamp obvious OCR digit-concatenation stamina spikes even without catalog.
+    if stamina_cost > 4.0:
+        stamina_cost = 0.0 if category != "weapon" else 1.5
+
+    if catalog is not None and hasattr(catalog, "items"):
+        slug = re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+        item_def = catalog.items.get(slug)
+        if item_def is None and slug.endswith("s"):
+            item_def = catalog.items.get(slug[:-1])
+        if item_def is None:
+            # Strict gate: drop uncataloged garbage phrases when a full catalog is loaded.
+            if not getattr(catalog, "starter_seed", True):
+                return None
+        else:
+            name = item_def.name
+            is_bag = bool(item_def.is_bag)
+            category = _canonical_category_for_item(item_def)
+            rarity = str(item_def.rarity or rarity).lower()
+            stamina_cost = float(item_def.stamina_cost)
+            has_craft = has_craft or any(
+                item_def.id in r.ingredients for r in catalog.recipes.values()
+            ) or any(
+                item_def.id in m_ings for m_ings, _ in getattr(catalog, "multi_recipes", ())
+            )
+
+    return ItemTooltip(
+        name=name,
+        category=category,
+        rarity=rarity,
+        is_bag=is_bag,
+        stamina_cost=round(max(0.0, stamina_cost), 3),
+        has_craft=has_craft,
+        raw_texts=tooltip.raw_texts,
+    )
 
 
 def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
@@ -191,8 +308,8 @@ def parse_tooltip_texts(texts: list[str]) -> ItemTooltip:
     )
 
 
-def load_tooltip_cache(path: Path) -> dict[str, ItemTooltip]:
-    """Load persisted sprite-hash -> ItemTooltip cache from disk."""
+def load_tooltip_cache(path: Path, catalog: Any | None = None) -> dict[str, ItemTooltip]:
+    """Load persisted sprite-hash -> ItemTooltip cache from disk, sanitizing against `catalog`."""
     if not path.is_file():
         return {}
     try:
@@ -205,40 +322,41 @@ def load_tooltip_cache(path: Path) -> dict[str, ItemTooltip]:
     for k, v in raw.items():
         if not isinstance(v, dict) or not v.get("name"):
             continue
-        name_str = str(v["name"])
-        raw_is_bag = bool(v.get("is_bag", False))
-        raw_cat = str(v.get("category", "accessory"))
-        # Belts (Leather Belt, Vanguard Belt, Potion Belt) are board accessories, never bags.
-        if raw_is_bag and "belt" in name_str.lower():
-            raw_is_bag = False
-            if raw_cat == "bag":
-                raw_cat = "accessory"
-        out[str(k)] = ItemTooltip(
-            name=name_str,
-            category=raw_cat,
+        tip = ItemTooltip(
+            name=str(v["name"]),
+            category=str(v.get("category", "accessory")),
             rarity=str(v.get("rarity", "common")),
-            is_bag=raw_is_bag,
+            is_bag=bool(v.get("is_bag", False)),
             stamina_cost=float(v.get("stamina_cost", 0.0)),
             has_craft=bool(v.get("has_craft", False)),
         )
+        clean = sanitize_tooltip(tip, catalog=catalog)
+        if clean is not None:
+            out[str(k)] = clean
     return out
 
 
-def save_tooltip_cache(path: Path, cache: dict[str, ItemTooltip]) -> None:
-    """Persist sprite-hash -> ItemTooltip cache to disk."""
+def save_tooltip_cache(
+    path: Path,
+    cache: dict[str, ItemTooltip],
+    catalog: Any | None = None,
+) -> None:
+    """Persist sanitized sprite-hash -> ItemTooltip cache to disk."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            k: {
-                "name": v.name,
-                "category": v.category,
-                "rarity": v.rarity,
-                "is_bag": v.is_bag,
-                "stamina_cost": v.stamina_cost,
-                "has_craft": v.has_craft,
+        payload: dict[str, dict[str, Any]] = {}
+        for k, v in cache.items():
+            clean = sanitize_tooltip(v, catalog=catalog) if catalog is not None else v
+            if clean is None:
+                continue
+            payload[k] = {
+                "name": clean.name,
+                "category": clean.category,
+                "rarity": clean.rarity,
+                "is_bag": clean.is_bag,
+                "stamina_cost": clean.stamina_cost,
+                "has_craft": clean.has_craft,
             }
-            for k, v in cache.items()
-        }
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except OSError:
         pass
@@ -251,6 +369,7 @@ def inspect_shop_offer_tooltip(
     drag_xy: tuple[int, int],
     cache: dict[str, ItemTooltip],
     cache_path: Path | None = None,
+    catalog: Any | None = None,
 ) -> ItemTooltip | None:
     """Tap a shop offer to read its tooltip OCR (cached by sprite hash), then dismiss."""
     fh, fw = frame.shape[:2]
@@ -265,7 +384,11 @@ def inspect_shop_offer_tooltip(
     crop = frame[y1:y2, x1:x2]
     key = sprite_hash(crop)
     if key in cache:
-        return cache[key]
+        cached = sanitize_tooltip(cache[key], catalog=catalog) if catalog is not None else cache[key]
+        if cached is not None:
+            cache[key] = cached
+            return cached
+        cache.pop(key, None)
 
     detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
     if detect_boxes is None:
@@ -284,13 +407,10 @@ def inspect_shop_offer_tooltip(
     ctrl.click(int(fw * 0.50), int(fh * 0.04))
     time.sleep(0.08)
 
-    n_low = tooltip.name.lower()
-    if (
-        n_low not in _BAD_NAME_EXACT
-        and not n_low.startswith(_BAD_NAME_PREFIXES)
-        and len(tooltip.name) >= 3
-    ):
-        cache[key] = tooltip
+    sanitized = sanitize_tooltip(tooltip, catalog=catalog)
+    if sanitized is not None:
+        cache[key] = sanitized
         if cache_path is not None:
-            save_tooltip_cache(cache_path, cache)
+            save_tooltip_cache(cache_path, cache, catalog=catalog)
+        return sanitized
     return tooltip

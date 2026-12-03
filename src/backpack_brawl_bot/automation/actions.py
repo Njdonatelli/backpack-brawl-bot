@@ -79,6 +79,7 @@ from backpack_brawl_bot.solver.enoch_strategy import (
     ENOCH_STAMINA_OVERDRAFT_PENALTY,
     score_enoch_offer,
 )
+from backpack_brawl_bot.solver.hero_policy import HeroItemPolicy, get_hero_policy
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
 from backpack_brawl_bot.solver.synergy import get_dynamic_craft_partners
 from backpack_brawl_bot.state import PersistentBoardTracker
@@ -216,7 +217,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         hero: str = "ronan",
         tracker: PersistentBoardTracker | None = None,
         hero_def: HeroDef | None = None,
-        rank: str = "silver",
+        rank: str = "emerald",
         shop_matcher: ShopMatcher | None = None,
         board_matcher: BoardItemRecognizer | None = None,
         thought_feed: ThoughtFeed | None = None,
@@ -231,6 +232,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         self._max_shop_steps = max_shop_steps
         self._settle_delay_s = settle_delay_s
         self._hero = hero.lower()
+        self._hero_policy: HeroItemPolicy = get_hero_policy(self._hero)
         self._rank = rank.lower()
         self._tracker: PersistentBoardTracker | None = tracker
         if hero_def is not None:
@@ -264,7 +266,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             Path("data/tooltip_cache.json") if settle_delay_s > 0 else None
         )
         self._tooltip_cache: dict[str, ItemTooltip] = (
-            load_tooltip_cache(self._tooltip_cache_path)
+            load_tooltip_cache(self._tooltip_cache_path, catalog=self._catalog)
             if self._tooltip_cache_path is not None
             else {}
         )
@@ -931,6 +933,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     o.drag_xy,
                                     self._tooltip_cache,
                                     cache_path=self._tooltip_cache_path,
+                                    catalog=self._catalog,
                                 )
                                 slot_tooltips[o.slot_index] = tip
                             else:
@@ -1145,70 +1148,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         )
                     else:
                         if self._tracker is not None:
-                            _ronan_caps = {
-                                # Allow pairs/triples for verified wiki.gg Ronan crafts (Iron Sword, Heater Shield, Cactrio).
-                                "wooden_sword": 2,
-                                "training_blade": 1,
-                                "fanged_axe": 2,
-                                "jagged_blade": 2,
-                                "tournament_lance": 1,
-                                "woodsmans_axe": 2,
-                                "woodsman_s_axe": 2,
-                                "iron_bar": 1,
-                                "bronze_bar": 1,
-                                "whetstone": 1,
-                                "armor_kit": 2,
-                                "leather_boots": 1,
-                                "steadfast_boots": 1,
-                                "skull_cap": 1,
-                                "leather_armor": 1,
-                                "leather_cloak": 1,
-                                "ethereal_cloak": 1,
-                                "gloves_of_power": 1,
-                                "berserker_helmet": 1,
-                                "wooden_buckler": 2,
-                                "tusk": 1,
-                                "torch": 1,
-                                "broom": 2,
-                                "shovel": 1,
-                                "rock": 1,
-                                "water_potion": 1,
-                                "poison_potion": 1,
-                                "speed_essence": 1,
-                                "sausage": 1,
-                                "nightshade": 1,
-                                "weathered_skull": 1,
-                                "wing_clipper": 2,
-                                "cactus": 2,
-                                "banana": 2,
-                                "apple": 1,
-                                "red_apple": 1,
-                                "poison_apple": 1,
-                                "travelers_hat": 1,
-                                "lucky_clover": 2,
-                            }
-                            _permanent_caps = {
-                                "wooden_sword",
-                                "training_blade",
-                                "leather_boots",
-                                "steadfast_boots",
-                                "skull_cap",
-                                "berserker_helmet",
-                                "leather_cloak",
-                                "ethereal_cloak",
-                                "tusk",
-                                "torch",
-                                "broom",
-                                "shovel",
-                                "rock",
-                                "travelers_hat",
-                                "weathered_skull",
-                                "sausage",
-                                "nightshade",
-                            }
                             chk_lbl_r = (tip.name if tip is not None else None) or o.item_id or ""
                             chk_res_r = self._resolve_catalog_item_id(o.item_id, chk_lbl_r)
-                            if chk_res_r in _ronan_caps:
+                            max_cap, is_perm_cap = self._hero_policy.cap_for_item(chk_res_r)
+                            if max_cap is not None:
                                 _live_cnt = sum(
                                     1
                                     for ti in self._tracker.placed_items
@@ -1216,10 +1159,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 )
                                 _rcnt = (
                                     max(_live_cnt, self._match_buy_counts.get(chk_res_r, 0))
-                                    if chk_res_r in _permanent_caps
+                                    if is_perm_cap
                                     else _live_cnt
                                 )
-                                if _rcnt >= _ronan_caps[chk_res_r]:
+                                if _rcnt >= max_cap:
                                     continue
                         opt_bag_cells = int(self._opt_strategy.get("target_bag_cells", 38))
                         opt_bag_round = int(self._opt_strategy.get("bag_priority_until_round", 8))
@@ -2004,32 +1947,54 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 storage_items=known_storage,
             )
 
-        before_star_hits = compute_board_stats(
-            solve_grid, self._catalog, hero=self._hero_def
-        ).active_star_hits
-        solver_stam_pen: float | None = (
-            ENOCH_STAMINA_OVERDRAFT_PENALTY
-            if self._hero == "enoch"
-            else (
-                float(self._opt_strategy["stamina_overdraft_penalty"])
-                if "stamina_overdraft_penalty" in self._opt_strategy
-                else None
+        before_stats = compute_board_stats(solve_grid, self._catalog, hero=self._hero_def)
+        before_star_hits = before_stats.active_star_hits
+        # Bypass dead offline CP-SAT solve on live runs (`settle_delay_s > 0`): live turns already
+        # place star-optimally at buy time & repack via YOLO11n-OBB, so offline tracker CP-SAT
+        # would only burn CPU on drifted coordinates before being discarded by `should_repack=False`.
+        if self._settle_delay_s > 0:
+            placed_ids = [p.item_id for p in solve_grid.placed_items]
+            live_crafts: list[str] = []
+            for rec in self._catalog.recipes.values():
+                ing_a, ing_b = rec.ingredients
+                if (ing_a == ing_b and placed_ids.count(ing_a) >= 2) or (
+                    ing_a != ing_b and ing_a in placed_ids and ing_b in placed_ids
+                ):
+                    live_crafts.append(rec.result_id)
+            solution = PlacementSolution(
+                status="LIVE_BYPASSED",
+                placements=list(solve_grid.placed_items),
+                storage_items=list(solve_grid.storage_items),
+                objective_value=0.0,
+                active_star_hits=before_star_hits,
+                craft_pairs=live_crafts,
+                solve_ms=0.0,
             )
-        )
-        solution = _call_solver(
-            self._solver,
-            solve_grid,
-            self._catalog,
-            self._hero_def,
-            prior_placements=solve_grid.placed_items,
-            stamina_overdraft_penalty=solver_stam_pen,
-        )
-        moves = build_move_plan(
-            solve_grid,
-            solution,
-            self._catalog,
-            max_storage_slots=max(1, len(cal.storage_slots)),
-        )
+            moves: list[MoveOp] = []
+        else:
+            solver_stam_pen: float | None = (
+                ENOCH_STAMINA_OVERDRAFT_PENALTY
+                if self._hero == "enoch"
+                else (
+                    float(self._opt_strategy["stamina_overdraft_penalty"])
+                    if "stamina_overdraft_penalty" in self._opt_strategy
+                    else None
+                )
+            )
+            solution = _call_solver(
+                self._solver,
+                solve_grid,
+                self._catalog,
+                self._hero_def,
+                prior_placements=solve_grid.placed_items,
+                stamina_overdraft_penalty=solver_stam_pen,
+            )
+            moves = build_move_plan(
+                solve_grid,
+                solution,
+                self._catalog,
+                max_storage_slots=max(1, len(cal.storage_slots)),
+            )
 
         # Offline/dry-run CP-SAT repacking only: live runs place items star-optimally at buy time
         # via rank_star_optimal_targets and avoid post-hoc blind tracker drags that can unseat bags.

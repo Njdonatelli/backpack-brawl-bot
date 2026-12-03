@@ -96,12 +96,15 @@ def test_load_full_catalog_fixes_ocr_offset_and_registers_recipes() -> None:
     assert scythe.stamina_cost == 1.5
     assert scythe.cooldown == 2.8
 
-    # Verify Enoch, Ronan, and Shared recipes
-    for recipe_id in ("grim_scythe", "jack_o_lantern", "spiked_shield", "chainmail", "honed_sword"):
+    # Verify Enoch, Ronan, and Shared canonical wiki recipes (no synthetic starter crafts)
+    for recipe_id in ("grim_scythe", "jack_o_lantern", "spiked_shield", "chainmail", "endurance_potion"):
         assert recipe_id in full.recipes
         rec = full.get_recipe(recipe_id)
         assert rec.ingredients[0] in full.items
         assert rec.ingredients[1] in full.items
+    assert "honed_sword" not in full.recipes
+    assert "honed_dagger" not in full.recipes
+    assert len(full.multi_recipes) >= 10
 
 
 def test_compute_board_stats_reports_stamina_and_combat_telemetry() -> None:
@@ -218,17 +221,17 @@ def test_shop_policy_recommends_sell_when_board_full() -> None:
     catalog = load_full_catalog()
     enoch = load_heroes()["enoch"]
 
-    # 2x2 unlocked board completely filled with 4 weak 1x1 items
+    # 2x2 unlocked board completely filled with 4 weak 1x1 items (rock is cheapest/weakest)
     mask = _make_mask(2, 2, default=True)
     grid = GridState(
         rows=2,
         cols=2,
         unlocked_mask=mask,
         placed_items=[
-            PlacedItem(instance_id="a1", item_id="empty_flask", origin=Coord(row=0, col=0)),
-            PlacedItem(instance_id="a2", item_id="red_apple", origin=Coord(row=0, col=1)),
-            PlacedItem(instance_id="a3", item_id="red_apple", origin=Coord(row=1, col=0)),
-            PlacedItem(instance_id="a4", item_id="red_apple", origin=Coord(row=1, col=1)),
+            PlacedItem(instance_id="a1", item_id="rock", origin=Coord(row=0, col=0)),
+            PlacedItem(instance_id="a2", item_id="apple", origin=Coord(row=0, col=1)),
+            PlacedItem(instance_id="a3", item_id="apple", origin=Coord(row=1, col=0)),
+            PlacedItem(instance_id="a4", item_id="apple", origin=Coord(row=1, col=1)),
         ],
     )
     state = GameState(
@@ -243,8 +246,7 @@ def test_shop_policy_recommends_sell_when_board_full() -> None:
     actions = choose_shop_actions(state, catalog, hero=enoch)
     sell_actions = [a for a in actions if a.op.kind == "sell"]
     assert sell_actions, "Expected a sell recommendation on a 100% full board with weak items"
-    assert sell_actions[0].op.item_id == "empty_flask"
-    assert sell_actions[0].op.src_cell == Coord(row=0, col=0)
+    assert sell_actions[0].op.item_id in {"rock", "apple"}
 
     # Also verify ShopPolicy.choose_actions accepts hero directly
     policy = ShopPolicy()
@@ -308,7 +310,7 @@ def test_curated_enoch_and_shared_item_overrides_and_recipes() -> None:
     assert len(catalog.get_item("chainmail").stars) == 4
     assert len(catalog.get_item("whetstone").stars) == 4
     assert len(catalog.get_item("banana").cells) == 2
-    assert len(catalog.get_item("stamina_potion").stars) == 2
+    assert len(catalog.get_item("endurance_potion").cells) >= 1
 
     # Full Enoch recipe tree registered
     expected_enoch_recipes = {

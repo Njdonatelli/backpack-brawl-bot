@@ -237,6 +237,7 @@ def run(
     every_round_sms: Annotated[bool, typer.Option("--every-round-sms", help="Text pre-fight board+storage screencap after every battle (legacy fallback when --round-email is unset).")] = False,
     reassess_every_matches: Annotated[int, typer.Option("--reassess-every-matches", help="Stop cleanly at HOME every N matches to run error/strategy reassessment (0=disabled).")] = 2,
     reassess_every_turns: Annotated[int, typer.Option("--reassess-every-turns", help="Stop cleanly between rounds every N shop turns for reassessment (0=disabled).")] = 30,
+    audit_every_matches: Annotated[int, typer.Option("--audit-every-matches", help="Run periodic code-architecture & stale-data audit every N completed runs/matches (0=disabled).")] = 5,
     collect_rewards: Annotated[bool, typer.Option("--collect-rewards/--no-collect-rewards", help="Sweep red-badged Home pages for free/earned chests, gems, and coins between matches.")] = True,
     web_port: Annotated[int, typer.Option("--web-port", help="Optional port to serve the live Web SSE thought feed during the run (0=disabled).")] = 0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
@@ -279,6 +280,7 @@ def run(
                 round_email_to=round_email,
                 reassess_every_matches=reassess_every_matches,
                 reassess_every_turns=reassess_every_turns,
+                audit_every_matches=audit_every_matches,
                 collect_rewards=collect_rewards,
             )
         else:
@@ -586,15 +588,35 @@ def replay(
         typer.echo(f"Wrote replay report to {json_out}")
 
 
+@app.command(name="audit")
+def audit_cmd(
+    audits_dir: Annotated[Path, typer.Option("--out-dir", help="Directory for periodic audit JSON/Markdown reports.")] = Path("runs/audits"),
+    fail_on_issues: Annotated[bool, typer.Option("--fail-on-issues", help="Exit non-zero if any blocking data or policy issue is detected.")] = False,
+) -> None:
+    """Run deterministic code-architecture, catalog accuracy, cache, and policy audit."""
+    from backpack_brawl_bot.automation.architecture_audit import (
+        run_architecture_and_data_audit,
+        save_architecture_audit,
+    )
+
+    rep = run_architecture_and_data_audit()
+    json_path, md_path = save_architecture_audit(rep, audits_dir=audits_dir)
+    typer.echo(rep.to_markdown())
+    typer.echo(f"Saved: {json_path} & {md_path}")
+    if fail_on_issues and not rep.healthy:
+        raise typer.Exit(code=1)
+
+
 @app.command(name="calibrate-sim")
 def calibrate_sim(
     hero: Annotated[str, typer.Option("--hero", help="Hero to calibrate from live runs.")] = "ronan",
-    rank: Annotated[str, typer.Option("--rank", help="Rank tier for live-noise sim validation.")] = "silver",
+    rank: Annotated[str, typer.Option("--rank", help="Rank tier for live-noise sim validation.")] = "emerald",
     matches: Annotated[int, typer.Option("--matches", help="Number of validation matches per sim condition.")] = 12,
     runs_dir: Annotated[Path, typer.Option("--runs-dir", help="Directory containing live run_*.jsonl logs.")] = Path("runs"),
     include_active: Annotated[bool, typer.Option("--include-active", help="Also include recently modified active logs.")] = False,
+    min_bot_version: Annotated[str, typer.Option("--min-bot-version", help="Minimum bot semver included in live calibration.")] = "0.9.19",
 ) -> None:
-    """Mine live runs into calibration feedback JSON and validate strategy under live placement noise."""
+    """Mine live runs into round-normalized calibration feedback JSON and validate strategy."""
     from backpack_brawl_bot.sim.telemetry import run_closed_loop_calibration
 
     res = run_closed_loop_calibration(
@@ -603,6 +625,7 @@ def calibrate_sim(
         rank=rank,
         n_matches=matches,
         include_active=include_active,
+        min_bot_version=min_bot_version,
     )
     fb = res["feedback"]
     clean = res["sim_clean"]

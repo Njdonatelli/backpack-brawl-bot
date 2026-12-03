@@ -249,15 +249,16 @@ def score_arc_and_wiki_synergy(
                 delta += 2.0
                 reasons.append("absorb_stam(+2.0)")
 
-    # Empirical live-telemetry calibration delta (Improvement 5 feedback loop)
+    # Empirical live-telemetry calibration delta (only when round-normalized to prevent Simpson's paradox)
     feedback = load_live_calibration_feedback()
-    item_deltas = feedback.get("item_score_deltas", {})
-    if isinstance(item_deltas, dict):
-        emp = item_deltas.get(item_id)
-        if isinstance(emp, (int, float)) and abs(float(emp)) >= 0.5:
-            clamped = max(-4.0, min(4.0, float(emp)))
-            delta += clamped
-            reasons.append(f"live_cal({clamped:+.1f})")
+    if feedback.get("round_normalized") is True:
+        item_deltas = feedback.get("item_score_deltas", {})
+        if isinstance(item_deltas, dict):
+            emp = item_deltas.get(item_id)
+            if isinstance(emp, (int, float)) and abs(float(emp)) >= 0.5:
+                clamped = max(-4.0, min(4.0, float(emp)))
+                delta += clamped
+                reasons.append(f"live_cal({clamped:+.1f})")
 
     del catalog
     return round(delta, 2), reasons
@@ -311,29 +312,29 @@ def score_craft_path(
     two_step_targets: list[str] = []
     partner_ids: set[str] = set()
 
-    # Build lightweight reverse index of recipes using a given ingredient.
+    # Build lightweight reverse index of recipes using a given ingredient (2-ing + 3+-ing).
     by_ing: dict[str, list[str]] = {}
     for rec in catalog.recipes.values():
         for ing in rec.ingredients:
             by_ing.setdefault(ing, []).append(rec.result_id)
+    for m_ings, m_res in getattr(catalog, "multi_recipes", ()):
+        for ing in m_ings:
+            by_ing.setdefault(ing, []).append(m_res)
 
     best_direct_val = 0.0
     best_two_step_val = 0.0
 
-    for rec in catalog.recipes.values():
-        ings = rec.ingredients
-        if item_id not in ings:
-            continue
-        other = ings[1] if ings[0] == item_id else ings[0]
-        if other not in board_item_ids:
-            continue
+    def _hero_ok(item_def: ItemDef | None) -> bool:
+        if item_def is None:
+            return True
+        return item_def.hero.strip().lower() in ("shared", hero.lower(), "")
 
-        partner_ids.add(other)
-        res_id = rec.result_id
+    def _register_direct(res_id: str, partners: tuple[str, ...]) -> None:
+        nonlocal best_direct_val, best_two_step_val
         res_def = catalog.items.get(res_id)
-        if res_def is not None and res_def.hero not in ("shared", hero.lower(), ""):
-            continue
-
+        if not _hero_ok(res_def):
+            return
+        partner_ids.update(partners)
         direct_results.append(res_id)
         res_tier = _RARITY_TIER.get(res_def.rarity.lower(), 2) if res_def is not None else 2
         val = 12.0 + 2.2 * res_tier
@@ -344,14 +345,30 @@ def score_craft_path(
         # Check 2-step chain: does `res_id` build into an Epic/Legendary/Mythic upgrade?
         for next_res_id in by_ing.get(res_id, ()):
             next_def = catalog.items.get(next_res_id)
-            if next_def is None:
-                continue
-            if next_def.hero not in ("shared", hero.lower(), ""):
+            if next_def is None or not _hero_ok(next_def):
                 continue
             next_tier = _RARITY_TIER.get(next_def.rarity.lower(), 2)
             if next_tier >= 4:
                 two_step_targets.append(next_res_id)
                 best_two_step_val = max(best_two_step_val, 4.0 + 1.5 * (next_tier - 3))
+
+    for rec in catalog.recipes.values():
+        ings = rec.ingredients
+        if item_id not in ings:
+            continue
+        other = ings[1] if ings[0] == item_id else ings[0]
+        if other not in board_item_ids:
+            continue
+        _register_direct(rec.result_id, (other,))
+
+    # Support 3+-ingredient Mythic recipes (e.g., Flaming Sword = Fine Sword + Speed Essence + Whetstone).
+    for m_ings, m_res in getattr(catalog, "multi_recipes", ()):
+        if item_id not in m_ings:
+            continue
+        remaining = list(m_ings)
+        remaining.remove(item_id)
+        if all(r_ing in board_item_ids for r_ing in remaining):
+            _register_direct(m_res, tuple(remaining))
 
     if not direct_results:
         return CraftPathEval(0.0, (), (), (), "")
@@ -370,11 +387,16 @@ def score_craft_path(
 
 
 def get_dynamic_craft_partners(item_id: str, catalog: Catalog) -> set[str]:
-    """Return all partner item IDs that combine with `item_id` in the 391-recipe catalog."""
+    """Return all partner item IDs that combine with `item_id` across 2-ing and 3+-ing recipes."""
     partners: set[str] = set()
     for rec in catalog.recipes.values():
         if item_id == rec.ingredients[0]:
             partners.add(rec.ingredients[1])
         elif item_id == rec.ingredients[1]:
             partners.add(rec.ingredients[0])
+    for m_ings, _ in getattr(catalog, "multi_recipes", ()):
+        if item_id in m_ings:
+            for ing in m_ings:
+                if ing != item_id:
+                    partners.add(ing)
     return partners

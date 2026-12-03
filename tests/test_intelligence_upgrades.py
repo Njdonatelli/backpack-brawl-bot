@@ -153,11 +153,11 @@ def test_improvement_3_build_arc_stamina_curve_and_391_recipe_craft_path() -> No
     )
     assert stam_pen < 0
 
-    cpath = score_craft_path("whetstone", {"wooden_sword"}, cat, hero="ronan")
+    cpath = score_craft_path("whetstone", {"iron_sword"}, cat, hero="ronan")
     assert cpath.score_delta >= 14.0
-    assert "wooden_sword" in cpath.partner_ids
+    assert "iron_sword" in cpath.partner_ids
 
-    # Full context score_ronan_offer boosts whetstone when wooden_sword is on board.
+    # Full context score_ronan_offer boosts whetstone when iron_sword is on board (Fine Sword craft).
     whet_tip = ItemTooltip(
         name="Whetstone",
         category="accessory",
@@ -173,7 +173,7 @@ def test_improvement_3_build_arc_stamina_curve_and_391_recipe_craft_path() -> No
     sc_with_ctx, rsn = score_ronan_offer(
         whet_tip, "whetstone", cost=3, on_sale=False, round_num=5,
         unlocked_cells=28, weapons_count=2, empty_cells=6,
-        board_item_ids=["wooden_sword", "wooden_buckler", "cactus"],
+        board_item_ids=["iron_sword", "wooden_buckler", "cactus"],
         catalog=cat,
     )
     assert sc_with_ctx > sc_no_ctx + 10.0

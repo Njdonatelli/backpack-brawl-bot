@@ -624,6 +624,7 @@ class BotRunner:
         round_email_label: str | None = "Label_41",
         reassess_every_matches: int = 0,
         reassess_every_turns: int = 0,
+        audit_every_matches: int = 5,
         collect_rewards: bool = True,
         rewards_cooldown_s: float = 600.0,
         thought_feed: ThoughtFeed | None = None,
@@ -1598,13 +1599,55 @@ class BotRunner:
                 from backpack_brawl_bot.sim.telemetry import calibrate_from_live_runs
 
                 calibrate_from_live_runs(
-                    runs_dir=self._runs_dir, hero=hero, include_active=True
+                    runs_dir=self._runs_dir,
+                    hero=hero,
+                    include_active=True,
+                    min_bot_version="0.9.19",
                 )
             except Exception as exc:  # noqa: BLE001
                 self._append_jsonl(
                     log_path,
                     {"event": "calibration_refresh_error", "error": str(exc)},
                 )
+        if audit_every_matches > 0 and matches > 0:
+            # Periodic architecture & data-integrity audit every `audit_every_matches` completed runs.
+            completed_logs = len(list(self._runs_dir.glob("run_*.jsonl")))
+            if matches >= audit_every_matches or (completed_logs % audit_every_matches == 0):
+                try:
+                    from backpack_brawl_bot.automation.architecture_audit import (
+                        run_architecture_and_data_audit,
+                        save_architecture_audit,
+                    )
+
+                    audit_rep = run_architecture_and_data_audit()
+                    json_p, md_p = save_architecture_audit(audit_rep, self._runs_dir / "audits")
+                    self._append_jsonl(
+                        log_path,
+                        {
+                            "event": "periodic_architecture_audit",
+                            "healthy": audit_rep.healthy,
+                            "blocking_issues": audit_rep.blocking_issues,
+                            "missing_shape_count": audit_rep.missing_shape_count,
+                            "review_model": audit_rep.review_model,
+                            "implementation_model": audit_rep.implementation_model,
+                            "json_path": str(json_p),
+                            "md_path": str(md_p),
+                        },
+                    )
+                    feed.emit(
+                        "AUDIT",
+                        f"Periodic audit {'PASS' if audit_rep.healthy else 'FAIL'} · "
+                        f"shapes={audit_rep.verified_shape_count}/{audit_rep.total_items} · "
+                        f"cache_corrupt={audit_rep.tooltip_cache_corrupt_count} · "
+                        f"blocking={len(audit_rep.blocking_issues)}",
+                        level="ok" if audit_rep.healthy else "bad",
+                        meta={"md_path": str(md_p), "review_model": audit_rep.review_model},
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._append_jsonl(
+                        log_path,
+                        {"event": "periodic_architecture_audit_error", "error": str(exc)},
+                    )
         return RunReport(
             mode="live",
             log_path=log_path,

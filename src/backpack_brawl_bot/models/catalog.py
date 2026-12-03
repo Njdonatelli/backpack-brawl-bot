@@ -16,6 +16,7 @@ class Catalog:
     items: dict[str, ItemDef]
     recipes: dict[str, RecipeDef]
     starter_seed: bool = True
+    multi_recipes: tuple[tuple[tuple[str, ...], str], ...] = ()
 
     def get_item(self, item_id: str) -> ItemDef:
         """Return an ItemDef by ID or raise KeyError."""

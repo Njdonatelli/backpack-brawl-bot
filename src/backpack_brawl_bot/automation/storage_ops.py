@@ -25,6 +25,7 @@ from backpack_brawl_bot.automation.storage_vision import (
     _is_storage_drawer_open,
 )
 from backpack_brawl_bot.models import GameState, ScreenState
+from backpack_brawl_bot.solver.hero_policy import get_hero_policy
 from backpack_brawl_bot.solver.live_repacker import plan_minimum_move_repack
 from backpack_brawl_bot.vision import CalibrationConfig
 from backpack_brawl_bot.vision.obb_detector import get_default_obb_detector
@@ -460,42 +461,7 @@ class StorageOpsMixin:
             int(cal.resolution.width * 0.05),
             int(cal.resolution.height * 0.22),
         )
-        _STORAGE_PROTECTED_WORDS = (
-            "sword",
-            "axe",
-            "blade",
-            "lance",
-            "shield",
-            "buckler",
-            "aegis",
-            "thornwall",
-            "armor",
-            "platemail",
-            "scalemail",
-            "chainmail",
-            "helmet",
-            "helm",
-            "sigil",
-            "cactrio",
-            "boots",
-            "belt",
-            "clover",
-            "banana",
-            "harp",
-            "hammer",
-            "mace",
-            "spear",
-            "tusk",
-            "whetstone",
-            "iron bar",
-            "steel bar",
-            "bag",
-            "sack",
-            "pack",
-            "pouch",
-            "satchel",
-            "quiver",
-        )
+        policy = getattr(self, "_hero_policy", None) or get_hero_policy(getattr(self, "_hero", "ronan"))
 
         while sold < max_sells and attempts < max_sells + 5:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
@@ -564,61 +530,8 @@ class StorageOpsMixin:
                         continue
                 else:
                     is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique")
-                    is_protected_gear = any(pw in low_name for pw in _STORAGE_PROTECTED_WORDS)
-                    _STORAGE_JUNK_WORDS = (
-                        "rock",
-                        "pebble",
-                        "coal",
-                        "snowball",
-                        "boulder",
-                        "coconut",
-                        "rat",
-                        "stinkbug",
-                        "wild rose",
-                        "witd rose",
-                        "dahlia",
-                        "begonia",
-                        "garlic",
-                        "carrot",
-                        "potato",
-                        "watermelon",
-                        "cheese",
-                        "sausage",
-                        "donut",
-                        "carp",
-                        "fish",
-                        "fly agaric",
-                        "seeds",
-                        "seed",
-                        "cherry",
-                        "wooden spoon",
-                        "wooden stick",
-                        "wooden club",
-                        "broom",
-                        "torch",
-                        "paring knife",
-                        "sash",
-                        "bow tie",
-                        "bowtie",
-                        "traveler's hat",
-                        "cauldron",
-                        "creepy doll",
-                        "golden egg",
-                        "cactus",
-                        "tusk",
-                        "weathered skull",
-                        "apple",
-                        "poison apple",
-                        "water potion",
-                        "leather cloak",
-                        "bronze bar",
-                        "wooden sword",
-                        "training blade",
-                        "throwing hatchet",
-                        "frost emblem",
-                        "pitahaya",
-                    )
-                    is_known_storage_junk = any(jw in low_name for jw in _STORAGE_JUNK_WORDS)
+                    is_protected_gear = policy.is_protected_storage(low_name)
+                    is_known_storage_junk = policy.is_junk_storage(low_name)
                     # Strict allowlist: ONLY sell explicitly verified junk/clutter names so a partial
                     # OCR read (e.g. "Unknown" or "Damage" on Knight's Aegis / Jagged Blade / Hooked Blade)
                     # can NEVER sell real carry gear out of Storage!

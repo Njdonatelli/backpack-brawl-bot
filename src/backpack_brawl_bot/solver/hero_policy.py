@@ -1,0 +1,595 @@
+"""Unified hero item policy: single source of truth for buy tiers, caps, keeps, and sell-junk rules.
+
+Replaces the 4 duplicated string lists previously scattered across `ronan_strategy.py`,
+`actions.py`, `shop_ops.py`, and `storage_ops.py`, and exposes `validate_hero_policy()`
+for periodic architecture/data-health audits.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class HeroItemPolicy:
+    """Canonical buy/keep/sell/cap rules for a playable hero."""
+
+    hero: str
+    tier_s: tuple[str, ...]
+    tier_a: tuple[str, ...]
+    avoid_always: tuple[str, ...]
+    avoid_late: tuple[str, ...]
+    junk_shop_words: tuple[str, ...]
+    junk_board_words: tuple[str, ...]
+    junk_storage_words: tuple[str, ...]
+    protected_board_words: tuple[str, ...]
+    protected_storage_words: tuple[str, ...]
+    disposable_starter_weapons: tuple[str, ...]
+    item_caps: dict[str, int]
+    permanent_cap_ids: frozenset[str]
+
+    @staticmethod
+    def _norm(text: str) -> str:
+        return text.lower().replace("_", " ").strip()
+
+    def is_tier_s(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.tier_s)
+
+    def is_tier_a(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.tier_a)
+
+    def is_avoid_always(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.avoid_always)
+
+    def is_avoid_late(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.avoid_late)
+
+    def is_junk_shop(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.junk_shop_words)
+
+    def is_junk_board(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.junk_board_words)
+
+    def is_junk_storage(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.junk_storage_words)
+
+    def is_protected_board(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.protected_board_words)
+
+    def is_protected_storage(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.protected_storage_words)
+
+    def is_disposable_starter_weapon(self, name_or_id: str) -> bool:
+        low = self._norm(name_or_id)
+        return any(k in low for k in self.disposable_starter_weapons)
+
+    def cap_for_item(self, item_id: str) -> tuple[int | None, bool]:
+        """Return `(max_copies, is_permanent_match_cap)` for `item_id`."""
+        cap = self.item_caps.get(item_id)
+        if cap is None:
+            return None, False
+        return cap, item_id in self.permanent_cap_ids
+
+
+_SHARED_DISPOSABLE_STARTER_WEAPONS: tuple[str, ...] = (
+    "wooden sword",
+    "training blade",
+    "wooden club",
+    "throwing hatchet",
+    "broom",
+    "torch",
+    "dagger",
+)
+
+_SHARED_PROTECTED_BOARD_WORDS: tuple[str, ...] = (
+    "shield",
+    "buckler",
+    "aegis",
+    "thornwall",
+    "armor",
+    "platemail",
+    "scalemail",
+    "chainmail",
+    "helmet",
+    "helm",
+    "sigil",
+    "cactrio",
+    "excalibur",
+    "champion",
+    "knight",
+    "fanged",
+    "jagged",
+    "hooked",
+    "axe",
+    "lance",
+    "clipper",
+    "ripper",
+    "razor",
+    "twinblade",
+    "twinmaw",
+    "rhongomiant",
+    "bloodletter",
+    "abraxas",
+    "spear",
+    "hammer",
+    "mace",
+    "iron sword",
+    "fine sword",
+    "hero sword",
+    "banner",
+    "clover",
+    "banana",
+    "belt",
+    "crown",
+    "vanguard",
+    "boots",
+)
+
+_SHARED_PROTECTED_STORAGE_WORDS: tuple[str, ...] = (
+    "sword",
+    "axe",
+    "blade",
+    "lance",
+    "shield",
+    "buckler",
+    "aegis",
+    "thornwall",
+    "armor",
+    "platemail",
+    "scalemail",
+    "chainmail",
+    "helmet",
+    "helm",
+    "sigil",
+    "cactrio",
+    "boots",
+    "belt",
+    "clover",
+    "banana",
+    "harp",
+    "hammer",
+    "mace",
+    "spear",
+    "tusk",
+    "whetstone",
+    "iron bar",
+    "steel bar",
+    "bag",
+    "sack",
+    "pack",
+    "pouch",
+    "satchel",
+    "quiver",
+)
+
+_RONAN_TIER_S: tuple[str, ...] = (
+    "whetstone",
+    "steel bar",
+    "iron bar",
+    "hero sword",
+    "iron sword",
+    "fine sword",
+    "knight",
+    "aegis",
+    "champion",
+    "excalibur",
+    "rhongomiant",
+    "errant lance",
+    "twinblade",
+    "twinmaw",
+    "fanged blade",
+    "abraxas",
+    "bloodletter",
+    "fanged axe",
+    "double axe",
+    "battle axe",
+    "great axe",
+    "hooked blade",
+    "wing clipper",
+    "wingclipper",
+    "shovel",
+    "tournament lance",
+    "armor kit",
+    "spiked shield",
+    "heater shield",
+    "defender's shield",
+    "thornwall",
+    "unbreakable wall",
+    "spinegrowth",
+    "sniper's monocle",
+    "winged thorns",
+    "knight's blessing",
+    "tower shield",
+    "plate armor",
+    "platemail",
+    "scalemail",
+    "chainmail",
+    "bolstered helmet",
+    "iron helmet",
+    "berserker helmet",
+    "gloves of power",
+    "mandalorian",
+    "vanguard belt",
+    "potion belt",
+    "heavenly skull",
+    "cactrio",
+    "endurance potion",
+    "stamina potion",
+    "tenacity potion",
+    "potion of botulinum",
+    "wrath potion",
+    "heroic potion",
+    "golden eggnog",
+    "indomitable snowman",
+    "banana",
+    "clover",
+    "cleansing crown",
+    "speed essence",
+    "rune of r'lyeh",
+    "unique",
+)
+
+_RONAN_TIER_A: tuple[str, ...] = (
+    "wooden sword",
+    "sword",
+    "blade",
+    "claymore",
+    "greatsword",
+    "katana",
+    "halberd",
+    "cleaver",
+    "flail",
+    "buckler",
+    "shield",
+    "armor",
+    "helm",
+    "dagger",
+    "gloves",
+    "boots",
+    "axe",
+    "spear",
+    "lance",
+    "hammer",
+    "mace",
+    "crown",
+    "burning water",
+    "vampiric gloves",
+    "ethereal cloak",
+    "spiked collar",
+)
+
+_RONAN_AVOID_ALWAYS: tuple[str, ...] = (
+    "wand",
+    "staff",
+    "spellbook",
+    "dusty book",
+    "book",
+    "mana orb",
+    "mana essence",
+    "frost essence",
+    "fire essence",
+    "poison essence",
+    "life essence",
+    "holy essence",
+    "magic essence",
+    "death essence",
+    "cave bat",
+    "werewolf",
+    "quiver",
+    "pet collar",
+    "teapot",
+)
+
+_RONAN_AVOID_LATE: tuple[str, ...] = (
+    "wooden stick",
+    "torch",
+    "broom",
+    "rock",
+    "apple",
+)
+
+_RONAN_JUNK_SHOP: tuple[str, ...] = (
+    "pebble",
+    "rock",
+    "coal",
+    "fisherman",
+    "fisherman's hook",
+    "ginseng",
+    "coconut",
+    "night dahlia",
+    "dahlia",
+    "longing begonia",
+    "begonia",
+    "wild rose",
+    "witd rose",
+    "rose",
+    "tulip",
+    "lavender",
+    "cheese",
+    "carp",
+    "fish",
+    "rat",
+    "watermelon",
+    "wooden stick",
+    "wooden club",
+    "broom",
+    "stinkbug",
+    "succulent",
+    "garlic",
+    "bow tie",
+    "bowtie",
+    "potato",
+    "sash",
+    "paring knife",
+    "fly agaric",
+    "lava rock",
+    "traveler's hat",
+    "cauldron",
+    "golden tail",
+    "donut",
+    "golden egg",
+    "present",
+    "frost emblem",
+    "pitahaya",
+    "flytrap",
+    "mars flytrap",
+    "nightshade",
+    "sausage",
+    "brain",
+    "branch",
+    "feather",
+    "weathered skull",
+    "spice",
+    "leather cloak",
+    "creepy doll",
+    "bronze bar",
+    "apple",
+    "torch",
+    "seeds",
+    "seed",
+    "jellybeans",
+    "cherry",
+    "wooden spoon",
+)
+
+_RONAN_JUNK_BOARD: tuple[str, ...] = (
+    "snowball",
+    "boulder",
+    "coconut",
+    "rat",
+    "sausage",
+    "rock",
+    "pebble",
+    "coal",
+    "torch",
+    "wooden stick",
+    "broom",
+    "weathered skull",
+    "fish",
+    "carp",
+    "cheese",
+    "garlic",
+    "apple",
+    "flytrap",
+    "nightshade",
+    "leaf",
+    "feather",
+    "jellybeans",
+    "bone",
+    "slime",
+    "mushroom",
+    "flower",
+    "herb",
+    "petal",
+    "seed",
+    "branch",
+    "mana essence",
+    "frost essence",
+    "fire essence",
+    "poison essence",
+    "scarab",
+    "spice",
+    "pendant",
+    "water potion",
+    "leather cloak",
+    "creepy doll",
+    "quiver",
+    "present",
+    "gift",
+    "pet collar",
+    "teapot",
+)
+
+_RONAN_JUNK_STORAGE: tuple[str, ...] = (
+    "rock",
+    "pebble",
+    "coal",
+    "snowball",
+    "boulder",
+    "coconut",
+    "rat",
+    "stinkbug",
+    "wild rose",
+    "witd rose",
+    "dahlia",
+    "begonia",
+    "garlic",
+    "carrot",
+    "potato",
+    "watermelon",
+    "cheese",
+    "sausage",
+    "donut",
+    "carp",
+    "fish",
+    "fly agaric",
+    "seeds",
+    "seed",
+    "cherry",
+    "wooden spoon",
+    "wooden stick",
+    "wooden club",
+    "broom",
+    "torch",
+    "paring knife",
+    "sash",
+    "bow tie",
+    "bowtie",
+    "traveler's hat",
+    "cauldron",
+    "creepy doll",
+    "golden egg",
+    "cactus",
+    "tusk",
+    "weathered skull",
+    "apple",
+    "poison apple",
+    "water potion",
+    "leather cloak",
+    "bronze bar",
+    "wooden sword",
+    "training blade",
+    "throwing hatchet",
+    "frost emblem",
+    "pitahaya",
+)
+
+_RONAN_ITEM_CAPS: dict[str, int] = {
+    "wooden_sword": 2,
+    "training_blade": 1,
+    "fanged_axe": 2,
+    "jagged_blade": 2,
+    "tournament_lance": 1,
+    "woodsmans_axe": 2,
+    "woodsman_s_axe": 2,
+    "iron_bar": 1,
+    "bronze_bar": 1,
+    "whetstone": 1,
+    "armor_kit": 2,
+    "leather_boots": 1,
+    "steadfast_boots": 1,
+    "skull_cap": 1,
+    "leather_armor": 1,
+    "leather_cloak": 1,
+    "ethereal_cloak": 1,
+    "gloves_of_power": 1,
+    "berserker_helmet": 1,
+    "wooden_buckler": 2,
+    "tusk": 1,
+    "torch": 1,
+    "broom": 2,
+    "shovel": 1,
+    "rock": 1,
+    "water_potion": 1,
+    "poison_potion": 1,
+    "speed_essence": 1,
+    "sausage": 1,
+    "nightshade": 1,
+    "weathered_skull": 1,
+    "wing_clipper": 2,
+    "cactus": 2,
+    "banana": 2,
+    "apple": 1,
+    "red_apple": 1,
+    "poison_apple": 1,
+    "travelers_hat": 1,
+    "lucky_clover": 2,
+}
+
+_RONAN_PERMANENT_CAPS: frozenset[str] = frozenset(
+    {
+        "wooden_sword",
+        "training_blade",
+        "leather_boots",
+        "steadfast_boots",
+        "skull_cap",
+        "berserker_helmet",
+        "leather_cloak",
+        "ethereal_cloak",
+        "tusk",
+        "torch",
+        "broom",
+        "shovel",
+        "rock",
+        "travelers_hat",
+        "weathered_skull",
+        "sausage",
+        "nightshade",
+    }
+)
+
+RONAN_POLICY = HeroItemPolicy(
+    hero="ronan",
+    tier_s=_RONAN_TIER_S,
+    tier_a=_RONAN_TIER_A,
+    avoid_always=_RONAN_AVOID_ALWAYS,
+    avoid_late=_RONAN_AVOID_LATE,
+    junk_shop_words=_RONAN_JUNK_SHOP,
+    junk_board_words=_RONAN_JUNK_BOARD,
+    junk_storage_words=_RONAN_JUNK_STORAGE,
+    protected_board_words=_SHARED_PROTECTED_BOARD_WORDS,
+    protected_storage_words=_SHARED_PROTECTED_STORAGE_WORDS,
+    disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
+    item_caps=_RONAN_ITEM_CAPS,
+    permanent_cap_ids=_RONAN_PERMANENT_CAPS,
+)
+
+DEFAULT_POLICY = HeroItemPolicy(
+    hero="default",
+    tier_s=("banana", "clover", "cleansing crown", "speed essence", "vanguard belt", "unique"),
+    tier_a=("sword", "axe", "shield", "armor", "helmet", "boots", "gloves", "dagger"),
+    avoid_always=("teapot",),
+    avoid_late=("wooden stick", "rock"),
+    junk_shop_words=("pebble", "rock", "coal", "stinkbug", "wooden stick", "present"),
+    junk_board_words=("snowball", "boulder", "pebble", "rock", "coal", "wooden stick", "present"),
+    junk_storage_words=("snowball", "boulder", "pebble", "rock", "coal", "wooden stick", "present"),
+    protected_board_words=_SHARED_PROTECTED_BOARD_WORDS,
+    protected_storage_words=_SHARED_PROTECTED_STORAGE_WORDS,
+    disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
+    item_caps={"rock": 1, "wooden_stick": 1},
+    permanent_cap_ids=frozenset({"rock", "wooden_stick"}),
+)
+
+_POLICIES: dict[str, HeroItemPolicy] = {
+    "ronan": RONAN_POLICY,
+    "default": DEFAULT_POLICY,
+}
+
+
+def get_hero_policy(hero: str) -> HeroItemPolicy:
+    """Return canonical `HeroItemPolicy` for `hero` (falling back to generic `DEFAULT_POLICY`)."""
+    return _POLICIES.get(hero.strip().lower(), DEFAULT_POLICY)
+
+
+def validate_hero_policy(policy: HeroItemPolicy) -> list[str]:
+    """Return any internal policy contradictions (e.g., Tier S item also marked junk/avoid)."""
+    issues: list[str] = []
+    avoid_set = set(policy.avoid_always)
+    junk_shop_set = set(policy.junk_shop_words)
+    junk_board_set = set(policy.junk_board_words)
+    prot_board_set = set(policy.protected_board_words)
+
+    for tok in policy.tier_s:
+        if tok in avoid_set:
+            issues.append(f"{policy.hero}: '{tok}' in both tier_s and avoid_always")
+        if tok in junk_shop_set:
+            issues.append(f"{policy.hero}: '{tok}' in both tier_s and junk_shop_words")
+        if tok in junk_board_set:
+            issues.append(f"{policy.hero}: '{tok}' in both tier_s and junk_board_words")
+
+    for tok in prot_board_set:
+        if tok in junk_board_set:
+            issues.append(f"{policy.hero}: '{tok}' in both protected_board_words and junk_board_words")
+        if tok in avoid_set:
+            issues.append(f"{policy.hero}: '{tok}' in both protected_board_words and avoid_always")
+
+    return issues

@@ -1114,6 +1114,34 @@
       "star_tags": [],
       "stars": []
     },
+    "bag_of_lost_souls": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "cost": 8,
+      "hero": "Enoch",
+      "is_bag": true,
+      "name": "Bag of Lost Souls",
+      "rarity": "epic",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "ball_of_thread": {
       "cells": [
         [
@@ -1944,6 +1972,22 @@
       ],
       "stars": []
     },
+    "bolstering_bag": {
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "cost": 2,
+      "hero": "Shared",
+      "is_bag": true,
+      "name": "Bolstering Bag",
+      "rarity": "epic",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "bolt_cutter": {
       "cells": [
         [
@@ -2323,6 +2367,56 @@
           3
         ]
       ]
+    },
+    "bottom_trawl": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          2
+        ]
+      ],
+      "cost": 15,
+      "hero": "Morrow",
+      "is_bag": true,
+      "name": "Bottom Trawl",
+      "rarity": "legendary",
+      "star_bonus": 0.0,
+      "star_tags": [
+        "fish"
+      ],
+      "stars": []
     },
     "boulder": {
       "cells": [
@@ -3167,6 +3261,36 @@
         ]
       ]
     },
+    "cast_net": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "cost": 5,
+      "hero": "Morrow",
+      "is_bag": true,
+      "name": "Cast Net",
+      "rarity": "rare",
+      "star_bonus": 0.0,
+      "star_tags": [
+        "fish"
+      ],
+      "stars": []
+    },
     "cat_o_lantern": {
       "cells": [
         [
@@ -3294,27 +3418,6 @@
       "is_bag": false,
       "name": "Cauldron",
       "rarity": "rare",
-      "star_bonus": 0.0,
-      "star_tags": [],
-      "stars": []
-    },
-    "cave_bat": {
-      "cells": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ]
-      ],
-      "cooldown": 3.2,
-      "cost": 8,
-      "hero": "Shared",
-      "is_bag": false,
-      "name": "Cave Bat",
-      "rarity": "epic",
       "star_bonus": 0.0,
       "star_tags": [],
       "stars": []
@@ -4437,6 +4540,30 @@
           2
         ]
       ]
+    },
+    "critical_sack": {
+      "cells": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "cost": 2,
+      "hero": "Shared",
+      "is_bag": true,
+      "name": "Critical Sack",
+      "rarity": "legendary",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
     },
     "croissant": {
       "cells": [
@@ -6268,6 +6395,44 @@
         ]
       ]
     },
+    "drift_net": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "cost": 8,
+      "hero": "Morrow",
+      "is_bag": true,
+      "name": "Drift Net",
+      "rarity": "epic",
+      "star_bonus": 0.0,
+      "star_tags": [
+        "fish"
+      ],
+      "stars": []
+    },
     "drillbot": {
       "cells": [
         [
@@ -6515,43 +6680,6 @@
         [
           0,
           1
-        ]
-      ]
-    },
-    "electric_crown": {
-      "cells": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ]
-      ],
-      "cost": 10,
-      "hero": "Celeste",
-      "is_bag": false,
-      "name": "Electric Crown",
-      "rarity": "unique",
-      "star_bonus": 2.0,
-      "star_tags": [],
-      "stars": [
-        [
-          1,
-          -2
-        ],
-        [
-          1,
-          -1
-        ],
-        [
-          1,
-          2
-        ],
-        [
-          1,
-          3
         ]
       ]
     },
@@ -7613,6 +7741,26 @@
       "hero": "Ronan",
       "is_bag": false,
       "name": "Fanged Blade",
+      "rarity": "epic",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
+    "fanny_pack": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "cost": 2,
+      "hero": "Shared",
+      "is_bag": true,
+      "name": "Fanny Pack",
       "rarity": "epic",
       "star_bonus": 0.0,
       "star_tags": [],
@@ -9438,87 +9586,6 @@
       "star_bonus": 0.0,
       "star_tags": [],
       "stars": []
-    },
-    "glaring_bulb": {
-      "cells": [
-        [
-          0,
-          0
-        ]
-      ],
-      "cost": 10,
-      "hero": "Celeste",
-      "is_bag": false,
-      "name": "Glaring Bulb",
-      "rarity": "unique",
-      "star_bonus": 2.0,
-      "star_tags": [],
-      "stars": [
-        [
-          -3,
-          0
-        ],
-        [
-          -2,
-          -1
-        ],
-        [
-          -2,
-          1
-        ],
-        [
-          -1,
-          -2
-        ],
-        [
-          -1,
-          0
-        ],
-        [
-          -1,
-          2
-        ],
-        [
-          0,
-          -3
-        ],
-        [
-          0,
-          -1
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          1,
-          -2
-        ],
-        [
-          1,
-          0
-        ],
-        [
-          1,
-          2
-        ],
-        [
-          2,
-          -1
-        ],
-        [
-          2,
-          1
-        ],
-        [
-          3,
-          0
-        ]
-      ]
     },
     "glass_sphere": {
       "cells": [
@@ -18761,6 +18828,30 @@
         ]
       ]
     },
+    "shadow_satchel": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "cost": 5,
+      "hero": "Sage",
+      "is_bag": true,
+      "name": "Shadow Satchel",
+      "rarity": "unique",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "shaman_s_talisman": {
       "cells": [
         [
@@ -20688,6 +20779,42 @@
       "star_tags": [],
       "stars": []
     },
+    "stinger_collector": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "cost": 10,
+      "hero": "Buzz",
+      "is_bag": true,
+      "name": "Stinger Collector",
+      "rarity": "unique",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "stingtrap": {
       "cells": [
         [
@@ -21691,6 +21818,30 @@
         ]
       ]
     },
+    "tactical_knapsack": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ],
+      "cost": 3,
+      "hero": "Hob",
+      "is_bag": true,
+      "name": "Tactical Knapsack",
+      "rarity": "unique",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "tainted_soulstone": {
       "cells": [
         [
@@ -22608,6 +22759,26 @@
       "is_bag": false,
       "name": "Tonfas",
       "rarity": "rare",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
+    "toolbox": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ],
+      "cost": 8,
+      "hero": "Tink",
+      "is_bag": true,
+      "name": "Toolbox",
+      "rarity": "epic",
       "star_bonus": 0.0,
       "star_tags": [],
       "stars": []
@@ -23810,6 +23981,42 @@
       "star_tags": [],
       "stars": []
     },
+    "warrior_backpack": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "cost": 10,
+      "hero": "Ronan",
+      "is_bag": true,
+      "name": "Warrior Backpack",
+      "rarity": "unique",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "water_potion": {
       "cells": [
         [
@@ -24652,6 +24859,42 @@
         ]
       ]
     },
+    "wizard_s_pouch": {
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "cost": 10,
+      "hero": "Chana",
+      "is_bag": true,
+      "name": "Wizard's Pouch",
+      "rarity": "unique",
+      "star_bonus": 0.0,
+      "star_tags": [],
+      "stars": []
+    },
     "wolfstrike": {
       "cells": [
         [
@@ -25268,628 +25511,6 @@
       "stars": []
     }
   },
-  "recipes": [
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "bat",
-        "eyeball_vessel"
-      ],
-      "requires_adjacency": true,
-      "result_id": "all_seeing_bat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "fleshcap_cluster",
-        "donut"
-      ],
-      "requires_adjacency": true,
-      "result_id": "apple_fritter_critter"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "walkermelon",
-        "spoiled_sausage"
-      ],
-      "requires_adjacency": true,
-      "result_id": "armed_walkermelon"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "superior_spring",
-        "tusk"
-      ],
-      "requires_adjacency": true,
-      "result_id": "barbed_spring"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "brown_rat",
-        "boo_bar"
-      ],
-      "requires_adjacency": true,
-      "result_id": "bat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "pliers",
-        "screwsmacker"
-      ],
-      "requires_adjacency": true,
-      "result_id": "carnage_saw"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "dusty_book",
-        "electrostatic_scroll"
-      ],
-      "requires_adjacency": true,
-      "result_id": "chain_lightning_codex"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "leather_belt",
-        "charged_tesseract"
-      ],
-      "requires_adjacency": true,
-      "result_id": "charged_girdle"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "succulent",
-        "goblin_gizmo"
-      ],
-      "requires_adjacency": true,
-      "result_id": "cleansomatic"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "spanner",
-        "spanner"
-      ],
-      "requires_adjacency": true,
-      "result_id": "crowbar"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "pyrefly",
-        "pyrefly"
-      ],
-      "requires_adjacency": true,
-      "result_id": "drakefly"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "shovel",
-        "goblin_gizmo"
-      ],
-      "requires_adjacency": true,
-      "result_id": "drillbot"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "bat",
-        "electrostatic_scroll"
-      ],
-      "requires_adjacency": true,
-      "result_id": "electrobat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "cave_bat",
-        "zap_rat"
-      ],
-      "requires_adjacency": true,
-      "result_id": "electrobat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "rock",
-        "spark"
-      ],
-      "requires_adjacency": true,
-      "result_id": "elemental_whetstone"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "heater_shield",
-        "elementium_ore"
-      ],
-      "requires_adjacency": true,
-      "result_id": "elementium_bulwark"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "stone_golem",
-        "elementium_ore"
-      ],
-      "requires_adjacency": true,
-      "result_id": "elementium_golem"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "leather_belt",
-        "clockwork"
-      ],
-      "requires_adjacency": true,
-      "result_id": "elixir_express_3000"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "drillbot",
-        "arcane_core"
-      ],
-      "requires_adjacency": true,
-      "result_id": "enhanced_drillbot"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "champion_s_ripper",
-        "knight_s_sigil"
-      ],
-      "requires_adjacency": true,
-      "result_id": "excalibur"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "lightning_in_a_bottle",
-        "speed_essence"
-      ],
-      "requires_adjacency": true,
-      "result_id": "flash_potion"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "flash_potion",
-        "leather_boots"
-      ],
-      "requires_adjacency": true,
-      "result_id": "flashy_boots"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "fleshcap",
-        "rotten_apple"
-      ],
-      "requires_adjacency": true,
-      "result_id": "fleshcap_cluster"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "fleshcap_cluster",
-        "spoiled_sausage"
-      ],
-      "requires_adjacency": true,
-      "result_id": "fleshcap_colony"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "superior_bolts",
-        "frost_emblem"
-      ],
-      "requires_adjacency": true,
-      "result_id": "frost_bolts"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "stormstrike_gavel",
-        "elementium_ore"
-      ],
-      "requires_adjacency": true,
-      "result_id": "fulmination_hammer"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "leather_armor",
-        "lightning_in_a_bottle"
-      ],
-      "requires_adjacency": true,
-      "result_id": "galvanic_armor"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "stormcloud_staff",
-        "frost_emblem"
-      ],
-      "requires_adjacency": true,
-      "result_id": "hailstorm_scepter"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "bat",
-        "harvest_skull"
-      ],
-      "requires_adjacency": true,
-      "result_id": "haunted_bat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "sturdy_targe",
-        "leather_cloak"
-      ],
-      "requires_adjacency": true,
-      "result_id": "heater_shield"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "green_snapper",
-        "mindcap_cluster"
-      ],
-      "requires_adjacency": true,
-      "result_id": "hivemind_snapper"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "hailstorm_scepter",
-        "stormstrike_gavel"
-      ],
-      "requires_adjacency": true,
-      "result_id": "hurricane_focus"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "boomer",
-        "frost_bolts"
-      ],
-      "requires_adjacency": true,
-      "result_id": "ice_age_boomer"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "superior_gear",
-        "torch"
-      ],
-      "requires_adjacency": true,
-      "result_id": "infernal_cog"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "staff_of_infestation",
-        "fleshcap_colony"
-      ],
-      "requires_adjacency": true,
-      "result_id": "inkblood_infestor"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "thunderfork",
-        "wooden_stick"
-      ],
-      "requires_adjacency": true,
-      "result_id": "lightning_rod"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "cleansomatic",
-        "arcane_core"
-      ],
-      "requires_adjacency": true,
-      "result_id": "mana_recycler"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "mindcap",
-        "cultured_skull"
-      ],
-      "requires_adjacency": true,
-      "result_id": "mindcap_cluster"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "mindcap_cluster",
-        "spore_essence"
-      ],
-      "requires_adjacency": true,
-      "result_id": "mindcap_colony"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "dusty_book",
-        "spore_print_scroll"
-      ],
-      "requires_adjacency": true,
-      "result_id": "moldy_fungarium"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "muck_rat",
-        "mindcap"
-      ],
-      "requires_adjacency": true,
-      "result_id": "mushrat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "wooden_sword",
-        "spring"
-      ],
-      "requires_adjacency": true,
-      "result_id": "pliers"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "spark",
-        "spark"
-      ],
-      "requires_adjacency": true,
-      "result_id": "power_cluster"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "willow_wand",
-        "rotcap"
-      ],
-      "requires_adjacency": true,
-      "result_id": "rod_of_reclamation"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "chain_lightning_codex",
-        "thunderbolt"
-      ],
-      "requires_adjacency": true,
-      "result_id": "rolling_thunder_tablet"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "toadstool_targe",
-        "spore_print_scroll"
-      ],
-      "requires_adjacency": true,
-      "result_id": "rotcap_cluster"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "rotcap_cluster",
-        "sporeweaver_s_hat"
-      ],
-      "requires_adjacency": true,
-      "result_id": "rotcap_colony"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "crowbar",
-        "superior_bolts"
-      ],
-      "requires_adjacency": true,
-      "result_id": "runesmith_goniometer"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "drakefly",
-        "drakefly"
-      ],
-      "requires_adjacency": true,
-      "result_id": "scorpionfly"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "armed_walkermelon",
-        "mindcap_colony"
-      ],
-      "requires_adjacency": true,
-      "result_id": "sentient_walkermelon"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "cave_bat",
-        "spore_essence"
-      ],
-      "requires_adjacency": true,
-      "result_id": "sporebat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "hag_s_hat",
-        "rotcap"
-      ],
-      "requires_adjacency": true,
-      "result_id": "sporeweaver_s_hat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "rod_of_reclamation",
-        "fungus_sprite"
-      ],
-      "requires_adjacency": true,
-      "result_id": "staff_of_infestation"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "galvanic_armor",
-        "thunderbolt"
-      ],
-      "requires_adjacency": true,
-      "result_id": "stormbreaker_armor"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "lightning_rod",
-        "electrostatic_scroll"
-      ],
-      "requires_adjacency": true,
-      "result_id": "stormcloud_staff"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "mallet",
-        "power_cluster"
-      ],
-      "requires_adjacency": true,
-      "result_id": "stormstrike_gavel"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "wooden_buckler",
-        "wooden_buckler"
-      ],
-      "requires_adjacency": true,
-      "result_id": "sturdy_targe"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "bolts",
-        "bolts"
-      ],
-      "requires_adjacency": true,
-      "result_id": "superior_bolts"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "steel_bolts",
-        "steel_bolts"
-      ],
-      "requires_adjacency": true,
-      "result_id": "superior_bolts"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "gear",
-        "gear"
-      ],
-      "requires_adjacency": true,
-      "result_id": "superior_gear"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "spring",
-        "spring"
-      ],
-      "requires_adjacency": true,
-      "result_id": "superior_spring"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "voltaic_shiv",
-        "iron_sword"
-      ],
-      "requires_adjacency": true,
-      "result_id": "thunder_sword"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "thunder_sword",
-        "stormcloud_staff"
-      ],
-      "requires_adjacency": true,
-      "result_id": "thunderstorm_spear"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "sturdy_targe",
-        "rotcap"
-      ],
-      "requires_adjacency": true,
-      "result_id": "toadstool_targe"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "bat",
-        "life_essence"
-      ],
-      "requires_adjacency": true,
-      "result_id": "vampire_bat"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "thunderfork",
-        "elemental_whetstone"
-      ],
-      "requires_adjacency": true,
-      "result_id": "voltaic_shiv"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "watermelon",
-        "fleshcap"
-      ],
-      "requires_adjacency": true,
-      "result_id": "walkermelon"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "runesmith_goniometer",
-        "infernal_cog"
-      ],
-      "requires_adjacency": true,
-      "result_id": "welding_torch"
-    },
-    {
-      "craft_bonus": 12.0,
-      "ingredients": [
-        "brown_rat",
-        "spark"
-      ],
-      "requires_adjacency": true,
-      "result_id": "zap_rat"
-    }
-  ],
+  "recipes": [],
   "source": "backpackbrawlpro.com/api/builder-items"
 }
