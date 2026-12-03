@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.35] - 2026-12-03
+
+### Fixed
+- **Permanent Early-Clutter Caps for Ronan (`solver/hero_policy.py`):** Added `banana`, `lucky_clover`, `wooden_buckler`, and `cactus` to `_RONAN_PERMANENT_CAPS` so tracker drift can no longer cause buying 3× Bananas (9 cells), 4× Lucky Clovers, or R11 Wooden Bucklers that choked carry weapon slots (`ronan_m2_r16_end_board.jpg`).
+- **Round 10+ Carry-Weapon Room Carving (`automation/shop_ops.py`):** Extended R10+ visual room carving (for `rare`/`epic`/`legendary`/`mythic` offers) to allow replacing `wooden buckler`, `lucky clover`, `quiver`, `leather boots`, `healing herb`, `orange`, and `mushroom` clutter so `+90..+100` carry weapons (`Jagged Blade`, `Hooked Blade`, `Fanged Axe`) seat directly on the board.
+
 ## [0.9.34] - 2026-12-03
 
 ### Fixed

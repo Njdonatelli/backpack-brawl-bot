@@ -387,6 +387,23 @@ class ShopOpsMixin:
                         )
                     )
                 )
+                or (
+                    round_num >= 10
+                    and offer_rarity in ("rare", "epic", "legendary", "mythic")
+                    and any(
+                        w in low_name
+                        for w in (
+                            "wooden buckler",
+                            "lucky clover",
+                            "quiver",
+                            "leather boots",
+                            "healing herb",
+                            "orange",
+                            "fly agaric",
+                            "mushroom",
+                        )
+                    )
+                )
             )
             # Strict allowlist: ONLY sell explicitly verified junk/starter names so a partial OCR
             # tooltip read (e.g. "Damage" or "Accuracy" on a Jagged Blade) can NEVER sell real gear!

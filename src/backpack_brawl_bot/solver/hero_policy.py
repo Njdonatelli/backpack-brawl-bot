@@ -548,6 +548,10 @@ _RONAN_PERMANENT_CAPS: frozenset[str] = frozenset(
         "weathered_skull",
         "sausage",
         "nightshade",
+        "banana",
+        "lucky_clover",
+        "wooden_buckler",
+        "cactus",
     }
 )
 
