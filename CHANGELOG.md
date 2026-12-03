@@ -13,6 +13,17 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.27] - 2026-12-02
+
+### Added
+- **Daily Revenue Engine (`automation/daily_revenue.py`, `automation/revenue_ledger.py`, `bbb earn`):** Trained on all 73 Backpack Brawl 8.0.1 screenshots across Chests (`Open`/`Open x50` + Bonus Chest `Claim!`), Endless Riches (free chain stopping strictly before `$X.XX` paywalls), Quests (Weekly/Daily reward chests + active quest parsing), Yule Market & Advent Calendar (glowing day-tile detection), Store (`Free Gift` 10 Gems + 1300 Coins + coin-only `Daily Deals` & Ad-Free `3/3` refresh), Wild Garden (`Harvest All`, seed planting, `Visitors` `Give`, `Flower Market` free `Claim!`), Collection -> Relics Mining (`x10`/`x25`/`MAX`, 4x3 stones, 250-stone bonus), and Events (Free Event Ticket x1 + `Merge Madness` Expectimax 2048 solver).
+- **Expectimax 2048 Solver (`solver/merge_madness_solver.py`):** Theme-agnostic 4x4 HSV board reader + snake-corner expectimax AI for `Merge Madness` (`Play Free!`).
+- **Quest-Aware Ranked Ladder Scheduler (`solver/ladder_scheduler.py`, `--hero auto`):** Ranks owned heroes by combined ladder climb power and active quest synergy (`data/unlocked_heroes.json` + parsed `Quests`).
+- **Official 8.0.1 Mechanics & Revenue Playbook (`docs/game_details_8_0_1.md`):** Documented all 5 `Game Details` screens and zero-spend revenue surface rules; integrated `--daily-revenue` between ranked matches in `runner.py`.
+
+### Fixed
+- Allowed earned multi-chest buttons (`Open x50`, `Open x3`) in `rewards.py` while keeping paid `Open 50` gem buttons strictly rejected, and added Wild Garden / Yule bottom-left Home exit `(0.052, 0.960)` to prevent `Garden Level` exit loops.
+
 ## [0.9.26] - 2026-12-02
 
 ### Added

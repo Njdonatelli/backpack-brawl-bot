@@ -239,6 +239,7 @@ def run(
     reassess_every_turns: Annotated[int, typer.Option("--reassess-every-turns", help="Stop cleanly between rounds every N shop turns for reassessment (0=disabled).")] = 30,
     audit_every_matches: Annotated[int, typer.Option("--audit-every-matches", help="Run periodic code-architecture & stale-data audit every N completed runs/matches (0=disabled).")] = 5,
     collect_rewards: Annotated[bool, typer.Option("--collect-rewards/--no-collect-rewards", help="Sweep red-badged Home pages for free/earned chests, gems, and coins between matches.")] = True,
+    daily_revenue: Annotated[bool, typer.Option("--daily-revenue/--legacy-rewards", help="Use the full Daily Revenue Engine (Chests, Quests, Endless Riches, Yule, Store, Wild Garden, Relics, Events).")] = True,
     web_port: Annotated[int, typer.Option("--web-port", help="Optional port to serve the live Web SSE thought feed during the run (0=disabled).")] = 0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
@@ -282,6 +283,7 @@ def run(
                 reassess_every_turns=reassess_every_turns,
                 audit_every_matches=audit_every_matches,
                 collect_rewards=collect_rewards,
+                daily_revenue=daily_revenue,
             )
         else:
             frames: list[np.ndarray] = []
@@ -345,6 +347,95 @@ def collect_rewards_cmd(
         f"elapsed={res.elapsed_s:.1f}s, returned_home={res.returned_home}"
         + (f", skipped={res.skipped_reason}" if res.skipped_reason else "")
     )
+
+
+@app.command("earn")
+def earn_cmd(
+    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    all_surfaces: Annotated[bool, typer.Option("--all-surfaces", help="Sweep all enabled revenue surfaces even if cooldown has not elapsed.")] = False,
+    allow_daily_deals: Annotated[bool, typer.Option("--allow-daily-deals/--no-daily-deals", help="Buy coin-priced Daily Deals + Ad-Free 3/3 refresh when coins >= reserve.")] = True,
+    allow_garden: Annotated[bool, typer.Option("--allow-garden/--no-garden", help="Harvest, plant, fulfill Visitors, and claim free Flower Market seeds in Wild Garden.")] = True,
+    mine_relics: Annotated[bool, typer.Option("--mine-relics/--no-mine-relics", help="Mine earned Pickaxes in Collection -> Relics.")] = True,
+    play_events: Annotated[bool, typer.Option("--play-events/--no-play-events", help="Claim free Event Ticket (3h) and play free Merge Madness 2048.")] = True,
+    allow_during_continue: Annotated[bool, typer.Option("--allow-during-continue", help="Allow sweeping Home surfaces even when 'Continue' is shown for an active Ranked match.")] = False,
+    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds for the daily revenue sweep.")] = 120.0,
+    show_plan: Annotated[bool, typer.Option("--show-plan", help="Print Daily Revenue status & Ranked Ladder hero recommendations without touching ADB.")] = False,
+    config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
+) -> None:
+    """Maximize daily Backpack Brawl revenue (zero real-money, zero gem spend) and show ladder priority."""
+    from backpack_brawl_bot.automation.daily_revenue import (
+        DailyRevenueConfig,
+        collect_daily_revenue,
+    )
+    from backpack_brawl_bot.automation.revenue_ledger import DailyRevenueState
+    from backpack_brawl_bot.solver.ladder_scheduler import load_owned_heroes, recommend_ladder_hero
+
+    ledger_path = Path("runs/daily_revenue_state.json")
+    if show_plan:
+        ledger = DailyRevenueState.load(ledger_path)
+        owned = load_owned_heroes(Path("data/unlocked_heroes.json"))
+        recs = recommend_ladder_hero(owned, ledger.active_quests, preferred_hero="ronan")
+        typer.echo(
+            f"Daily Revenue ({ledger.day_key}): +{ledger.coins_earned_today} coins, "
+            f"+{ledger.gems_earned_today} gems, {ledger.chests_opened_today} chests, "
+            f"{ledger.daily_deals_bought_today} deals, {ledger.garden_harvests_today} garden harvests, "
+            f"{ledger.pickaxes_spent_today} pickaxes mined"
+        )
+        if ledger.active_quests:
+            typer.echo(f"Active Quests ({len(ledger.active_quests)}):")
+            for q in ledger.active_quests:
+                typer.echo(f"  - {q.objective} ({q.progress}/{q.target}, +{q.xp_reward} XP)")
+        typer.echo("Ranked Ladder + Quest Hero Priority:")
+        for r in recs[:5]:
+            typer.echo(f"  - {r.hero.title()} (score={r.score}, lvl={r.level}, elo={r.rating}): {r.reason}")
+        return
+
+    from backpack_brawl_bot.automation.controller import MaaAdbController
+
+    catalog = load_full_catalog()
+    calibration = load_calibration(config)
+    templates = load_templates(DEFAULT_TEMPLATES)
+    ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
+    recognizer = BoardRecognizer(
+        cal=calibration,
+        templates=templates,
+        catalog=catalog,
+        ocr_fn=ocr_fn,
+    )
+    ctrl = MaaAdbController(address=device)
+    if not ctrl.connect():
+        raise typer.BadParameter(f"Failed to connect to ADB device {device}")
+    frame = ctrl.screencap()
+    rev_cfg = DailyRevenueConfig(
+        allow_daily_deals_coins=allow_daily_deals,
+        allow_wild_garden=allow_garden,
+        allow_relic_mining=mine_relics,
+        allow_events_free_ticket=play_events,
+        allow_merge_madness=play_events,
+        max_sweep_s=max_seconds,
+        ledger_path=ledger_path,
+    )
+    res, _, ledger = collect_daily_revenue(
+        ctrl,
+        recognizer,
+        frame,
+        config=rev_cfg,
+        force_all=all_surfaces,
+        allow_during_continue=allow_during_continue,
+    )
+    typer.echo(
+        f"Daily revenue sweep complete: claims={res.claims_made}, "
+        f"coins={res.coins_delta:+d}, gems={res.gems_delta:+d}, "
+        f"chests={res.chests_opened}, deals={res.daily_deals_bought}, "
+        f"garden={res.garden_actions}, relics={res.relic_mines}, "
+        f"tickets={res.event_tickets_claimed}, merge_moves={res.merge_moves_played}, "
+        f"surfaces={res.surfaces_run}, elapsed={res.elapsed_s:.1f}s, returned_home={res.returned_home}"
+        + (f", skipped={res.skipped_reason}" if res.skipped_reason else "")
+    )
+    owned = load_owned_heroes(Path("data/unlocked_heroes.json"))
+    recs = recommend_ladder_hero(owned, ledger.active_quests, preferred_hero="ronan")
+    if recs:
+        typer.echo(f"Recommended next Ranked hero: {recs[0].hero.title()} ({recs[0].reason})")
 
 
 @app.command()

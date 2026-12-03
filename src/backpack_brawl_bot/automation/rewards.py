@@ -89,6 +89,7 @@ _MODAL_CLOSE_RIGHT_FRAC = (0.915, 0.055)
 _MODAL_CARD_CLOSE_FRAC = (0.905, 0.145)
 
 _CHEST_COUNT_RE = re.compile(r"^\s*[x×]\s*(\d+)\s*$", re.IGNORECASE)
+_OPEN_MULTI_CHEST_RE = re.compile(r"^\s*open(?:\s*[x×]\s*\d+)?\s*$", re.IGNORECASE)
 
 _CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\beur\b|\bgbp\b", re.IGNORECASE)
 _PRICE_NUMBER_RE = re.compile(r"^\s*\d+(?:[.,]\d+)?\s*$")
@@ -312,8 +313,10 @@ def find_safe_reward_claim_button(
             low = txt.lower()
             if len(txt) > 18:
                 continue
-            # Never tap buttons containing digits (e.g. "Open 50", "Free in 3h", "Claim 1/5").
-            if _ANY_DIGIT_RE.search(txt):
+            # Never tap buttons containing digits (e.g. "Open 50", "Free in 3h", "Claim 1/5"),
+            # EXCEPT explicit multi-chest earned buttons like "Open x50" / "Open x3" on non-store pages.
+            is_open_multi = (not strict_free_only) and bool(_OPEN_MULTI_CHEST_RE.match(txt))
+            if _ANY_DIGIT_RE.search(txt) and not is_open_multi:
                 continue
             if _is_forbidden_text(low):
                 continue
@@ -437,7 +440,7 @@ def _return_to_home_screen(
             ctrl.click(int(fw * _BATTLE_TAB_FRAC[0]), int(fh * _BATTLE_TAB_FRAC[1]))
             gestures += 1
         elif attempt == 0:
-            # Prefer explicit Close / Back OCR button if present, else Backpack Brawl's bottom-left Back arrow.
+            # Prefer explicit Close / Back OCR button if present, else Backpack Brawl's bottom-left Back/Home arrow.
             close_btn = next(
                 (
                     b
@@ -449,6 +452,8 @@ def _return_to_home_screen(
             )
             if close_btn is not None:
                 ctrl.click(int(close_btn.cx), int(close_btn.cy))
+            elif any(k in " ".join(b.text.lower() for b in boxes) for k in ("garden", "flower market", "yule", "advent")):
+                ctrl.click(int(fw * 0.052), int(fh * 0.960))
             else:
                 ctrl.click(
                     int(fw * _MODAL_BACK_BOTTOM_LEFT_FRAC[0]),

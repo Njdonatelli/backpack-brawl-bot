@@ -14,3 +14,4 @@ datasets/
 runs_obb/
 models/
 yolo*.pt
+data/training_rewards/

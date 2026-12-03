@@ -26,13 +26,16 @@ from backpack_brawl_bot.automation.controller import (
     DryRunController,
     MaaAdbController,
 )
+from backpack_brawl_bot.automation.daily_revenue import DailyRevenueConfig, collect_daily_revenue
 from backpack_brawl_bot.automation.reassessment import (
     build_reassessment_report,
     save_reassessment_report,
 )
+from backpack_brawl_bot.automation.revenue_ledger import DailyRevenueState
 from backpack_brawl_bot.automation.rewards import collect_home_rewards
 from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
+from backpack_brawl_bot.solver.ladder_scheduler import load_owned_heroes, recommend_ladder_hero
 from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.vision import (
     BoardRecognizer,
@@ -679,10 +682,16 @@ class BotRunner:
         reassess_every_turns: int = 0,
         audit_every_matches: int = 5,
         collect_rewards: bool = True,
+        daily_revenue: bool = True,
         rewards_cooldown_s: float = 600.0,
         thought_feed: ThoughtFeed | None = None,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
+        if hero.strip().lower() == "auto":
+            ledger_init = DailyRevenueState.load(self._runs_dir / "daily_revenue_state.json")
+            owned = load_owned_heroes(Path("data/unlocked_heroes.json"))
+            recs = recommend_ladder_hero(owned, ledger_init.active_quests, preferred_hero="ronan")
+            hero = recs[0].hero if recs else "ronan"
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
         if not ctrl.connect():
             raise RuntimeError(f"Failed to connect to ADB device {device_address}")
@@ -896,34 +905,61 @@ class BotRunner:
                             sent_milestones.clear()
                             tracker = self._new_tracker(hero, live_start=True)
                             shop_action.set_tracker(tracker)
-                    # Sweep red-badged Home reward pages (chests, quests, pass, trophy scroll, free store,
-                    # guilds, events) at session start & between matches — never mid-match, never spending.
+                    # Sweep due/badged Home revenue surfaces (Chests, Endless Riches, Quests, Yule/Advent,
+                    # Store Free Gift + Coin Daily Deals, Wild Garden, Relic Mining, Events, Pass, Guilds)
+                    # at session start & between matches — strictly zero real-money / zero gem spend.
                     if (
                         collect_rewards
                         and poll_delay_s > 0
                         and match_turns == 0
                         and (time.monotonic() - last_rewards_sweep_ts) >= max(0.0, rewards_cooldown_s)
                     ):
-                        sweep_res, frame = collect_home_rewards(
-                            ctrl,
-                            self._recognizer,
-                            frame,
-                            settle_delay_s=0.65,
-                            max_sweep_s=75.0,
-                            thought_feed=feed,
-                        )
-                        last_rewards_sweep_ts = time.monotonic()
-                        round_start_ts = time.monotonic()
-                        gestures += sweep_res.gestures
-                        if sweep_res.pages_checked or sweep_res.claims_made:
-                            self._append_jsonl(
-                                log_path,
-                                {
-                                    "event": "home_rewards_sweep",
-                                    "match_idx": match_idx,
-                                    **sweep_res.to_dict(),
-                                },
+                        if daily_revenue:
+                            rev_cfg = DailyRevenueConfig(
+                                max_sweep_s=110.0,
+                                settle_delay_s=0.65,
+                                ledger_path=self._runs_dir / "daily_revenue_state.json",
                             )
+                            rev_res, frame, _rev_ledger = collect_daily_revenue(
+                                ctrl,
+                                self._recognizer,
+                                frame,
+                                config=rev_cfg,
+                                thought_feed=feed,
+                            )
+                            last_rewards_sweep_ts = time.monotonic()
+                            round_start_ts = time.monotonic()
+                            gestures += rev_res.gestures
+                            if rev_res.surfaces_run or rev_res.claims_made:
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "daily_revenue_sweep",
+                                        "match_idx": match_idx,
+                                        **rev_res.to_dict(),
+                                    },
+                                )
+                        else:
+                            sweep_res, frame = collect_home_rewards(
+                                ctrl,
+                                self._recognizer,
+                                frame,
+                                settle_delay_s=0.65,
+                                max_sweep_s=75.0,
+                                thought_feed=feed,
+                            )
+                            last_rewards_sweep_ts = time.monotonic()
+                            round_start_ts = time.monotonic()
+                            gestures += sweep_res.gestures
+                            if sweep_res.pages_checked or sweep_res.claims_made:
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "home_rewards_sweep",
+                                        "match_idx": match_idx,
+                                        **sweep_res.to_dict(),
+                                    },
+                                )
                         fh, fw = frame.shape[:2]
                         cal = self._calibration.scale_to(fh, fw)
                     detect_boxes_h = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
