@@ -271,12 +271,12 @@ def _handle_unknown_screen(
         return "battle_log_back", False, texts
 
     # 0b. Extra Heart ('Get 1 ❤️', Uses: 1/2 or 2/2) on post-battle Victory!/Defeat! screens.
-    # Always revive before tapping Finish (0 hearts left), and refill once per battle when allowed.
+    # Always revive before tapping Finish (0 hearts left), and claim up to 2 free hearts per battle.
     heart_box, heart_uses = detect_extra_heart_offer(boxes)
     can_use_heart = (
         heart_box is not None
         and heart_uses > 0
-        and any(k in joined for k in ("defeat", "victory"))
+        and any(k in joined for k in ("defeat", "victory", "finish", "next fight"))
         and (allow_extra_heart or "finish" in joined)
     )
     if can_use_heart and heart_box is not None:
@@ -691,7 +691,7 @@ class BotRunner:
         consecutive_shop_turns = 0
         saw_battle_this_round = False
         assessed_battle_this_round = False
-        used_extra_heart_this_battle = False
+        extra_heart_taps_this_battle = 0
         last_battle_summary: str | None = None
         sent_milestones: set[int] = set()
         last_rewards_sweep_ts = -1e9
@@ -836,7 +836,7 @@ class BotRunner:
                             consecutive_shop_turns = 0
                             saw_battle_this_round = False
                             assessed_battle_this_round = False
-                            used_extra_heart_this_battle = False
+                            extra_heart_taps_this_battle = 0
                             last_battle_summary = None
                             round_start_ts = time.monotonic()
                             sent_milestones.clear()
@@ -961,7 +961,7 @@ class BotRunner:
                         consecutive_shop_turns = 0
                         saw_battle_this_round = False
                         assessed_battle_this_round = False
-                        used_extra_heart_this_battle = False
+                        extra_heart_taps_this_battle = 0
                         if reassess_every_turns > 0 and turns >= reassess_every_turns:
                             stop_reason = (
                                 f"periodic_reassessment_turns({turns}/{reassess_every_turns})"
@@ -1157,7 +1157,7 @@ class BotRunner:
                     idle_polls = 0
                     saw_battle_this_round = True
                     assessed_battle_this_round = False
-                    used_extra_heart_this_battle = False
+                    extra_heart_taps_this_battle = 0
                     consecutive_shop_turns = 0
                     if save_previews_dir is not None:
                         _save_preview(
@@ -1217,12 +1217,13 @@ class BotRunner:
                     if (
                         hb_pb is not None
                         and h_uses_pb > 0
-                        and any(k in pb_joined for k in ("defeat", "victory"))
-                        and (not used_extra_heart_this_battle or "finish" in pb_joined)
+                        and any(k in pb_joined for k in ("defeat", "victory", "finish", "next fight"))
+                        and extra_heart_taps_this_battle < 2
                     ):
                         ctrl.click(hb_pb.cx, hb_pb.cy)
                         gestures += 1
-                        used_extra_heart_this_battle = True
+                        extra_heart_taps_this_battle += 1
+                        saw_battle_this_round = True
                         tracker.lives = min(5, tracker.lives + 1)
                         idle_polls = 0
                         self._append_jsonl(
@@ -1234,6 +1235,12 @@ class BotRunner:
                                 "round_num": match_turns,
                                 "uses_before": h_uses_pb,
                             },
+                        )
+                        feed.emit(
+                            "HEART",
+                            f"Claimed free extra heart (Uses: {h_uses_pb}/2 -> {max(0, h_uses_pb - 1)}/2)",
+                            level="ok",
+                            meta={"screen": "POST_BATTLE", "uses_before": h_uses_pb},
                         )
                         round_start_ts = time.monotonic()
                         if poll_delay_s > 0:
@@ -1253,10 +1260,10 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 elif screen == ScreenState.MATCH_END:
+                    detect_me = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                    me_boxes = detect_me(frame) if detect_me is not None else []
+                    me_joined = " ".join(b.text.lower() for b in me_boxes)
                     if not assessed_battle_this_round:
-                        detect_me = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
-                        me_boxes = detect_me(frame) if detect_me is not None else []
-                        me_joined = " ".join(b.text.lower() for b in me_boxes)
                         me_out = (
                             "WIN"
                             if ("victory" in me_joined and "defeat" not in me_joined)
@@ -1275,6 +1282,7 @@ class BotRunner:
                             prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
                         )
                         assessed_battle_this_round = True
+                        saw_battle_this_round = True
                         gestures += log_g
                         if assessment is not None:
                             last_battle_summary = assessment.summary_line
@@ -1295,6 +1303,41 @@ class BotRunner:
                                 meta={"outcome": assessment.outcome, "is_match_end": True},
                             )
                             frame = ctrl.screencap()
+                            me_boxes = detect_me(frame) if detect_me is not None else []
+                            me_joined = " ".join(b.text.lower() for b in me_boxes)
+                    # Always claim free extra hearts (Uses: 2/2 or 1/2) BEFORE ending the match on Finish!
+                    hb_me, h_uses_me = detect_extra_heart_offer(me_boxes)
+                    if (
+                        hb_me is not None
+                        and h_uses_me > 0
+                        and extra_heart_taps_this_battle < 2
+                    ):
+                        ctrl.click(hb_me.cx, hb_me.cy)
+                        gestures += 1
+                        extra_heart_taps_this_battle += 1
+                        saw_battle_this_round = True
+                        tracker.lives = min(5, tracker.lives + 1)
+                        idle_polls = 0
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "extra_heart_used",
+                                "screen": "MATCH_END",
+                                "match_idx": match_idx,
+                                "round_num": match_turns,
+                                "uses_before": h_uses_me,
+                            },
+                        )
+                        feed.emit(
+                            "HEART",
+                            f"Claimed free extra heart before Finish (Uses: {h_uses_me}/2 -> {max(0, h_uses_me - 1)}/2)",
+                            level="ok",
+                            meta={"screen": "MATCH_END", "uses_before": h_uses_me},
+                        )
+                        round_start_ts = time.monotonic()
+                        if poll_delay_s > 0:
+                            time.sleep(1.0)
+                        continue
                     matches += 1
                     match_end_seen = True
                     tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
@@ -1384,14 +1427,15 @@ class BotRunner:
                         ctrl,
                         idle_polls + 1,
                         hero=hero,
-                        allow_extra_heart=(not used_extra_heart_this_battle),
+                        allow_extra_heart=(extra_heart_taps_this_battle < 2),
                     )
                     if act.lower().startswith("ocr_tap:next fight"):
                         saw_battle_this_round = True
                     if act.startswith("extra_heart:"):
                         gestures += 1
                         idle_polls = 0
-                        used_extra_heart_this_battle = True
+                        extra_heart_taps_this_battle += 1
+                        saw_battle_this_round = True
                         tracker.lives = min(5, tracker.lives + 1)
                         self._append_jsonl(
                             log_path,
@@ -1403,6 +1447,12 @@ class BotRunner:
                                 "action": act,
                                 "ocr_texts": ocr_texts,
                             },
+                        )
+                        feed.emit(
+                            "HEART",
+                            f"Claimed free extra heart ({act})",
+                            level="ok",
+                            meta={"screen": "UNKNOWN", "action": act},
                         )
                         round_start_ts = time.monotonic()
                         if poll_delay_s > 0:

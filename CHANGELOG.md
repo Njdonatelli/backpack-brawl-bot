@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.20] - 2026-12-02
+
+### Fixed
+- Guaranteed claiming **both** free extra hearts (`Uses: 2/2` and `1/2`) across every post-battle branch (`POST_BATTLE`, `MATCH_END`, and `UNKNOWN`) as soon as the first heart is lost: replaced boolean `used_extra_heart_this_battle` with `extra_heart_taps_this_battle < 2` (so multi-heart deficits or `0`-heart `Finish` screens claim both free hearts before advancing), added the extra-heart revive guard to `ScreenState.MATCH_END`, widened `_GET_HEART_RE` for `1`/`l`/`I` OCR glyphs, and added `HEART` events to `ThoughtFeed`.
+
 ## [0.9.19] - 2026-12-02
 
 ### Fixed

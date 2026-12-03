@@ -252,6 +252,141 @@ def test_extra_heart_button_revives_before_finish_and_stops_at_zero_uses() -> No
     assert act4 == "extra_heart:uses_1" and end4 is False
     assert log4[0]["x"] == 186
 
+    # 5. OCR glyph variants ('Get 1', 'Get1', 'Get l', 'Get I') and banner-less Finish screen
+    for variant in ("Get 1", "Get1", "Get l", "Get I"):
+        variant_boxes = [
+            _box(variant, 186, 1353),
+            _box("Uses: 2/2", 210, 1429),
+            _box("Finish", 509, 1354),
+        ]
+        vhb, vuses = detect_extra_heart_offer(variant_boxes)
+        assert vhb is not None and vuses == 2
+        v_act, v_end, v_log = _run_boxes(variant_boxes, allow_extra=True)
+        assert v_act == "extra_heart:uses_2" and v_end is False
+        assert v_log[0]["x"] == 186 and v_log[0]["y"] == 1353
+
+
+def test_runner_drains_both_free_hearts_on_match_end_and_unknown(tmp_path: Path) -> None:
+    """BotRunner must drain BOTH free hearts (2/2 -> 1/2 -> 0/2) on MATCH_END and UNKNOWN."""
+    from backpack_brawl_bot.automation.runner import BotRunner
+    from backpack_brawl_bot.vision.recognizer import ScreenState
+
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    # Sequence on MATCH_END:
+    # poll 1: MATCH_END with Defeat!, Get 1, Uses: 2/2, Finish -> opens stats (fails fast), then taps Get 1
+    # poll 2: MATCH_END with Defeat!, Get 1, Uses: 1/2, Next fight -> taps Get 1 a 2nd time (same battle!)
+    # poll 3: MATCH_END with Defeat!, Uses: 0/2, Finish -> now ends the match cleanly
+    boxes_seq = [
+        [_box("Defeat!", 360, 370), _box("Get 1", 186, 1353), _box("Uses: 2/2", 210, 1429), _box("Finish", 509, 1354)],
+        # During battle-log capture attempt (not Fight statistics -> returns None without changing boxes)
+        [_box("Defeat!", 360, 370), _box("Get 1", 186, 1353), _box("Uses: 2/2", 210, 1429), _box("Finish", 509, 1354)],
+        [_box("Defeat!", 360, 370), _box("Get 1", 186, 1353), _box("Uses: 2/2", 210, 1429), _box("Finish", 509, 1354)],
+        # Poll 2: 1/2 remaining on same screen
+        [_box("Defeat!", 360, 370), _box("Get 1", 186, 1353), _box("Uses: 1/2", 210, 1429), _box("Next fight", 509, 1354)],
+        # Poll 3: 0/2 remaining -> allowed to finish match
+        [_box("Defeat!", 360, 370), _box("Get 1", 186, 1353), _box("Uses: 0/2", 210, 1429), _box("Finish", 509, 1354)],
+    ]
+
+    class _SeqMatchEndOcr:
+        def __init__(self) -> None:
+            self.idx = 0
+
+        def detect_boxes(self, image: np.ndarray) -> list[OcrBox]:
+            del image
+            out = boxes_seq[min(self.idx, len(boxes_seq) - 1)]
+            self.idx += 1
+            return out
+
+        def __call__(self, crop: np.ndarray) -> str:
+            del crop
+            return ""
+
+    class _MatchEndRecognizer(BoardRecognizer):
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.MATCH_END, 0.99
+
+    rec = _MatchEndRecognizer(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_SeqMatchEndOcr())
+    ctrl = DryRunController(frames=[frame] * 10, resolution=(720, 1600))
+    runner = BotRunner(catalog=catalog, calibration=cal, recognizer=rec, runs_dir=tmp_path)
+    result = runner.run_live(
+        controller=ctrl,
+        max_matches=1,
+        max_turns=10,
+        poll_delay_s=0.0,
+        hero="ronan",
+        collect_rewards=False,
+    )
+    assert result.matches_completed == 1
+    assert result.log_path is not None
+    events = [json.loads(line) for line in result.log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    heart_events = [e for e in events if e.get("event") == "extra_heart_used"]
+    assert len(heart_events) == 2
+    assert [e["uses_before"] for e in heart_events] == [2, 1]
+    assert all(e["screen"] == "MATCH_END" for e in heart_events)
+    heart_clicks = [g for g in ctrl.gesture_log if g["op"] == "click" and g["x"] == 186 and g["y"] == 1353]
+    assert len(heart_clicks) == 2
+
+    # Same-screen 2-heart drain on UNKNOWN (click-driven UI state):
+    # Starts at Uses: 2/2 + Finish -> after 1st Get 1 click becomes Uses: 1/2 + Next fight ->
+    # MUST still tap Get 1 a 2nd time -> becomes Uses: 0/2 + Next fight -> finally taps Next fight.
+    class _StatefulHeartController(DryRunController):
+        def __init__(self) -> None:
+            super().__init__(frames=[frame] * 12, resolution=(720, 1600))
+            self.uses_left = 2
+
+        def click(self, x: int, y: int) -> None:
+            super().click(x, y)
+            if abs(x - 186) <= 10 and abs(y - 1353) <= 10 and self.uses_left > 0:
+                self.uses_left -= 1
+
+    ctrl_u = _StatefulHeartController()
+
+    class _StatefulUnknownOcr:
+        def detect_boxes(self, image: np.ndarray) -> list[OcrBox]:
+            del image
+            btn = "Finish" if ctrl_u.uses_left == 2 else "Next fight"
+            return [
+                _box("Defeat!", 360, 370),
+                _box("Get 1", 186, 1353),
+                _box(f"Uses: {ctrl_u.uses_left}/2", 210, 1429),
+                _box(btn, 509, 1354),
+            ]
+
+        def __call__(self, crop: np.ndarray) -> str:
+            del crop
+            return ""
+
+    class _UnknownRecognizer(BoardRecognizer):
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.UNKNOWN, 0.50
+
+    rec_u = _UnknownRecognizer(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_StatefulUnknownOcr())
+    runner_u = BotRunner(catalog=catalog, calibration=cal, recognizer=rec_u, runs_dir=tmp_path)
+    res_u = runner_u.run_live(
+        controller=ctrl_u,
+        max_matches=1,
+        max_turns=10,
+        max_idle_polls=1,
+        poll_delay_s=0.0,
+        hero="ronan",
+        collect_rewards=False,
+    )
+    assert res_u.log_path is not None
+    assert ctrl_u.uses_left == 0
+    u_events = [json.loads(line) for line in res_u.log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    u_hearts = [e for e in u_events if e.get("event") == "extra_heart_used"]
+    assert len(u_hearts) == 2
+    assert [e["action"] for e in u_hearts] == ["extra_heart:uses_2", "extra_heart:uses_1"]
+    u_clicks = [g for g in ctrl_u.gesture_log if g["op"] == "click" and g["x"] == 186 and g["y"] == 1353]
+    assert len(u_clicks) == 2
+    next_clicks = [g for g in ctrl_u.gesture_log if g["op"] == "click" and g["x"] == 509 and g["y"] == 1354]
+    assert len(next_clicks) == 1
+
 
 def test_telemetry_aggregates_battle_log_assessments_and_extra_hearts(tmp_path: Path) -> None:
     run_file = tmp_path / "run_20261201_000001_000001.jsonl"

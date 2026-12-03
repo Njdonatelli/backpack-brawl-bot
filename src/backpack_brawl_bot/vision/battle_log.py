@@ -20,7 +20,7 @@ _INT_RE = re.compile(r"[-+]?\d+")
 _DELTA_RE = re.compile(r"\(\s*([+-]?\d+)\s*\)")
 _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*s\b", re.IGNORECASE)
 _USES_RE = re.compile(r"uses?\s*[:;]?\s*(\d+)\s*/\s*(\d+)", re.IGNORECASE)
-_GET_HEART_RE = re.compile(r"\bget\s*1\b", re.IGNORECASE)
+_GET_HEART_RE = re.compile(r"\bget\s*[1lI]\b", re.IGNORECASE)
 
 # Common OCR glyph confusions on numeric table cells (e.g. '97' -> 'L6', '10' -> 'l0').
 _DIGIT_TRANSLATE = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1", "|": "1", "S": "5"})
