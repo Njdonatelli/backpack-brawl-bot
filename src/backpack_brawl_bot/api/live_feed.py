@@ -122,7 +122,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v5";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v6";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -263,9 +263,10 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .search::placeholder{color:var(--lcd-2)}
 .clr-btn{flex:0 0 auto;padding:4px 8px}
 .feed{flex:1;min-height:0;margin-top:6px;background:var(--lcd-1);border:2px solid var(--lcd-3);padding:5px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-.row{display:flex;flex-direction:column;gap:3px;padding:5px 7px;border:2px solid var(--lcd-2);background:var(--lcd-0)}
+.row{display:flex;flex-direction:column;gap:3px;padding:5px 7px;border:2px solid var(--lcd-2);background:var(--lcd-0);cursor:pointer}
 .row.lvl-ok,.row.lvl-sig{border-color:var(--lcd-3)}
 .row.lvl-bad{border-color:var(--lcd-3);background:var(--lcd-1)}
+.row.selected{border-color:var(--lcd-3);background:var(--lcd-1);box-shadow:inset 5px 0 0 var(--lcd-3)}
 .row-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ts{font:600 11px/1.2 var(--mono);color:var(--lcd-2);white-space:nowrap}
 .tag{display:inline-block;font:400 8px/1.2 var(--pixel);padding:2px 5px;border:2px solid var(--lcd-3);background:var(--lcd-1);color:var(--lcd-3);white-space:nowrap}
@@ -279,6 +280,9 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .unit-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:6px 4px 0;font:600 9px/1.2 var(--mono);color:var(--gb-bezel)}
 .teach{display:none;flex-direction:column;gap:4px;margin-top:5px;padding:5px;border:2px solid var(--lcd-3);background:var(--lcd-1)}
 .teach.show{display:flex}
+.teach-target{display:none;align-items:center;justify-content:space-between;gap:5px;padding:3px 6px;border:2px solid var(--lcd-3);background:var(--lcd-0)}
+.teach-target.show{display:flex}
+.teach-target-txt{font:600 11px/1.25 var(--mono);color:var(--lcd-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .kinds{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
 .teach-status{font:600 11px/1.35 var(--mono);color:var(--lcd-3);word-break:break-word}
 .hw-btn.on{background:var(--lcd-3);color:var(--lcd-0)}
@@ -358,6 +362,10 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
         <div class="install-tip" id="install-tip"></div>
 
         <div class="teach" id="teach" aria-label="Teach the bot">
+          <div class="teach-target" id="teach-target">
+            <span class="teach-target-txt" id="teach-target-txt"></span>
+            <button class="px-btn clr-btn" id="teach-target-clr" type="button" aria-label="Clear target">X</button>
+          </div>
           <div class="kinds" role="group" aria-label="Feedback type">
             <button class="px-btn active" data-kind="note" type="button">NOTE</button>
             <button class="px-btn" data-kind="bad" type="button">BAD</button>
@@ -441,10 +449,14 @@ function makeRow(ev){
   const ctx=(ev.match_idx>0&&ev.round_num>0)?`M${ev.match_idx}R${ev.round_num}`:(ev.match_idx>0?`M${ev.match_idx}`:"");
   const div=document.createElement("div");
   div.className=`row lvl-${lvl}`;
+  if(selectedTarget&&selectedTarget.ev===ev)div.classList.add("selected");
   div.innerHTML=`<div class="row-head"><span class="ts">${esc(ev.time||"--:--:--")}</span>`+
     `<span class="tag lvl-${lvl}">${esc(ev.tag||"THINK")}</span>`+
     `${ctx?`<span class="ctx">${esc(ctx)}</span>`:""}</div>`+
     `<div class="msg">${esc(ev.msg||"")}</div>`;
+  if((ev.tag||"").toUpperCase()!=="YOU"){
+    div.addEventListener("click",()=>selectFeedTarget(ev,div));
+  }
   return div;
 }
 function renderAll(){
@@ -577,7 +589,97 @@ const teachBtn=document.getElementById("teach-btn");
 const teachText=document.getElementById("teach-text");
 const teachSend=document.getElementById("teach-send");
 const teachStatus=document.getElementById("teach-status");
+const teachTargetEl=document.getElementById("teach-target");
+const teachTargetTxt=document.getElementById("teach-target-txt");
+const teachTargetClr=document.getElementById("teach-target-clr");
 let teachKind="note";
+let selectedTarget=null;
+let autoFilledVal="";
+
+function extractTargetItem(ev){
+  const meta=ev.meta||{};
+  const cand=meta.name||meta.item||meta.item_id||"";
+  if(cand&&!/^slot#\d+$/i.test(String(cand).trim())){
+    return String(cand).replace(/_/g," ").trim();
+  }
+  const msg=String(ev.msg||"");
+  const patterns=[
+    /(?:Candidate|Pass)\s+[+-]?\d+(?:\.\d+)?\s*·\s*([^(:]+?)\s*\(/i,
+    /(?:Bought|Secured)\s+([^(:]+?)\s*\(/i,
+    /Banished\s+[A-Z]+\s+([^(:]+?)\s*\(/i,
+    /pocket for\s+([^(:]+?)(?:\s*\(|$)/i,
+    /^([^(:]+?)\s+bounced into Storage/i
+  ];
+  for(const rx of patterns){
+    const m=msg.match(rx);
+    if(m&&m[1])return m[1].trim();
+  }
+  return "";
+}
+function syncTeachTargetUi(){
+  if(!selectedTarget){
+    teachTargetEl.classList.remove("show");
+    teachTargetTxt.textContent="";
+    if(autoFilledVal&&teachText.value===autoFilledVal)teachText.value="";
+    autoFilledVal="";
+    teachText.placeholder=TEACH_HINTS[teachKind]||"";
+    return;
+  }
+  const t=selectedTarget;
+  const label=t.item||`${t.tag}: ${t.shortMsg}`;
+  teachTargetTxt.textContent=`TARGET: ${t.ctx?`${t.ctx} · `:""}${label}`;
+  teachTargetEl.classList.add("show");
+  const isDir=teachKind==="avoid"||teachKind==="prefer";
+  if(isDir&&t.item){
+    if(!teachText.value.trim()||teachText.value===autoFilledVal){
+      teachText.value=t.item;
+      autoFilledVal=t.item;
+    }
+  }else if(autoFilledVal&&teachText.value===autoFilledVal){
+    teachText.value="";
+    autoFilledVal="";
+  }
+  if(teachKind==="bad"){
+    teachText.placeholder=`Why bad (${label})? Or tap SEND directly`;
+  }else if(isDir){
+    teachText.placeholder=t.item?`Item: ${t.item}`:(TEACH_HINTS[teachKind]||"");
+  }else{
+    teachText.placeholder=`${teachKind==="rule"?"Rule":"Note"} on ${label}${t.ctx?` (${t.ctx})`:""}...`;
+  }
+}
+function clearFeedTarget(){
+  selectedTarget=null;
+  document.querySelectorAll(".row.selected").forEach(r=>r.classList.remove("selected"));
+  syncTeachTargetUi();
+}
+function selectFeedTarget(ev,rowEl){
+  if(selectedTarget&&selectedTarget.ev===ev){
+    clearFeedTarget();
+    return;
+  }
+  document.querySelectorAll(".row.selected").forEach(r=>r.classList.remove("selected"));
+  rowEl.classList.add("selected");
+  const ctx=(ev.match_idx>0&&ev.round_num>0)?`M${ev.match_idx}R${ev.round_num}`:(ev.match_idx>0?`M${ev.match_idx}`:"");
+  const tag=String(ev.tag||"THINK").toUpperCase();
+  const msg=String(ev.msg||"");
+  selectedTarget={
+    ev:ev,
+    item:extractTargetItem(ev),
+    ctx:ctx,
+    tag:tag,
+    shortMsg:msg.slice(0,56),
+    lastEvent:`${tag}: ${msg.slice(0,200)}`
+  };
+  if(!teachEl.classList.contains("show")){
+    teachEl.classList.add("show");
+    teachBtn.classList.add("on");
+    refreshSteering();
+  }
+  syncTeachTargetUi();
+  teachText.focus();
+}
+teachTargetClr.addEventListener("click",clearFeedTarget);
+
 function renderSteering(d){
   const av=(d.directives&&d.directives.avoid)||[];
   const pr=(d.directives&&d.directives.prefer)||[];
@@ -600,21 +702,39 @@ document.querySelectorAll(".kinds .px-btn").forEach(btn=>{
     document.querySelectorAll(".kinds .px-btn").forEach(b=>b.classList.remove("active"));
     btn.classList.add("active");
     teachKind=btn.dataset.kind;
-    teachText.placeholder=TEACH_HINTS[teachKind]||"";
+    syncTeachTargetUi();
   });
 });
 async function sendTeach(){
-  const text=teachText.value.trim();
+  let text=teachText.value.trim();
+  const isDir=teachKind==="avoid"||teachKind==="prefer";
+  if(!text&&selectedTarget){
+    if(isDir&&selectedTarget.item)text=selectedTarget.item;
+    else if(teachKind==="bad")text=`Bad move: ${selectedTarget.item||selectedTarget.shortMsg}`;
+  }
   if(!text)return;
+  const payload={kind:teachKind,text:text};
+  if(selectedTarget){
+    if(selectedTarget.item&&!isDir)payload.item=selectedTarget.item;
+    payload.target={
+      match_idx:selectedTarget.ev.match_idx||null,
+      round_num:selectedTarget.ev.round_num||null,
+      version:selectedTarget.ev.version||null,
+      last_event:selectedTarget.lastEvent
+    };
+  }
   teachSend.disabled=true;
   try{
-    const r=await fetch("/api/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:teachKind,text:text})});
+    const r=await fetch("/api/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||`HTTP ${r.status}`);
     const rec=d.record||{};
     const ctx=(rec.match_idx&&rec.round_num)?` @M${rec.match_idx}R${rec.round_num}`:"";
-    pushEvent({tag:"YOU",level:"sig",time:(rec.time||"").slice(11),match_idx:rec.match_idx||0,round_num:rec.round_num||0,msg:`${teachKind.toUpperCase()}${ctx}: ${text}`});
+    const itemTag=rec.item&&!isDir?` [${rec.item}]`:"";
+    pushEvent({tag:"YOU",level:"sig",time:(rec.time||"").slice(11),match_idx:rec.match_idx||0,round_num:rec.round_num||0,msg:`${teachKind.toUpperCase()}${ctx}${itemTag}: ${text}`});
     teachText.value="";
+    autoFilledVal="";
+    clearFeedTarget();
     renderSteering(d);
   }catch(err){
     teachStatus.textContent=`Send failed: ${err.message||err}`;
@@ -740,11 +860,17 @@ def create_live_feed_server(
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 if not isinstance(body, dict):
                     raise TypeError("JSON body must be an object")
+                ctx = self._live_context()
+                target = body.get("target")
+                if isinstance(target, dict):
+                    for k in ("match_idx", "round_num", "version", "last_event"):
+                        if target.get(k) not in (None, ""):
+                            ctx[k] = target[k]
                 rec = record_feedback(
                     str(body.get("kind") or "note"),
                     str(body.get("text") or ""),
                     item=(str(body["item"]) if body.get("item") else None),
-                    context=self._live_context(),
+                    context=ctx,
                     path=feedback_path,
                 )
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:

@@ -96,7 +96,31 @@ def test_live_feed_post_feedback_roundtrip(tmp_path: Path) -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=5) as resp:
             html = resp.read().decode()
         assert 'id="teach-btn"' in html and "/api/feedback" in html
+        assert 'id="teach-target"' in html and "selectFeedTarget" in html
         assert "fonts.googleapis.com" not in html.split("</head>")[0]
+
+        # Selecting an older feed row overrides live context with that row's round/event/item.
+        req2 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/feedback",
+            data=json.dumps({
+                "kind": "bad",
+                "text": "Should buy this instead of skipping",
+                "item": "Wooden Buckler",
+                "target": {
+                    "match_idx": 1,
+                    "round_num": 11,
+                    "last_event": "OFFER: Candidate +43.3 · Wooden Buckler (2g)",
+                },
+            }).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req2, timeout=5) as resp:
+            b2 = json.loads(resp.read())
+        r2 = b2["record"]
+        assert r2["match_idx"] == 1 and r2["round_num"] == 11
+        assert r2["item"] == "Wooden Buckler"
+        assert "Wooden Buckler" in r2["last_event"]
     finally:
         srv.shutdown()
         srv.server_close()

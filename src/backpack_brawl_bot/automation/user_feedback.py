@@ -182,6 +182,6 @@ def summarize_feedback_for_report(
         ctx = ""
         if rec.get("match_idx") and rec.get("round_num"):
             ctx = f"M{rec['match_idx']}R{rec['round_num']} "
-        item = f" [{rec['item']}]" if rec.get("item") and rec.get("kind") in DIRECTIVE_KINDS else ""
+        item = f" [{rec['item']}]" if rec.get("item") else ""
         lines.append(f"{rec.get('time', '')} {ctx}{str(rec.get('kind', '')).upper()}{item}: {rec.get('text', '')}".strip())
     return lines
