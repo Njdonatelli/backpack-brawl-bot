@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.29] - 2026-12-02
+
+### Fixed
+- Enabled `Merge Madness` Expectimax 2048 AI play on active/in-progress boards (`Moves:` / `Best score`), calibrated emulator 4x4 board ROI `(0.06, 0.30, 0.94, 0.70)`, and added clean 2-step bottom-left Back arrow `(0.075, 0.940)` exit from Event sub-screens back to the `Events` tab / Home.
+
 ## [0.9.28] - 2026-12-02
 
 ### Fixed

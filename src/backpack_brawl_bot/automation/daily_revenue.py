@@ -1028,19 +1028,22 @@ def _sweep_events(
                 cur = _tap_and_cap(ctrl, int(tx.cx), int(tx.cy), cfg.settle_delay_s)
                 report.gestures += 1
 
-    # 2. If inside Merge Madness and 'Play Free!' is visible, run Expectimax 2048 solver!
+    # 2. If inside Merge Madness (either 'Play Free!' or already on an active 'Moves:' board), run Expectimax 2048!
     if cfg.allow_merge_madness and mm_box is not None and time.monotonic() < deadline - 8.0:
         mboxes = detect_boxes(cur)
+        already_on_board = any("moves:" in b.text.lower() or "best score" in b.text.lower() for b in mboxes)
         play_free = next((b for b in mboxes if "play free" in b.text.lower()), None)
-        if play_free is not None:
+        if not already_on_board and play_free is not None:
             cur = _tap_and_cap(ctrl, int(play_free.cx), int(play_free.cy), cfg.settle_delay_s)
             report.gestures += 1
-            reader = MergeMadnessBoardReader()
+            already_on_board = True
+        if already_on_board:
+            reader = MergeMadnessBoardReader(board_roi=(0.06, 0.30, 0.94, 0.70))
             swipe_vecs = {
-                "up": (0.50, 0.62, 0.50, 0.40),
-                "down": (0.50, 0.40, 0.50, 0.62),
-                "left": (0.70, 0.52, 0.30, 0.52),
-                "right": (0.30, 0.52, 0.70, 0.52),
+                "up": (0.50, 0.62, 0.50, 0.38),
+                "down": (0.50, 0.38, 0.50, 0.62),
+                "left": (0.72, 0.50, 0.28, 0.50),
+                "right": (0.28, 0.50, 0.72, 0.50),
             }
             moves_done = 0
             for _ in range(cfg.max_merge_moves):
@@ -1055,11 +1058,19 @@ def _sweep_events(
                 report.gestures += 1
                 moves_done += 1
                 if cfg.settle_delay_s > 0:
-                    time.sleep(0.32)
+                    time.sleep(0.28)
                 cur = ctrl.screencap()
             report.merge_moves_played += moves_done
             ledger.event_runs_today += 1
             report.actions.append({"surface": "events", "action": "merge_madness_play", "moves": moves_done})
+
+    # Exit event sub-pages back to the top Events tab via bottom-left Back arrow `(0.075, 0.940)`.
+    for _ in range(3):
+        eb = detect_boxes(cur)
+        if any(b.text.strip().lower() == "battle" and (b.cy / fh) >= 0.92 for b in eb):
+            break
+        cur = _tap_and_cap(ctrl, int(fw * 0.075), int(fh * 0.940), cfg.settle_delay_s)
+        report.gestures += 1
 
     cd = _extract_shortest_cooldown(detect_boxes(cur))
     ledger.record_surface_run(
