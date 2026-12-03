@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from backpack_brawl_bot.automation.controller import DeviceController
+from backpack_brawl_bot.automation.notifications import push_event_result
 from backpack_brawl_bot.automation.rewards import (
     _is_on_home_screen,
     _mean_frame_diff,
@@ -113,6 +114,9 @@ def _is_on_mm_board(boxes: list[OcrBox]) -> bool:
     joined = " ".join(b.text.lower() for b in boxes)
     return (
         "moves:" in joined
+        and "well played" not in joined
+        and "retry" not in joined
+        and "empty tiles" not in joined
         and "rewards" not in joined
         and "leaderboard" not in joined
         and "battle" not in joined
@@ -122,7 +126,12 @@ def _is_on_mm_board(boxes: list[OcrBox]) -> bool:
 
 def _is_on_mm_event_page(boxes: list[OcrBox]) -> bool:
     joined = " ".join(b.text.lower() for b in boxes)
-    return "merge madness" in joined and ("rewards" in joined or "leaderboard" in joined)
+    return (
+        "merge madness" in joined
+        and ("rewards" in joined or "leaderboard" in joined)
+        and "well played" not in joined
+        and "empty tiles" not in joined
+    )
 
 
 def _dismiss_end_overlays(
@@ -130,31 +139,51 @@ def _dismiss_end_overlays(
     detect_boxes: Any,
     frame: np.ndarray,
     *,
-    delay_s: float = 0.55,
-    max_taps: int = 6,
+    delay_s: float = 0.60,
+    max_taps: int = 8,
 ) -> np.ndarray:
+    """Safely dismiss Merge Madness Game Over / reward modals back to the Event page — NEVER taps Gem Continue."""
     cur = frame
     for _ in range(max_taps):
         fh, fw = int(cur.shape[0]), int(cur.shape[1])
         boxes = detect_boxes(cur)
         if _is_on_mm_event_page(boxes) or _is_on_mm_board(boxes):
             break
+        joined = " ".join(b.text.lower() for b in boxes)
+        # 1. CRITICAL GEM GUARD: if 'Continue with 3 empty tiles' (40 Gems) modal is open, ALWAYS tap Cancel!
+        if "empty tiles" in joined or "cancel" in joined:
+            cancel_b = next((b for b in boxes if b.text.strip().lower() == "cancel"), None)
+            if cancel_b is not None:
+                ctrl.click(int(cancel_b.cx), int(cancel_b.cy))
+            else:
+                ctrl.click(int(fw * 0.28), int(fh * 0.568))
+            time.sleep(delay_s)
+            cur = ctrl.screencap()
+            continue
+        # 2. Merge Madness 'Well played!' Game Over screen: tap Back arrow at bottom-left (NEVER 'Continue 40'!).
+        if "well played" in joined or "retry" in joined:
+            ctrl.click(int(fw * 0.082), int(fh * 0.935))
+            time.sleep(delay_s + 0.35)
+            cur = ctrl.screencap()
+            continue
+        # 3. Generic reward/milestone popups ('Tap to continue', 'OK', 'Claim', 'Collect', 'Finish') — never bare 'Continue 40'.
         cont = next(
             (
                 b
                 for b in boxes
                 if any(
                     k in b.text.lower()
-                    for k in ("tap to continue", "tap anywhere", "continue", "collect", "claim", "ok", "finish")
+                    for k in ("tap to continue", "tap anywhere", "collect", "claim", "ok", "finish")
                 )
                 and not _CURRENCY_RE.search(b.text)
+                and not re.search(r"\bcontinue\s+\d+", b.text, re.IGNORECASE)
             ),
             None,
         )
         if cont is not None:
             ctrl.click(int(cont.cx), int(cont.cy))
         else:
-            ctrl.click(int(fw * 0.50), int(fh * 0.88))
+            ctrl.click(int(fw * 0.50), int(fh * 0.84))
         time.sleep(delay_s)
         cur = ctrl.screencap()
     return cur
@@ -290,6 +319,7 @@ def play_single_merge_madness_run(
     run_idx: int = 1,
     save_dir: Path | None = None,
     log_path: Path | None = None,
+    reader: MergeMadnessBoardReader | None = None,
 ) -> tuple[np.ndarray, int, int]:
     """Play one complete Merge Madness 2048 game to Game Over using Grandmaster bitboard Expectimax.
 
@@ -297,8 +327,9 @@ def play_single_merge_madness_run(
     """
     cur = frame
     fh, fw = int(cur.shape[0]), int(cur.shape[1])
-    # Verified emulator 1080x2400 board ROI from live_rev_events_exit.png.
-    reader = MergeMadnessBoardReader(board_roi=(0.068, 0.305, 0.932, 0.692))
+    # Verified emulator 1080x2400 board ROI from live_rev_events_exit.png & mm_undimmed_end.png.
+    if reader is None:
+        reader = MergeMadnessBoardReader(board_roi=(0.068, 0.305, 0.932, 0.692))
 
     # Initialize board cleanly: if starting from existing Moves: 1 / Score: 8 board, seed exact Tier 1 & Tier 2
     # by hue (Blue flower = Tier 1, Purple dahlia = Tier 2); on a fresh game both starting tiles are Tier 1.
@@ -310,10 +341,10 @@ def play_single_merge_madness_run(
                 nonempty0.append((r, c, patches0[r][c]))
 
     board: list[list[int]] = [[0] * 4 for _ in range(4)]
-    if len(nonempty0) == 2:
+    if len(nonempty0) == 2 and not reader._tier_sigs:
         sig_a = reader._cell_sig(nonempty0[0][2])
         sig_b = reader._cell_sig(nonempty0[1][2])
-        if reader._sig_similarity(sig_a, sig_b) >= 0.82:
+        if reader._sig_similarity(sig_a, sig_b) >= 0.80:
             # Fresh 2-tile start: both are identical Tier-1 tiles!
             for r, c, p in nonempty0:
                 board[r][c] = 1
@@ -348,7 +379,7 @@ def play_single_merge_madness_run(
                     x1f, y1f, x2f, y2f = _SWIPE_VECS[fd]
                     prev = cur
                     ctrl.drag(int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=110)
-                    time.sleep(0.18)
+                    time.sleep(0.24)
                     cur = ctrl.screencap()
                     if _mean_frame_diff(prev, cur) >= 2.0:
                         board = reader.read_board(cur)
@@ -369,7 +400,7 @@ def play_single_merge_madness_run(
         x1f, y1f, x2f, y2f = _SWIPE_VECS[direction]
         prev = cur
         ctrl.drag(int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=105)
-        time.sleep(0.16)
+        time.sleep(0.24)
         cur = ctrl.screencap()
 
         diff = _mean_frame_diff(prev, cur)
@@ -411,11 +442,12 @@ def play_single_merge_madness_run(
                                 "moves": moves,
                                 "score": best_seen_score,
                                 "max_tier": mx,
+                                "known_tiers": sorted(reader._tier_sigs.keys()),
                             }
                         )
                         + "\n"
                     )
-            if save_dir is not None and moves % 120 == 0:
+            if save_dir is not None and moves % 80 == 0:
                 _save_jpg(cur, save_dir / f"mm_run{run_idx}_m{moves}.jpg")
 
     # Final score read + dismiss Game Over overlay back to Merge Madness event page.
@@ -449,6 +481,8 @@ def run_merge_madness_until_all_rewards(
     max_total_minutes: float = 90.0,
     save_dir: Path | None = None,
     log_path: Path | None = None,
+    notify_sms: str | None = None,
+    send_notifications: bool = True,
 ) -> MergeMadnessReport:
     """Navigate to Merge Madness, play Grandmaster 2048 runs until all rewards are collected, and return to Home."""
     t0 = time.monotonic()
@@ -506,31 +540,41 @@ def run_merge_madness_until_all_rewards(
         cur = _dismiss_end_overlays(ctrl, detect_boxes, cur, max_taps=2)
 
     # 2. Loop: play run -> claim rewards -> check Milestone 15 (135,000) -> repeat until all rewards collected!
+    shared_reader = MergeMadnessBoardReader(board_roi=(0.068, 0.305, 0.932, 0.692))
     for run_idx in range(1, max_runs + 1):
         if time.monotonic() >= deadline:
             report.stop_reason = "time_limit"
             break
         boxes = detect_boxes(cur)
         if not _is_on_mm_board(boxes):
+            # Dismiss any leftover Well Played / modal first before touching Event page controls.
+            if not _is_on_mm_event_page(boxes):
+                cur = _dismiss_end_overlays(ctrl, detect_boxes, cur)
+                boxes = detect_boxes(cur)
             # On Event page: first check/claim any already-unlocked rewards!
-            cur, c_taps, cum_sc, all_done = _claim_all_mm_rewards(
-                ctrl, detect_boxes, cur, save_dir=save_dir
-            )
-            report.rewards_claimed_taps += c_taps
-            if cum_sc is not None:
-                report.cumulative_score = max(report.cumulative_score, cum_sc)
-            if all_done or report.cumulative_score >= target_score:
-                report.all_rewards_collected = True
-                report.stop_reason = "all_rewards_collected"
-                break
+            if _is_on_mm_event_page(boxes):
+                cur, c_taps, cum_sc, all_done = _claim_all_mm_rewards(
+                    ctrl, detect_boxes, cur, save_dir=save_dir
+                )
+                report.rewards_claimed_taps += c_taps
+                if cum_sc is not None:
+                    report.cumulative_score = max(report.cumulative_score, cum_sc)
+                if all_done or report.cumulative_score >= target_score:
+                    report.all_rewards_collected = True
+                    report.stop_reason = "all_rewards_collected"
+                    break
 
-            # Start or Continue next Merge Madness run (ONLY free or Event Ticket entry — NEVER spend Gems!).
+            # Start or Continue next Merge Madness run (ONLY Free or Event Ticket entry on Event page — NEVER spend Gems!).
             boxes = detect_boxes(cur)
+            if not _is_on_mm_event_page(boxes):
+                report.stop_reason = "not_on_mm_event_page"
+                break
             start_btn = next(
                 (
                     b
                     for b in boxes
-                    if any(k in b.text.lower() for k in ("continue", "play free", "play"))
+                    if re.match(r"^(play(\s+free|\s+\d+)?|continue)$", b.text.strip(), re.IGNORECASE)
+                    and 0.25 <= (b.cx / fw) <= 0.75
                     and (b.cy / fh) >= 0.88
                     and not _CURRENCY_RE.search(b.text)
                 ),
@@ -561,6 +605,7 @@ def run_merge_madness_until_all_rewards(
             run_idx=run_idx,
             save_dir=save_dir,
             log_path=log_path,
+            reader=shared_reader,
         )
         report.runs_completed += 1
         report.total_moves += run_mv
@@ -588,6 +633,25 @@ def run_merge_madness_until_all_rewards(
         report.rewards_claimed_taps += c_taps
         if cum_sc is not None:
             report.cumulative_score = max(report.cumulative_score, cum_sc)
+        if send_notifications:
+            push_event_result(
+                f"Merge Madness Run #{run_idx}",
+                (
+                    f"Score {run_sc:,} ({run_mv} moves) | Total {report.cumulative_score:,}/{target_score:,} "
+                    f"| Claims {c_taps}"
+                ),
+                tag="MINIGAME",
+                sms_to=notify_sms,
+                meta={
+                    "minigame": "merge_madness",
+                    "run": run_idx,
+                    "score": run_sc,
+                    "moves": run_mv,
+                    "cumulative_score": report.cumulative_score,
+                    "rewards_claimed": c_taps,
+                },
+                send_sms=False,
+            )
         if all_done or report.cumulative_score >= target_score:
             report.all_rewards_collected = True
             report.stop_reason = "all_rewards_collected"
@@ -611,4 +675,19 @@ def run_merge_madness_until_all_rewards(
     report.elapsed_s = time.monotonic() - t0
     if not report.stop_reason:
         report.stop_reason = "max_runs_reached"
+    if send_notifications and (report.runs_completed > 0 or report.rewards_claimed_taps > 0):
+        status = "ALL REWARDS COLLECTED" if report.all_rewards_collected else report.stop_reason
+        push_event_result(
+            f"Merge Madness Done ({status})",
+            (
+                f"{report.runs_completed} run(s) | Best {report.best_run_score:,} | "
+                f"Total {report.cumulative_score:,}/{report.target_score:,} | "
+                f"Rewards claimed: {report.rewards_claimed_taps} ({report.elapsed_s / 60.0:.1f}m)"
+            ),
+            tag="MINIGAME",
+            sms_to=notify_sms,
+            image_frame=cur,
+            meta=report.to_dict(),
+            send_sms=True,
+        )
     return report

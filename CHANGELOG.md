@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.31] - 2026-12-02
+
+### Fixed
+- **Merge Madness Tile Recognition (16/16 exact accuracy):** Replaced raw-patch HSV/L1 signature (where identical tan/grey cell backgrounds caused T1–T4 to collide at `0.90–0.94` similarity) with a foreground-masked HSV histogram (`S >= 48 | V < 72`) + zero-mean 24×24 BGR template NCC (`>= 0.970` same-tier vs `<= 0.536` cross-tier, verified 16/16 bijection on live board), plus per-move template cross-verification, `0.24s` animation settle delay, shared reader across runs, and deeper adaptive Expectimax (`depth 3` at `<=5` empties, `depth 4` at `<=2` empties).
+- **Merge Madness Zero-Gem Safety (`Well played!` screen):** Hard-blocked `_dismiss_end_overlays` and `start_btn` from ever tapping `Continue 40 [Gems]` (explicitly taps `Cancel` if the `"empty tiles"` modal ever appears, uses bottom-left Back arrow `(0.082, 0.935)` to exit `Well played!` cleanly to Rewards, and restricts run start strictly to centered `Play` / `Play 1` / `Play Free` / bare `Continue` on the Rewards page).
+
 ## [0.9.30] - 2026-12-02
 
 ### Added

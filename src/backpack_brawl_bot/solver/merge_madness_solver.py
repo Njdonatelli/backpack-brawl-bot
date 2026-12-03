@@ -268,9 +268,14 @@ def choose_best_swipe(board: list[list[int]], *, depth: int | None = None) -> Di
     _init_tables()
     bits = board_to_bits(board)
     if depth is None:
-        # Depth 2 scores 100k-120k+ (4096 tile) at ~4.7ms/move; boost to depth 3 when tight (<=3 empties).
+        # Adaptive Expectimax depth: deeper lookahead when board tightens (still <40ms/move vs ~1.2s ADB latency).
         n_empty = sum(1 for s in range(0, 64, 4) if ((bits >> s) & 0xF) == 0)
-        eff_depth = 3 if n_empty <= 3 else 2
+        if n_empty <= 2:
+            eff_depth = 4
+        elif n_empty <= 5:
+            eff_depth = 3
+        else:
+            eff_depth = 2
     else:
         eff_depth = max(1, depth)
 
@@ -289,16 +294,16 @@ def choose_best_swipe(board: list[list[int]], *, depth: int | None = None) -> Di
 
 
 class MergeMadnessBoardReader:
-    """Theme-agnostic 4x4 grid reader with exact move-transition tier learning for Merge Madness.
+    """Theme-agnostic 4x4 grid reader with foreground-masked signatures and exact move-transition tier learning.
 
     Verified board bounds:
     - Phone (1440x3120, `Events[6]-[7]`): `(0.095, 0.338, 0.905, 0.722)`
-    - Emulator (1080x2400, `live_rev_events_exit.png`): `(0.068, 0.305, 0.932, 0.692)`
+    - Emulator (1080x2400, `live_rev_events_exit.png` & `mm_undimmed_end.png`): `(0.068, 0.305, 0.932, 0.692)`
     """
 
     def __init__(self, *, board_roi: tuple[float, float, float, float] = (0.095, 0.338, 0.905, 0.722)) -> None:
         self._roi = board_roi
-        # Map true tier (1..15) -> list of observed normalized HSV+color histograms & tiny RGB templates.
+        # Map true tier (1..15) -> list of observed (foreground HSV hist, zero-mean 24x24 BGR template).
         self._tier_sigs: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
         self._next_unknown_tier: int = 1
 
@@ -324,18 +329,23 @@ class MergeMadnessBoardReader:
         return patches
 
     def _cell_sig(self, patch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # Mask out the uniform warm-grey tile background (low saturation) so different sprites
+        # never collide at ~0.92 similarity. Verified on live Merge Madness: same-tier >=0.97, cross-tier <=0.54.
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-        hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
+        fg = ((hsv[:, :, 1] >= 48) | (hsv[:, :, 2] < 72)).astype(np.uint8) * 255
+        if int(fg.sum()) < 255 * 12:
+            fg = None
+        hist = cv2.calcHist([hsv], [0, 1], fg, [18, 8], [0, 180, 40, 256])
         cv2.normalize(hist, hist)
-        thumb = cv2.resize(patch, (16, 16), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-        return hist.flatten(), thumb
+        tpl = cv2.resize(patch, (24, 24), interpolation=cv2.INTER_AREA).astype(np.float32)
+        tpl = (tpl - float(tpl.mean())) / (float(tpl.std()) + 1e-6)
+        return hist.flatten(), tpl
 
     @staticmethod
     def _sig_similarity(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> float:
         h_corr = float(cv2.compareHist(a[0], b[0], cv2.HISTCMP_CORREL))
-        l1 = float(np.abs(a[1] - b[1]).mean())
-        thumb_sim = max(0.0, 1.0 - l1 * 2.8)
-        return 0.55 * h_corr + 0.45 * thumb_sim
+        ncc = float(np.mean(a[1] * b[1]))
+        return 0.45 * h_corr + 0.55 * ncc
 
     def _is_empty_cell(self, patch: np.ndarray) -> bool:
         if patch.size == 0:
@@ -349,7 +359,7 @@ class MergeMadnessBoardReader:
             return
         sig = self._cell_sig(patch)
         bucket = self._tier_sigs.setdefault(tier, [])
-        if len(bucket) < 3 and (not bucket or max(self._sig_similarity(sig, ref) for ref in bucket) < 0.96):
+        if len(bucket) < 3 and (not bucket or max(self._sig_similarity(sig, ref) for ref in bucket) < 0.985):
             bucket.append(sig)
         self._next_unknown_tier = max(self._next_unknown_tier, tier + 1)
 
@@ -366,7 +376,7 @@ class MergeMadnessBoardReader:
         return best_tier, best_sim
 
     def read_board(self, frame: np.ndarray) -> list[list[int]]:
-        """Read a 4x4 grid purely visually using learned tier signatures."""
+        """Read a 4x4 grid purely visually using foreground-masked tier signatures."""
         patches = self._cell_patches(frame)
         board: list[list[int]] = [[0] * 4 for _ in range(4)]
         for r in range(4):
@@ -377,7 +387,7 @@ class MergeMadnessBoardReader:
                     continue
                 sig = self._cell_sig(patch)
                 best_tier, best_sim = self._match_tier(sig)
-                if best_tier > 0 and best_sim >= 0.80:
+                if best_tier > 0 and best_sim >= 0.78:
                     board[r][c] = best_tier
                 else:
                     new_t = self._next_unknown_tier
@@ -392,7 +402,7 @@ class MergeMadnessBoardReader:
         direction: Direction,
         new_frame: np.ndarray,
     ) -> tuple[list[list[int]], bool]:
-        """Use exact 2048 move physics to learn newly merged high-tier sprites and detect the 1 new spawn.
+        """Use exact 2048 move physics + template verification to track tiles without drift.
 
         Returns `(updated_board, board_changed_visually)`.
         """
@@ -400,39 +410,73 @@ class MergeMadnessBoardReader:
         patches = self._cell_patches(new_frame)
         occ_now = [[not self._is_empty_cell(patches[r][c]) for c in range(4)] for r in range(4)]
 
-        # Check if swipe actually happened (compare occupancy against expected post-merge board).
-        expected_occ_ok = True
+        # 1. Verify occupancy AND check that every known expected tile visually matches its learned template.
+        expected_ok = legal
         spawn_cells: list[tuple[int, int]] = []
+        sigs: list[list[tuple[np.ndarray, np.ndarray] | None]] = [[None] * 4 for _ in range(4)]
         for r in range(4):
             for c in range(4):
+                if occ_now[r][c]:
+                    sigs[r][c] = self._cell_sig(patches[r][c])
                 if expected[r][c] > 0 and not occ_now[r][c]:
-                    expected_occ_ok = False
+                    expected_ok = False
                 elif expected[r][c] == 0 and occ_now[r][c]:
                     spawn_cells.append((r, c))
 
-        if legal and expected_occ_ok and len(spawn_cells) <= 2:
-            out = [list(row) for row in expected]
-            # 1. Register every deterministic moved/merged tile's visual crop to its TRUE tier!
+        if expected_ok and len(spawn_cells) <= 2:
+            # Cross-verify known tiers so any animation glitch or prior spawn misread is caught immediately.
+            visual_mismatch = False
             for r in range(4):
                 for c in range(4):
-                    if expected[r][c] > 0:
-                        self.register_tier_patch(expected[r][c], patches[r][c])
-            # 2. Classify newly spawned tile(s) (in 2048/Merge Madness spawns are Tier 1 ~90% or Tier 2 ~10%).
-            for sr, sc in spawn_cells:
-                sig = self._cell_sig(patches[sr][sc])
-                best_t, best_sim = self._match_tier(sig, allowed_tiers=[1, 2])
-                if best_t > 0 and best_sim >= 0.72:
-                    out[sr][sc] = best_t
-                else:
-                    # Unknown spawn defaults to Tier 1 if Tier 1 already known with lower match -> Tier 2.
-                    if 1 in self._tier_sigs and 2 not in self._tier_sigs:
-                        out[sr][sc] = 2
-                        self.register_tier_patch(2, patches[sr][sc])
-                    else:
-                        out[sr][sc] = 1
-                        self.register_tier_patch(1, patches[sr][sc])
-            return out, True
+                    t_exp = expected[r][c]
+                    sig = sigs[r][c]
+                    if t_exp > 0 and sig is not None and t_exp in self._tier_sigs:
+                        _, sim_exp = self._match_tier(sig, allowed_tiers=[t_exp])
+                        if sim_exp < 0.72:
+                            visual_mismatch = True
+                            break
+                if visual_mismatch:
+                    break
 
-        # Fallback: full visual read if swipe was dropped or board resynced.
+            if not visual_mismatch:
+                out = [list(row) for row in expected]
+                # Register deterministic moved/merged tiles (new higher tiers learn exact true tier here!).
+                for r in range(4):
+                    for c in range(4):
+                        t_exp = expected[r][c]
+                        sig = sigs[r][c]
+                        if t_exp > 0 and sig is not None:
+                            if t_exp not in self._tier_sigs:
+                                # Guard: never register a duplicate of an already-known lower tier as a new tier.
+                                matched_t, matched_sim = self._match_tier(sig)
+                                if matched_t > 0 and matched_sim >= 0.85:
+                                    out[r][c] = matched_t
+                                else:
+                                    self.register_tier_patch(t_exp, patches[r][c])
+                            else:
+                                self.register_tier_patch(t_exp, patches[r][c])
+                # Classify newly spawned tile(s) (Tier 1 ~90% or Tier 2 ~10%).
+                for sr, sc in spawn_cells:
+                    sig = sigs[sr][sc]
+                    if sig is None:
+                        continue
+                    best_t, best_sim = self._match_tier(sig, allowed_tiers=[1, 2])
+                    if best_t > 0 and best_sim >= 0.78:
+                        out[sr][sc] = best_t
+                    else:
+                        if 1 in self._tier_sigs and 2 not in self._tier_sigs:
+                            out[sr][sc] = 2
+                            self.register_tier_patch(2, patches[sr][sc])
+                        else:
+                            # Check against all known tiers before defaulting to Tier 1.
+                            any_t, any_sim = self._match_tier(sig)
+                            if any_t > 0 and any_sim >= 0.78:
+                                out[sr][sc] = any_t
+                            else:
+                                out[sr][sc] = 1
+                                self.register_tier_patch(1, patches[sr][sc])
+                return out, True
+
+        # Fallback: full visual read using sharp foreground-masked templates (preserves learned tier IDs!).
         vis = self.read_board(new_frame)
         return vis, (vis != prev_board)
