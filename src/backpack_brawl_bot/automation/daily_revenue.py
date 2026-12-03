@@ -1098,11 +1098,21 @@ def collect_daily_revenue(
     """Orchestrate a complete zero-real-money Daily Revenue sweep across all due/badged Home surfaces."""
     cfg = config or DailyRevenueConfig()
     t0 = time.monotonic()
-    deadline = t0 + cfg.max_sweep_s
+    # Measure live screencap latency once so headless SwiftShader (~3.5-5s/screencap)
+    # scales total & per-surface sweep budgets instead of timing out mid-modal.
+    dr_scale = 1.0
+    cur = home_frame
+    if cfg.settle_delay_s > 0:
+        _t_sc = time.monotonic()
+        _probe = ctrl.screencap()
+        _sc_dur = time.monotonic() - _t_sc
+        if _probe is not None:
+            cur = _probe
+        dr_scale = min(2.2, max(1.0, _sc_dur / 1.2))
+    deadline = t0 + cfg.max_sweep_s * dr_scale
     report = DailyRevenueReport()
     ledger = DailyRevenueState.load(cfg.ledger_path)
     ledger.roll_day_if_needed()
-    cur = home_frame
 
     detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
     if detect_boxes is None:
@@ -1155,7 +1165,7 @@ def collect_daily_revenue(
         )
 
     for surface, nav_kind in due_surfaces:
-        if time.monotonic() >= deadline - 6.0:
+        if time.monotonic() >= deadline - 6.0 * dr_scale:
             break
         fh, fw = int(cur.shape[0]), int(cur.shape[1])
         tx, ty = _home_xy(surface, fw, fh, y_off)
@@ -1163,7 +1173,7 @@ def collect_daily_revenue(
         report.gestures += 1
         report.surfaces_run.append(surface)
 
-        surf_deadline = min(deadline - 4.0, time.monotonic() + 22.0)
+        surf_deadline = min(deadline - 4.0 * dr_scale, time.monotonic() + 22.0 * dr_scale)
         if surface == "chests":
             cur = _sweep_chests(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
         elif surface == "quests":

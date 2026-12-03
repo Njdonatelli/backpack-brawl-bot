@@ -275,6 +275,30 @@ def _handle_unknown_screen(
         ctrl.click(int(w * 0.083), int(h * 0.046))
         return "battle_log_back", False, texts
 
+    # 0a. Safety exit if stranded on a Home/Daily-Revenue sub-screen (e.g. Chests, Quests,
+    # Wild Garden, Endless Riches) — never tap greyed-out Bonus Chest 'Claim!' or treat
+    # 'Bronze Victory Chest' as a match-end Victory! screen.
+    if any(
+        k in joined
+        for k in (
+            "bonus chest",
+            "victory chest",
+            "daily quests",
+            "weekly quests",
+            "endless riches",
+            "wild garden",
+            "flower market",
+        )
+    ) and not any(k in joined for k in ("fight!", "next fight", "trophies", "defeat!")):
+        h, w = frame.shape[:2]
+        if idle_polls <= 2:
+            ctrl.click(int(w * 0.082), int(h * 0.960))
+        elif idle_polls == 3:
+            ctrl.click(int(w * 0.895), int(h * 0.145))
+        else:
+            ctrl.click(int(w * 0.500), int(h * 0.953))
+        return "subscreen_back", False, texts
+
     # 0b. Extra Heart ('Get 1 ❤️', Uses: 1/2 or 2/2) on post-battle Victory!/Defeat! screens.
     # Always revive before tapping Finish (0 hearts left), and claim up to 2 free hearts per battle.
     heart_box, heart_uses = detect_extra_heart_offer(boxes)
@@ -410,8 +434,8 @@ def _handle_unknown_screen(
         return "battle_review_back", False, texts
 
     if idle_polls >= 8 and not any(
-        kw in joined for kw in ("loading", "connecting", "battle", "fight", "defeat", "victory")
-    ):
+        kw in joined for kw in ("loading", "connecting", "battle", "fight", "defeat")
+    ) and not ("victory" in joined and "victory chest" not in joined):
         if idle_polls < 11:
             h, w = frame.shape[:2]
             if idle_polls == 9:
@@ -762,6 +786,8 @@ class BotRunner:
         last_emitted_screen: str | None = None
         last_battle_frame: Any = None
         static_battle_polls = 0
+        last_unknown_act: str = ""
+        same_unknown_act_streak = 0
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -941,6 +967,10 @@ class BotRunner:
                                         **rev_res.to_dict(),
                                     },
                                 )
+                            if not rev_res.returned_home:
+                                if poll_delay_s > 0:
+                                    time.sleep(0.5)
+                                continue
                         else:
                             sweep_res, frame = collect_home_rewards(
                                 ctrl,
@@ -1513,6 +1543,8 @@ class BotRunner:
                         pre_joined = " ".join(b.text.lower() for b in pre_boxes)
                         is_pb_overlay = (
                             "fight statistics" not in pre_joined
+                            and "bonus chest" not in pre_joined
+                            and "victory chest" not in pre_joined
                             and any(k in pre_joined for k in ("victory", "defeat"))
                             and any(
                                 k in pre_joined
@@ -1583,6 +1615,28 @@ class BotRunner:
                         hero=hero,
                         allow_extra_heart=(extra_heart_taps_this_battle < 2),
                     )
+                    if act.startswith("ocr_tap:"):
+                        if act == last_unknown_act:
+                            same_unknown_act_streak += 1
+                        else:
+                            last_unknown_act = act
+                            same_unknown_act_streak = 1
+                        if same_unknown_act_streak >= 3 and poll_delay_s > 0:
+                            # Repeated identical OCR tap produced no screen change (e.g. disabled grey button):
+                            # escape via bottom-left Back -> top-left Back -> Battle tab instead of looping to loop_limit.
+                            uh, uw = frame.shape[:2]
+                            if same_unknown_act_streak == 3:
+                                ctrl.click(int(uw * 0.082), int(uh * 0.960))
+                            elif same_unknown_act_streak == 4:
+                                ctrl.click(int(uw * 0.083), int(uh * 0.047))
+                            else:
+                                ctrl.click(int(uw * 0.500), int(uh * 0.953))
+                            act = f"stuck_ocr_back:{same_unknown_act_streak}"
+                            is_end = False
+                            gestures += 1
+                    else:
+                        last_unknown_act = ""
+                        same_unknown_act_streak = 0
                     if act.lower().startswith("ocr_tap:next fight"):
                         saw_battle_this_round = True
                     if act.startswith("extra_heart:"):
@@ -1627,7 +1681,15 @@ class BotRunner:
                             "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
                         )
                     if act.startswith(
-                        ("ocr_tap", "relic", "tap_neutral", "cloud_sync", "select_hero", "battle_log")
+                        (
+                            "ocr_tap",
+                            "relic",
+                            "tap_neutral",
+                            "cloud_sync",
+                            "select_hero",
+                            "battle_log",
+                            "subscreen_back",
+                        )
                     ):
                         gestures += 1
                     if act.startswith("relic") and save_previews_dir is not None:

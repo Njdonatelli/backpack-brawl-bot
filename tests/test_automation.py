@@ -271,3 +271,32 @@ def test_save_preview_enforces_150kb_and_runner_loads_hero_def(tmp_path: Path) -
     enoch_def = runner._get_hero_def("enoch")
     assert enoch_def is not None
     assert enoch_def.id == "enoch"
+
+
+def test_unknown_screen_exits_chests_subscreen() -> None:
+    import numpy as np
+
+    from backpack_brawl_bot.automation.runner import _handle_unknown_screen
+    from backpack_brawl_bot.vision.ocr import OcrBox
+
+    class _FakeOcr:
+        def detect_boxes(self, _frame: np.ndarray) -> list[OcrBox]:
+            return [
+                OcrBox(text="Chests", score=0.99, x=440, y=220, w=200, h=80),
+                OcrBox(text="Bonus Chest", score=0.99, x=100, y=470, w=240, h=60),
+                OcrBox(text="67/100", score=0.99, x=280, y=530, w=140, h=60),
+                OcrBox(text="Claim!", score=0.99, x=740, y=520, w=180, h=80),
+                OcrBox(text="Bronze Victory Chest", score=0.99, x=220, y=750, w=480, h=80),
+            ]
+
+    cal = load_calibration()
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_FakeOcr())  # type: ignore[arg-type]
+    ctrl = DryRunController()
+    frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+    act, is_end, _texts = _handle_unknown_screen(frame, rec, ctrl, idle_polls=1, hero="ronan")
+    assert act == "subscreen_back"
+    assert is_end is False
+    assert ctrl.gesture_log[-1]["op"] == "click"
+    assert ctrl.gesture_log[-1]["x"] < 150
+    assert ctrl.gesture_log[-1]["y"] > 2200

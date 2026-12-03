@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.43] - 2026-12-03
+
+### Fixed
+- **Sub-Screen Deadlock Escape & Daily Revenue Latency Scaling (`automation/runner.py`, `daily_revenue.py`):** Prevented `loop_limit` deadlock when stranded on the `Chests` / Daily Revenue sub-screens (`Bronze Victory Chest` + greyed-out `67/100 Claim!` looped 45×): added explicit `subscreen_back` escape (`# 0a`), excluded `victory chest`/`bonus chest` from `is_pb_overlay` and `idle_polls >= 8` suppression, skipped `play_ranked` tap when `daily_revenue` returns `returned_home=False`, added a 3-tap repeat `ocr_tap:...` deadlock breaker, and scaled `collect_daily_revenue` total/per-surface deadlines by live screencap latency (`dr_scale = clamp(1.0..2.2, _sc_dur / 1.2)`).
+
 ## [0.9.42] - 2026-12-03
 
 ### Fixed
