@@ -287,6 +287,12 @@ _RONAN_AVOID_ALWAYS: tuple[str, ...] = (
     "quiver",
     "pet collar",
     "teapot",
+    "bite trap",
+    "discordant harp",
+    "ancient vessel",
+    "emerald scarab",
+    "serpent's tongue",
+    "serpents tongue",
 )
 
 _RONAN_AVOID_LATE: tuple[str, ...] = (

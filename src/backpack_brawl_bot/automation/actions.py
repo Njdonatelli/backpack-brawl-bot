@@ -651,6 +651,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
 
         banishes = 0
         repacks_this_turn = 0
+        stuck_rerolls = 0
         eff_shop_steps = (
             max(self._max_shop_steps, 14)
             if init_gold >= 20
@@ -1261,7 +1262,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             if lbl_lk:
                                 lock_candidates.append((sc, o, lbl_lk))
                         continue
-                    min_buy_score = 4.0 if self._hero == "enoch" else 2.5
+                    min_buy_score = (
+                        4.0
+                        if self._hero == "enoch"
+                        else (12.0 if (round_num >= 10 and len(empty_cells) <= 4) else 2.5)
+                    )
                     _offer_lbl = (tip.name if tip is not None else None) or o.item_id or f"slot#{o.slot_index}"
                     if sc > min_buy_score or (
                         sc > 0
@@ -1893,8 +1898,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     rr_cost = reroll_cost(rerolls + 1)
                     if gold < rr_cost:
                         break
+                    gold_before_reroll = gold
                     self._controller.click(*btn)
-                    executed_ops.append({"kind": "reroll", "cost": rr_cost})
+                    executed_ops.append({"kind": "reroll", "cost": rr_cost, "gold_before": gold_before_reroll})
                     rerolls += 1
                     self._think(
                         "REROLL",
@@ -1912,11 +1918,33 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     break
 
             if executed_ops and executed_ops[-1]["kind"] == "reroll":
+                rr_gold_before = executed_ops[-1].get("gold_before")
                 if self._settle_delay_s > 0:
                     time.sleep(self._settle_delay_s)
                 frame = self._controller.screencap()
                 last_frame = frame
                 refreshed = _recognize_game_state(self._recognizer, frame)
+                if (
+                    self._settle_delay_s > 0
+                    and isinstance(rr_gold_before, int)
+                    and rr_gold_before >= 1
+                    and refreshed.gold is not None
+                    and refreshed.gold >= rr_gold_before
+                ):
+                    # Reroll tap did not deduct gold — a Relic/Boon modal or dimmed overlay is open.
+                    stuck_rerolls += 1
+                    last_frame, current_state, weapons_bought = self._handle_preturn_relic_or_boon(
+                        last_frame, current_state, cal, weapons_bought, executed_ops, _recognize_game_state
+                    )
+                    last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
+                    if last_frame is not None:
+                        refreshed = _recognize_game_state(self._recognizer, last_frame)
+                    if stuck_rerolls >= 2 and (
+                        refreshed.gold is None or refreshed.gold >= rr_gold_before
+                    ):
+                        break
+                else:
+                    stuck_rerolls = 0
                 if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
                     if self._tracker is not None:
                         current_state, weapons_bought = self._reconcile_tracker_state(

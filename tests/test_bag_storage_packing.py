@@ -1107,3 +1107,43 @@ def test_live_bypassed_placement_solution_validates_with_craft_pairs() -> None:
     )
     assert sol.status == "LIVE_BYPASSED"
     assert sol.craft_pairs == [("wooden_sword", "whetstone")]
+
+
+def test_ronan_v0924_rejects_late_chest_clutter_and_boots_as_stamina_sustain() -> None:
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    cat = load_catalog()
+    # R16 Treasure Chest must be hard-rejected (-18), never sneaking through at +4.5
+    chest = ItemTooltip(
+        name="Treasure Chest", category="accessory", rarity="legendary", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_chest, r_chest = score_ronan_offer(
+        chest, "treasure_chest", cost=10, on_sale=False, round_num=16,
+        unlocked_cells=48, weapons_count=3, empty_cells=2, gold=24, catalog=cat,
+    )
+    assert sc_chest <= -18.0 and "late_econ_trap" in r_chest
+
+    # Off-class Mythic/Legendary traps must hard-reject even if OCR says category="weapon"
+    for name in ("Emerald Scarab", "Bite Trap", "Discordant Harp", "Ancient Vessel", "Serpent's Tongue"):
+        tip = ItemTooltip(
+            name=name, category="weapon", rarity="mythic", is_bag=False, stamina_cost=0.0, has_craft=True
+        )
+        sc_off, _ = score_ronan_offer(
+            tip, name.lower().replace(" ", "_"), cost=8, on_sale=False, round_num=14,
+            unlocked_cells=48, weapons_count=2, empty_cells=3, gold=30, catalog=cat,
+        )
+        assert sc_off <= -20.0, f"{name} was not rejected: {sc_off}"
+
+    # Leather Boots do NOT generate stamina: with 2 stamina weapons and 0 Bananas, a 3rd stamina weapon is capped!
+    lance = ItemTooltip(
+        name="Tournament Lance", category="weapon", rarity="rare", is_bag=False, stamina_cost=1.5, has_craft=True
+    )
+    sc_lance, r_lance = score_ronan_offer(
+        lance, "tournament_lance", cost=7, on_sale=False, round_num=12,
+        unlocked_cells=40, weapons_count=2, empty_cells=4,
+        board_item_ids=["jagged_blade", "fanged_axe", "leather_boots", "steadfast_boots"],
+        gold=20, catalog=cat,
+    )
+    assert sc_lance <= -14.0 and ("stamina_cap" in r_lance or "stamina_overdraft" in r_lance)

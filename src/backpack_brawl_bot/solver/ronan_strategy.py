@@ -167,8 +167,7 @@ def score_ronan_offer(
         reasons.append("ronan_hp_pot_late(-6)")
     # Late-game pure economy items cannot pay back their gold + board space past R5.
     if round_num >= 6 and any(k in low for k in ("treasure chest", "piggybank", "golden egg")):
-        score -= 18.0
-        reasons.append("late_econ_trap(-18)")
+        return -18.0, f"{label} ({cost}g): late_econ_trap(-18)"
     # Stop buying single Cactus / Tusk / Water Potion clutter past R5 once early crafts are done.
     if round_num >= 6 and (
         (any(k in low for k in ("cactus", "tusk")) and "cactrio" not in low)
@@ -188,8 +187,8 @@ def score_ronan_offer(
     if round_num >= 8 and rarity == "common" and "dagger" in low:
         return -20.0, f"{label} ({cost}g): hard_reject_late_common_dagger(-20)"
 
-    # Stamina-sustain-aware weapon cap: max 2 stamina weapons without Banana/sustain,
-    # 3 with >=1 sustain item, 4 with >=2 sustain items (prevents 20+ OoS lockups).
+    # Stamina-sustain-aware weapon cap: count ONLY true stamina-generating items (never boots!),
+    # capping at 2 stamina weapons without Banana/sustain, 3 with 1 sustain, 4 with >=2 sustain.
     sustain_count = (
         sum(
             1
@@ -203,8 +202,6 @@ def score_ronan_offer(
                     "wrath_potion",
                     "eggnog",
                     "heavenly_skull",
-                    "leather_boots",
-                    "steadfast_boots",
                 )
             )
         )
@@ -242,6 +239,7 @@ def score_ronan_offer(
         category == "weapon"
         and not is_off_class
         and not is_junk
+        and (stamina_cost > 0.0 or any(k in low for k in _ronan_carry_names))
         and (
             rarity in ("epic", "legendary", "mythic")
             or any(k in low for k in _ronan_carry_names)
@@ -304,7 +302,7 @@ def score_ronan_offer(
             (is_endgame_carry and round_num >= 8)
             or (rarity in ("rare", "epic", "legendary", "mythic") and round_num >= 5 and has_starter_weapon)
         )
-        and (weapons_count < carry_cap or (has_starter_weapon and weapons_count <= 3))
+        and (weapons_count < carry_cap or (has_starter_weapon and weapons_count <= weapon_cap))
     )
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
@@ -530,8 +528,30 @@ def score_ronan_offer(
             overdraft_penalty=stamina_overdraft_penalty,
             weapons_count=weapons_count,
         )
-        # With 2+ stamina sustain items (e.g. 2 Bananas / Stamina Sacks), never suppress
-        # carry weapons when at <=3 weapons (Ronan had 0 OoS & full stamina bar on R15-R18).
+        cpath_delta = 0.0
+        cpath_reason: str | None = None
+        if catalog is not None:
+            cpath = score_craft_path(
+                resolved_key, set(board_item_ids), catalog, hero="ronan"
+            )
+            if cpath.score_delta > 0.0:
+                cpath_delta = cpath.score_delta
+                cpath_reason = cpath.reason
+
+        # Hard stamina overdraft ceiling: never stack another non-merging stamina weapon once
+        # projected stamina demand hits severe overdraft (stam_delta <= -8.0, ~1.8x supply) with <2 sustain.
+        if (
+            is_stamina_weapon
+            and stam_delta <= -8.0
+            and stam_reason is not None
+            and weapons_count >= 2
+            and sustain_count < 2
+            and cpath_delta < 15.0
+        ):
+            return -14.0, f"{label} ({cost}g): stamina_overdraft({stam_reason})"
+
+        # With 2+ true stamina sustain items (e.g. 2 Bananas / Stamina Potions), never suppress
+        # carry weapons when at <=3 weapons.
         if (
             stam_delta != 0.0
             and stam_reason is not None
@@ -542,13 +562,9 @@ def score_ronan_offer(
             score += stam_delta
             reasons.append(stam_reason)
 
-        if catalog is not None:
-            cpath = score_craft_path(
-                resolved_key, set(board_item_ids), catalog, hero="ronan"
-            )
-            if cpath.score_delta > 0.0:
-                score += cpath.score_delta
-                reasons.append(cpath.reason)
+        if cpath_delta > 0.0 and cpath_reason is not None:
+            score += cpath_delta
+            reasons.append(cpath_reason)
 
     # Weapon-first discipline: when starved for weapons (<2 stamina weapons at R4+), suppress
     # low-impact filler accessories/extra cloaks/hats/boots/2nd shields so gold & board pockets stay open

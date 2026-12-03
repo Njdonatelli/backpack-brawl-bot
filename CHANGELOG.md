@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.24] - 2026-12-02
+
+### Fixed
+- Removed non-stamina `leather_boots` / `steadfast_boots` from Ronan `sustain_count`, tightened `is_carry_weapon` & `wants_endgame_swap` so Ronan never stacks 4-5 stamina weapons at `2.0x` stamina overdraft (`avg_OoS` spiked to `7.4` / `OoS 34` in `v0.9.23`), and added a hard `stamina_overdraft` guard when `stam_delta <= -8.0` without a 1-step craft recipe.
+- Hard-rejected late `Treasure Chest` / `Piggybank` / `Golden Egg` (`R6+`, `-18.0`) and added off-class Mythic/Legendary clutter (`Bite Trap`, `Discordant Harp`, `Ancient Vessel`, `Emerald Scarab`, `Serpent's Tongue`) to `_RONAN_AVOID_ALWAYS` so Ronan saves late pockets for carry weapons & armor and banishes off-class high-rarity pools.
+- Raised Ronan's late tight-board `min_buy_score` (`12.0` at `R10+` with `<=4` empty cells) and added a stuck-gold Reroll modal-recovery guard in `actions.py` when tapping Reroll does not deduct gold (`15g -> 15g`).
+
 ## [0.9.23] - 2026-12-02
 
 ### Fixed
