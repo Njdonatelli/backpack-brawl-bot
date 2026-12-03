@@ -798,7 +798,7 @@ class BotRunner:
                         if len(round_durations) >= 3
                         else max(max_avg_round_s, 60.0)
                     )
-                    limit_s = max(175.0, 2.0 * baseline_avg)
+                    limit_s = max(270.0, 2.2 * baseline_avg)
                     eff_limit_s = limit_s
                     if saw_battle_this_round and elapsed_s > limit_s and elapsed_s <= limit_s + 25.0:
                         if screen in (ScreenState.POST_BATTLE, ScreenState.MATCH_END):

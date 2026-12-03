@@ -566,7 +566,22 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 90.0 if init_gold >= 30 else (68.0 if init_gold >= 20 else 48.0)
+        # Measure live screencap latency once (cached EMA) so headless SwiftShader (~3.5-4.1s/screencap)
+        # scales turn/rescue/purge budgets cleanly instead of timing out after 1 reroll with 36g unspent!
+        if self._settle_delay_s > 0:
+            _t_sc = time.monotonic()
+            _probe = self._controller.screencap()
+            _sc_dur = time.monotonic() - _t_sc
+            if _probe is not None:
+                last_frame = _probe
+            prev_ema = float(getattr(self, "_screencap_s", 0.0))
+            self._screencap_s = _sc_dur if prev_ema <= 0.0 else (0.5 * prev_ema + 0.5 * _sc_dur)
+            self._latency_scale = min(2.0, max(1.0, self._screencap_s / 1.2))
+        else:
+            self._latency_scale = 1.0
+        lat_scale = float(getattr(self, "_latency_scale", 1.0))
+        base_budget_s = 90.0 if init_gold >= 30 else (68.0 if init_gold >= 20 else 48.0)
+        turn_budget_s = base_budget_s * lat_scale
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
         if self._thought_feed is not None:
             self._thought_feed.set_context(round_num=current_state.round_num or 1)
@@ -574,7 +589,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             self._think(
                 "THINK",
                 f"Entered Shop · {init_gold}g · {unlk_now} cells unlocked · {weapons_bought} wpn · budget {turn_budget_s:.0f}s",
-                meta={"gold": init_gold, "unlocked_cells": unlk_now, "weapons": weapons_bought},
+                meta={"gold": init_gold, "unlocked_cells": unlk_now, "weapons": weapons_bought, "lat_scale": round(lat_scale, 2)},
             )
 
         # Pre-rescue Storage junk purge (R4+ when >=3 blobs sit in Storage): sell relic-spawned
@@ -583,7 +598,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 4 and last_frame is not None:
             pre_st_blobs = _find_storage_item_blobs(last_frame, cal)
             if len(pre_st_blobs) >= 3:
-                pre_sell_dl = min(turn_deadline, time.monotonic() + 4.5)
+                pre_sell_dl = min(turn_deadline, time.monotonic() + 4.5 * lat_scale)
                 last_frame, current_state, pre_sells = self._sell_storage_sweep(
                     last_frame, current_state, cal, executed_ops, deadline_ts=pre_sell_dl
                 )
@@ -591,9 +606,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 sells += pre_sells
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
-        # Rescue items and bags sitting in Storage before shopping (capped at 9s to preserve reroll budget).
+        # Rescue items and bags sitting in Storage before shopping (scaled by screencap latency).
         pre_rescue_dl = (
-            min(turn_deadline, time.monotonic() + 9.0) if self._settle_delay_s > 0 else None
+            min(turn_deadline, time.monotonic() + 9.0 * lat_scale) if self._settle_delay_s > 0 else None
         )
         last_frame, current_state = self._rescue_storage_sweep(
             last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=pre_rescue_dl
@@ -601,7 +616,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
         # Sell leftover Storage clutter when Storage is crowded (>= 5 blobs) OR when a late board
-        # is nearly full (<= 2 empty cells) with >= 3 stranded Storage blobs, capped at 4.5s.
+        # is nearly full (<= 2 empty cells) with >= 3 stranded Storage blobs.
         if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2 and last_frame is not None:
             rem_storage_blobs = _find_storage_item_blobs(last_frame, cal)
             init_occ = (
@@ -613,7 +628,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             if len(rem_storage_blobs) >= 5 or (
                 len(rem_storage_blobs) >= 3 and len(init_empty) <= 2
             ):
-                sell_st_dl = min(turn_deadline, time.monotonic() + 4.5)
+                sell_st_dl = min(turn_deadline, time.monotonic() + 4.5 * lat_scale)
                 last_frame, current_state, post_sells = self._sell_storage_sweep(
                     last_frame, current_state, cal, executed_ops, deadline_ts=sell_st_dl
                 )
@@ -629,9 +644,9 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 cur_round_pre >= 6
                 and init_gold >= 8
                 and (len(init_empty) <= 5 or not _has_contiguous_pocket(init_empty, 2, 2))
-                and time.monotonic() < turn_deadline - 16.0
+                and time.monotonic() < turn_deadline - 16.0 * lat_scale
             ):
-                purge_dl = min(turn_deadline - 14.0, time.monotonic() + 8.5)
+                purge_dl = min(turn_deadline - 14.0 * lat_scale, time.monotonic() + 8.5 * lat_scale)
                 for _purge_i in range(3 if cur_round_pre >= 9 else 2):
                     if time.monotonic() >= purge_dl or _has_contiguous_pocket(init_empty, 2, 2):
                         break
@@ -2252,7 +2267,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             else []
         )
         if bool(pre_final_blobs) or self._settle_delay_s <= 0:
-            rescue_budget_s = 22.0 if len(pre_final_blobs) >= 2 else 14.0
+            rescue_budget_s = (22.0 if len(pre_final_blobs) >= 2 else 14.0) * lat_scale
             post_rescue_dl = time.monotonic() + rescue_budget_s if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
@@ -2276,7 +2291,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 cal,
                 executed_ops,
                 max_sells=2,
-                deadline_ts=time.monotonic() + 5.0,
+                deadline_ts=time.monotonic() + 5.0 * lat_scale,
             )
             sells += post_storage_sells
 
@@ -2286,7 +2301,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         # Board configuration confirmation check: optimize star-bearing items & rearrange empty bags if needed.
         board_config_report: dict[str, Any] = {}
         if initial_frame is not None and last_frame is not None:
-            confirm_dl = time.monotonic() + 10.0 if self._settle_delay_s > 0 else None
+            confirm_dl = time.monotonic() + 10.0 * lat_scale if self._settle_delay_s > 0 else None
             last_frame, current_state, board_config_report = self._confirm_and_optimize_board_config(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=confirm_dl
             )

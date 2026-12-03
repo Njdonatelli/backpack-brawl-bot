@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.42] - 2026-12-03
+
+### Fixed
+- **Adaptive Screencap-Latency Budget Scaling (`automation/actions.py`, `shop_ops.py`, `runner.py`):** Measured live screencap latency (`_screencap_s` EMA -> `_latency_scale = clamp(1.0..2.0, _screencap_s / 1.2)`) and scaled shop turn, pre/post-rescue, declutter, board-carve, and confirmation budgets (plus `round_watchdog` floor `175s -> 270s`). Prevents headless `-gpu swiftshader_indirect` (`~4.1s` screencaps vs `~0.45s` on RTX 3080 `-gpu host`) from starving shop turns after 1 reroll with `36.2g` unspent (`89% >=10g`).
+
 ## [0.9.41] - 2026-12-03
 
 ### Fixed
