@@ -599,16 +599,16 @@ let autoFilledVal="";
 function extractTargetItem(ev){
   const meta=ev.meta||{};
   const cand=meta.name||meta.item||meta.item_id||"";
-  if(cand&&!/^slot#\d+$/i.test(String(cand).trim())){
+  if(cand&&!/^slot#\\d+$/i.test(String(cand).trim())){
     return String(cand).replace(/_/g," ").trim();
   }
   const msg=String(ev.msg||"");
   const patterns=[
-    /(?:Candidate|Pass)\s+[+-]?\d+(?:\.\d+)?\s*·\s*([^(:]+?)\s*\(/i,
-    /(?:Bought|Secured)\s+([^(:]+?)\s*\(/i,
-    /Banished\s+[A-Z]+\s+([^(:]+?)\s*\(/i,
-    /pocket for\s+([^(:]+?)(?:\s*\(|$)/i,
-    /^([^(:]+?)\s+bounced into Storage/i
+    /(?:Candidate|Pass)\\s+[+-]?\\d+(?:\\.\\d+)?\\s*·\\s*([^(:]+?)\\s*\\(/i,
+    /(?:Bought|Secured)\\s+([^(:]+?)\\s*\\(/i,
+    /Banished\\s+[A-Z]+\\s+([^(:]+?)\\s*\\(/i,
+    /pocket for\\s+([^(:]+?)(?:\\s*\\(|$)/i,
+    /^([^(:]+?)\\s+bounced into Storage/i
   ];
   for(const rx of patterns){
     const m=msg.match(rx);
