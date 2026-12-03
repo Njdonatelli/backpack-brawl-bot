@@ -1976,17 +1976,17 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         # would only burn CPU on drifted coordinates before being discarded by `should_repack=False`.
         if self._settle_delay_s > 0:
             placed_ids = [p.item_id for p in solve_grid.placed_items]
-            live_crafts: list[str] = []
+            live_crafts: list[tuple[str, str]] = []
             for rec in self._catalog.recipes.values():
                 ing_a, ing_b = rec.ingredients
                 if (ing_a == ing_b and placed_ids.count(ing_a) >= 2) or (
                     ing_a != ing_b and ing_a in placed_ids and ing_b in placed_ids
                 ):
-                    live_crafts.append(rec.result_id)
+                    live_crafts.append((ing_a, ing_b))
             solution = PlacementSolution(
                 status="LIVE_BYPASSED",
                 placements=list(solve_grid.placed_items),
-                storage_items=list(solve_grid.storage_items),
+                unplaced_instance_ids=[p.instance_id for p in solve_grid.storage_items],
                 objective_value=0.0,
                 active_star_hits=before_star_hits,
                 craft_pairs=live_crafts,

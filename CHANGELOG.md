@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.23] - 2026-12-02
+
+### Fixed
+- Fixed Pydantic `ValidationError` crash on live `execute_turn` (`LIVE_BYPASSED` `PlacementSolution` in `actions.py` introduced in `v0.9.21`): supplied required `unplaced_instance_ids` and typed `craft_pairs` as `list[tuple[str, str]]` (`(ing_a, ing_b)`).
+
 ## [0.9.22] - 2026-12-02
 
 ### Fixed

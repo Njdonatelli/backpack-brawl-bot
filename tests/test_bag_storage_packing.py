@@ -1091,3 +1091,19 @@ def test_ronan_weapon_first_discipline_and_two_shield_cap() -> None:
         )
         assert "need_weapons_first" not in r_ess, f"{name} hit need_weapons_first: {r_ess}"
         assert sc_ess >= 12.0
+
+
+def test_live_bypassed_placement_solution_validates_with_craft_pairs() -> None:
+    from backpack_brawl_bot.models import PlacementSolution
+
+    sol = PlacementSolution(
+        status="LIVE_BYPASSED",
+        placements=[],
+        unplaced_instance_ids=[],
+        objective_value=0.0,
+        active_star_hits=0,
+        craft_pairs=[("wooden_sword", "whetstone")],
+        solve_ms=0.0,
+    )
+    assert sol.status == "LIVE_BYPASSED"
+    assert sol.craft_pairs == [("wooden_sword", "whetstone")]
