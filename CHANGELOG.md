@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.28] - 2026-12-02
+
+### Fixed
+- Fixed Wild Garden / Flower Market 2-step Home exit in `_return_to_home_screen` (`rewards.py`) using verified emulator bottom-left Home house `(0.088, 0.960)` across attempts 0–1 (verified live after `v0.9.27` claimed `+10 Gems` on Store), recognized Home `Continue` + `Daily Boost` cleanly in `_is_on_home_screen`, and prevented Home trophy bars (`Jothellheim 3838/4800`) from being parsed as active quests in `parse_active_quests`.
+
 ## [0.9.27] - 2026-12-02
 
 ### Added

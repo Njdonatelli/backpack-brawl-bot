@@ -251,6 +251,9 @@ def parse_active_quests(boxes: list[OcrBox], frame_h: int, frame_w: int) -> list
     """Extract active quest rows (objective text + progress/target + XP) from the Quests modal."""
     if not boxes or frame_h <= 0 or frame_w <= 0:
         return []
+    screen_low = " ".join(b.text.lower() for b in boxes)
+    if "battle" in screen_low and "daily boost" in screen_low:
+        return []
     # Active quest cards sit in the lower half of the Quests modal (y in [0.55, 0.90]).
     quest_boxes = sorted(
         (b for b in boxes if 0.55 <= (b.cy / frame_h) <= 0.90),

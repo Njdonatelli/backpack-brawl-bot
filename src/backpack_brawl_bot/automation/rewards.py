@@ -377,6 +377,9 @@ def _is_on_home_screen(
     """Return True when back on the main Home Battle screen via OCR or template match."""
     if _is_on_home_play_screen(boxes):
         return True
+    joined = " ".join(b.text.lower() for b in boxes)
+    if _is_home_resumable_run(boxes) and "daily boost" in joined and "battle" in joined:
+        return True
     if recognizer is not None and hasattr(recognizer, "classify_screen"):
         try:
             scr, conf = recognizer.classify_screen(frame)
@@ -439,8 +442,19 @@ def _return_to_home_screen(
         elif nav_kind == "tab" or attempt >= 4:
             ctrl.click(int(fw * _BATTLE_TAB_FRAC[0]), int(fh * _BATTLE_TAB_FRAC[1]))
             gestures += 1
+        elif attempt in (0, 1) and any(
+            k in " ".join(b.text.lower() for b in boxes)
+            for k in ("garden", "wildlife", "visitors", "flower market", "yule", "advent")
+        ):
+            # Wild Garden / Flower Market / Yule use a bottom-left Back/Home button at (0.088, 0.960)
+            # (2 taps needed from Flower Market -> Wild Garden -> Home).
+            ctrl.click(
+                int(fw * _MODAL_BACK_BOTTOM_LEFT_FRAC[0]),
+                int(fh * _MODAL_BACK_BOTTOM_LEFT_FRAC[1]),
+            )
+            gestures += 1
         elif attempt == 0:
-            # Prefer explicit Close / Back OCR button if present, else Backpack Brawl's bottom-left Back/Home arrow.
+            # Prefer explicit Close / Back OCR button if present, else Backpack Brawl's bottom-left Back arrow.
             close_btn = next(
                 (
                     b
@@ -452,8 +466,6 @@ def _return_to_home_screen(
             )
             if close_btn is not None:
                 ctrl.click(int(close_btn.cx), int(close_btn.cy))
-            elif any(k in " ".join(b.text.lower() for b in boxes) for k in ("garden", "flower market", "yule", "advent")):
-                ctrl.click(int(fw * 0.052), int(fh * 0.960))
             else:
                 ctrl.click(
                     int(fw * _MODAL_BACK_BOTTOM_LEFT_FRAC[0]),
