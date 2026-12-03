@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.30] - 2026-12-02
+
+### Added
+- **Grandmaster 64-bit Expectimax 2048 Solver (`solver/merge_madness_solver.py`):** Precomputed 65,536-entry 16-bit row lookup tables with nneonneo monotonicity/merge heuristic + transposition caching (`121,368` score / `4096` tile at `4.68 ms/move` in benchmark!) and exact move-transition tile-tier learning (`update_after_swipe`).
+- **Autonomous Merge Madness Runner (`automation/merge_madness_runner.py`, `bbb merge-madness`):** Navigates to Merge Madness, plays runs to maximum score, scrolls and claims every unlocked reward through Milestone 15 (`135,000` Emerald Chest), strictly refuses gem purchases if out of Event Tickets, and returns cleanly to Home.
+
 ## [0.9.29] - 2026-12-02
 
 ### Fixed

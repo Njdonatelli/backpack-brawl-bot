@@ -438,6 +438,55 @@ def earn_cmd(
         typer.echo(f"Recommended next Ranked hero: {recs[0].hero.title()} ({recs[0].reason})")
 
 
+@app.command("merge-madness")
+def merge_madness_cmd(
+    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    target_score: Annotated[int, typer.Option("--target-score", help="Top reward milestone score (default 135000).")] = 135_000,
+    max_runs: Annotated[int, typer.Option("--max-runs", help="Maximum Merge Madness runs before stopping.")] = 8,
+    max_minutes: Annotated[float, typer.Option("--max-minutes", help="Time limit in minutes.")] = 90.0,
+    previews_dir: Annotated[Path | None, typer.Option("--previews-dir", help="Optional folder for progress & reward screenshots.")] = None,
+    config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
+) -> None:
+    """Play Merge Madness with Grandmaster Expectimax 2048 AI until all event rewards are collected."""
+    import time
+
+    from backpack_brawl_bot.automation.controller import MaaAdbController
+    from backpack_brawl_bot.automation.merge_madness_runner import (
+        run_merge_madness_until_all_rewards,
+    )
+
+    catalog = load_full_catalog()
+    calibration = load_calibration(config)
+    templates = load_templates(DEFAULT_TEMPLATES)
+    ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
+    recognizer = BoardRecognizer(
+        cal=calibration,
+        templates=templates,
+        catalog=catalog,
+        ocr_fn=ocr_fn,
+    )
+    ctrl = MaaAdbController(address=device)
+    if not ctrl.connect():
+        raise typer.BadParameter(f"Failed to connect to ADB device {device}")
+    log_path = Path("runs") / f"merge_madness_{int(time.time())}.jsonl"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    rep = run_merge_madness_until_all_rewards(
+        ctrl,
+        recognizer,
+        target_score=target_score,
+        max_runs=max_runs,
+        max_total_minutes=max_minutes,
+        save_dir=previews_dir,
+        log_path=log_path,
+    )
+    typer.echo(
+        f"Merge Madness complete: runs={rep.runs_completed}, moves={rep.total_moves}, "
+        f"scores={rep.run_scores}, best={rep.best_run_score}, cum={rep.cumulative_score}/{rep.target_score}, "
+        f"rewards_claimed={rep.rewards_claimed_taps}, all_done={rep.all_rewards_collected}, "
+        f"returned_home={rep.returned_home}, elapsed={rep.elapsed_s:.1f}s, reason={rep.stop_reason}, log={log_path}"
+    )
+
+
 @app.command()
 def reassess(
     log_path: Annotated[Path, typer.Argument(help="Path to a run_*.jsonl file.")],

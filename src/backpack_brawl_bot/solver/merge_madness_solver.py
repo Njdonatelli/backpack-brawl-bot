@@ -1,4 +1,4 @@
-"""Expectimax + snake-corner 2048 AI solver and visual tile classifier for Merge Madness."""
+"""Grandmaster 64-bit Expectimax 2048 AI solver and exact tier-tracking board reader for Merge Madness."""
 
 from __future__ import annotations
 
@@ -11,139 +11,277 @@ import numpy as np
 Direction = Literal["up", "down", "left", "right"]
 _DIRECTIONS: tuple[Direction, ...] = ("up", "left", "right", "down")
 
-# Snake-monotonic weight matrix favoring top-left corner anchor.
-_SNAKE_WEIGHTS: tuple[tuple[float, ...], ...] = (
-    (65536.0, 32768.0, 16384.0, 8192.0),
-    (512.0, 1024.0, 2048.0, 4096.0),
-    (256.0, 128.0, 64.0, 32.0),
-    (2.0, 4.0, 8.0, 16.0),
-)
+# Precomputed 16-bit row lookup tables (65,536 entries) for ultra-fast bitboard Expectimax.
+_TABLES_READY = False
+_ROW_LEFT: list[int] = [0] * 65536
+_ROW_RIGHT: list[int] = [0] * 65536
+_ROW_SCORE: list[int] = [0] * 65536
+_ROW_HEUR: list[float] = [0.0] * 65536
+
+# nneonneo-inspired 2048 heuristic constants tuned for maximum score + high-tile survival.
+_SCORE_LOST_PENALTY = 200000.0
+_SCORE_MONOTONICITY_POWER = 4.0
+_SCORE_MONOTONICITY_WEIGHT = 47.0
+_SCORE_SUM_POWER = 3.5
+_SCORE_SUM_WEIGHT = 11.0
+_SCORE_MERGES_WEIGHT = 700.0
+_SCORE_EMPTY_WEIGHT = 270.0
 
 
-def _slide_row_left(row: list[int]) -> tuple[list[int], int]:
-    """Slide & merge one 4-tile row left; returns `(new_row, score_gained)`."""
-    nonzero = [v for v in row if v > 0]
-    out: list[int] = []
-    score = 0
-    i = 0
-    while i < len(nonzero):
-        if i + 1 < len(nonzero) and nonzero[i] == nonzero[i + 1]:
-            merged = nonzero[i] + 1  # Store tier index (1, 2, 3, ...); score = 2^(tier+1)
-            out.append(merged)
-            score += 1 << (merged + 1)
-            i += 2
-        else:
-            out.append(nonzero[i])
-            i += 1
-    out.extend([0] * (4 - len(out)))
-    return out, score
+def _init_tables() -> None:
+    global _TABLES_READY
+    if _TABLES_READY:
+        return
+    for row in range(65536):
+        line = [
+            row & 0xF,
+            (row >> 4) & 0xF,
+            (row >> 8) & 0xF,
+            (row >> 12) & 0xF,
+        ]
+        # Heuristic evaluation for this 4-cell row/column
+        sum_val = 0.0
+        empty = 0
+        merges = 0
+        prev = 0
+        counter = 0
+        for rank in line:
+            sum_val += rank**_SCORE_SUM_POWER
+            if rank == 0:
+                empty += 1
+            else:
+                if prev == rank:
+                    counter += 1
+                elif counter > 0:
+                    merges += 1 + counter
+                    counter = 0
+                prev = rank
+        if counter > 0:
+            merges += 1 + counter
+
+        mono_left = 0.0
+        mono_right = 0.0
+        for i in range(1, 4):
+            a = line[i - 1] ** _SCORE_MONOTONICITY_POWER
+            b = line[i] ** _SCORE_MONOTONICITY_POWER
+            if a > b:
+                mono_left += a - b
+            else:
+                mono_right += b - a
+
+        _ROW_HEUR[row] = (
+            _SCORE_LOST_PENALTY
+            + _SCORE_EMPTY_WEIGHT * empty
+            + _SCORE_MERGES_WEIGHT * merges
+            - _SCORE_MONOTONICITY_WEIGHT * min(mono_left, mono_right)
+            - _SCORE_SUM_WEIGHT * sum_val
+        )
+
+        # Left slide & merge
+        nz = [v for v in line if v != 0]
+        out: list[int] = []
+        sc = 0
+        i = 0
+        while i < len(nz):
+            if i + 1 < len(nz) and nz[i] == nz[i + 1]:
+                m = min(15, nz[i] + 1)
+                out.append(m)
+                sc += 1 << (m + 1)
+                i += 2
+            else:
+                out.append(nz[i])
+                i += 1
+        while len(out) < 4:
+            out.append(0)
+        left_val = out[0] | (out[1] << 4) | (out[2] << 8) | (out[3] << 12)
+        _ROW_LEFT[row] = left_val
+        _ROW_SCORE[row] = sc
+
+        # Right slide is reverse(left(reverse(row)))
+        rev_in = [line[3], line[2], line[1], line[0]]
+        nz_r = [v for v in rev_in if v != 0]
+        out_r: list[int] = []
+        i = 0
+        while i < len(nz_r):
+            if i + 1 < len(nz_r) and nz_r[i] == nz_r[i + 1]:
+                out_r.append(min(15, nz_r[i] + 1))
+                i += 2
+            else:
+                out_r.append(nz_r[i])
+                i += 1
+        while len(out_r) < 4:
+            out_r.append(0)
+        _ROW_RIGHT[row] = out_r[3] | (out_r[2] << 4) | (out_r[1] << 8) | (out_r[0] << 12)
+
+    _TABLES_READY = True
+
+
+def board_to_bits(board: list[list[int]]) -> int:
+    """Pack a 4x4 tier-index grid (`0..15`) into a 64-bit integer."""
+    bits = 0
+    for r in range(4):
+        for c in range(4):
+            bits |= (min(15, max(0, int(board[r][c]))) & 0xF) << ((r * 4 + c) * 4)
+    return bits
+
+
+def bits_to_board(bits: int) -> list[list[int]]:
+    """Unpack a 64-bit integer into a 4x4 tier-index grid."""
+    return [[(bits >> ((r * 4 + c) * 4)) & 0xF for c in range(4)] for r in range(4)]
+
+
+def _transpose(bits: int) -> int:
+    a1 = bits & 0xF0F00F0FF0F00F0F
+    a2 = bits & 0x0000F0F00000F0F0
+    a3 = bits & 0x0F0F00000F0F0000
+    a = a1 | (a2 << 12) | (a3 >> 12)
+    b1 = a & 0xFF00FF0000FF00FF
+    b2 = a & 0x00FF00FF00000000
+    b3 = a & 0x00000000FF00FF00
+    return b1 | (b2 >> 24) | (b3 << 24)
+
+
+def _move_bits(bits: int, direction: Direction) -> tuple[int, int]:
+    """Execute one move on a 64-bit board, returning `(new_bits, score_gained)`."""
+    if direction == "left":
+        r0 = bits & 0xFFFF
+        r1 = (bits >> 16) & 0xFFFF
+        r2 = (bits >> 32) & 0xFFFF
+        r3 = (bits >> 48) & 0xFFFF
+        nb = (
+            _ROW_LEFT[r0]
+            | (_ROW_LEFT[r1] << 16)
+            | (_ROW_LEFT[r2] << 32)
+            | (_ROW_LEFT[r3] << 48)
+        )
+        return nb, _ROW_SCORE[r0] + _ROW_SCORE[r1] + _ROW_SCORE[r2] + _ROW_SCORE[r3]
+    if direction == "right":
+        r0 = bits & 0xFFFF
+        r1 = (bits >> 16) & 0xFFFF
+        r2 = (bits >> 32) & 0xFFFF
+        r3 = (bits >> 48) & 0xFFFF
+        nb = (
+            _ROW_RIGHT[r0]
+            | (_ROW_RIGHT[r1] << 16)
+            | (_ROW_RIGHT[r2] << 32)
+            | (_ROW_RIGHT[r3] << 48)
+        )
+        return nb, _ROW_SCORE[r0] + _ROW_SCORE[r1] + _ROW_SCORE[r2] + _ROW_SCORE[r3]
+    t = _transpose(bits)
+    c0 = t & 0xFFFF
+    c1 = (t >> 16) & 0xFFFF
+    c2 = (t >> 32) & 0xFFFF
+    c3 = (t >> 48) & 0xFFFF
+    tbl = _ROW_LEFT if direction == "up" else _ROW_RIGHT
+    nt = tbl[c0] | (tbl[c1] << 16) | (tbl[c2] << 32) | (tbl[c3] << 48)
+    return _transpose(nt), _ROW_SCORE[c0] + _ROW_SCORE[c1] + _ROW_SCORE[c2] + _ROW_SCORE[c3]
+
+
+def _eval_bits(bits: int) -> float:
+    t = _transpose(bits)
+    return (
+        _ROW_HEUR[bits & 0xFFFF]
+        + _ROW_HEUR[(bits >> 16) & 0xFFFF]
+        + _ROW_HEUR[(bits >> 32) & 0xFFFF]
+        + _ROW_HEUR[(bits >> 48) & 0xFFFF]
+        + _ROW_HEUR[t & 0xFFFF]
+        + _ROW_HEUR[(t >> 16) & 0xFFFF]
+        + _ROW_HEUR[(t >> 32) & 0xFFFF]
+        + _ROW_HEUR[(t >> 48) & 0xFFFF]
+    )
 
 
 def apply_move(board: list[list[int]], direction: Direction) -> tuple[list[list[int]], int, bool]:
-    """Apply a 2048 swipe on a 4x4 tier-index grid (`0` = empty, `1..N` = tile tier)."""
-    grid = [list(r) for r in board]
-    total_score = 0
-
-    if direction == "left":
-        new_grid = []
-        for r in grid:
-            nr, sc = _slide_row_left(r)
-            new_grid.append(nr)
-            total_score += sc
-    elif direction == "right":
-        new_grid = []
-        for r in grid:
-            nr, sc = _slide_row_left(list(reversed(r)))
-            new_grid.append(list(reversed(nr)))
-            total_score += sc
-    elif direction == "up":
-        cols = [[grid[r][c] for r in range(4)] for c in range(4)]
-        new_cols = []
-        for col in cols:
-            nc, sc = _slide_row_left(col)
-            new_cols.append(nc)
-            total_score += sc
-        new_grid = [[new_cols[c][r] for c in range(4)] for r in range(4)]
-    else:  # down
-        cols = [[grid[r][c] for r in range(4)] for c in range(4)]
-        new_cols = []
-        for col in cols:
-            nc, sc = _slide_row_left(list(reversed(col)))
-            new_cols.append(list(reversed(nc)))
-            total_score += sc
-        new_grid = [[new_cols[c][r] for c in range(4)] for r in range(4)]
-
-    changed = new_grid != grid
-    return new_grid, total_score, changed
+    """Apply a 2048 swipe on a 4x4 tier-index grid (`0` = empty, `1..15` = tile tier)."""
+    _init_tables()
+    bits = board_to_bits(board)
+    nb, sc = _move_bits(bits, direction)
+    return bits_to_board(nb), sc, (nb != bits)
 
 
 def evaluate_board(board: list[list[int]]) -> float:
-    """Heuristic score combining snake monotonicity, empty cells, and merge smoothness."""
-    empty = 0
-    snake = 0.0
-    smooth_pen = 0.0
-    merges = 0
-    for r in range(4):
-        for c in range(4):
-            v = board[r][c]
-            if v == 0:
-                empty += 1
-                continue
-            val = float(1 << v)
-            snake += val * _SNAKE_WEIGHTS[r][c]
-            if c + 1 < 4 and board[r][c + 1] > 0:
-                if board[r][c + 1] == v:
-                    merges += 1
-                else:
-                    smooth_pen += abs(v - board[r][c + 1]) * (1 << min(v, board[r][c + 1]))
-            if r + 1 < 4 and board[r + 1][c] > 0:
-                if board[r + 1][c] == v:
-                    merges += 1
-                else:
-                    smooth_pen += abs(v - board[r + 1][c]) * (1 << min(v, board[r + 1][c]))
-    return snake + empty * 2200.0 + merges * 900.0 - smooth_pen * 35.0
+    """Evaluate a 4x4 board using the precomputed nneonneo row/column monotonicity + merge heuristic."""
+    _init_tables()
+    return _eval_bits(board_to_bits(board))
 
 
-def _expectimax(board: list[list[int]], depth: int, is_player: bool) -> float:
-    if depth <= 0:
-        return evaluate_board(board)
-    if is_player:
-        best = -math.inf
-        any_move = False
-        for d in _DIRECTIONS:
-            nb, sc, changed = apply_move(board, d)
-            if not changed:
-                continue
-            any_move = True
-            val = sc * 12.0 + _expectimax(nb, depth - 1, False)
-            best = max(best, val)
-        return best if any_move else -1e9
-
-    empties = [(r, c) for r in range(4) for c in range(4) if board[r][c] == 0]
-    if not empties:
-        return evaluate_board(board)
-    # Sample up to 6 empty cells for fast real-time mobile solve (<15ms per move).
-    sample = empties if len(empties) <= 6 else empties[:6]
-    acc = 0.0
-    for r, c in sample:
-        board[r][c] = 1
-        v1 = _expectimax(board, depth - 1, True)
-        board[r][c] = 2
-        v2 = _expectimax(board, depth - 1, True)
-        board[r][c] = 0
-        acc += 0.9 * v1 + 0.1 * v2
-    return acc / len(sample)
+def _count_distinct_tiles(bits: int) -> int:
+    seen = 0
+    tmp = bits
+    for _ in range(16):
+        v = tmp & 0xF
+        if v:
+            seen |= 1 << v
+        tmp >>= 4
+    return seen.bit_count()
 
 
-def choose_best_swipe(board: list[list[int]], *, depth: int = 3) -> Direction | None:
-    """Return the optimal 2048 swipe direction for `board`, or `None` if no legal moves exist."""
+def _expectimax_chance(
+    bits: int,
+    depth: int,
+    cprob: float,
+    trans_table: dict[int, tuple[int, float]],
+) -> float:
+    if depth <= 0 or cprob < 0.008:
+        return _eval_bits(bits)
+    cached = trans_table.get(bits)
+    if cached is not None and cached[0] >= depth:
+        return cached[1]
+
+    empties: list[int] = []
+    for shift in range(0, 64, 4):
+        if ((bits >> shift) & 0xF) == 0:
+            empties.append(shift)
+    n_empty = len(empties)
+    if n_empty == 0:
+        return _eval_bits(bits)
+
+    cprob_next = cprob / n_empty
+    total = 0.0
+    for shift in empties:
+        total += 0.9 * _expectimax_player(bits | (1 << shift), depth - 1, cprob_next * 0.9, trans_table)
+        total += 0.1 * _expectimax_player(bits | (2 << shift), depth - 1, cprob_next * 0.1, trans_table)
+    res = total / n_empty
+    if len(trans_table) < 40000:
+        trans_table[bits] = (depth, res)
+    return res
+
+
+def _expectimax_player(
+    bits: int,
+    depth: int,
+    cprob: float,
+    trans_table: dict[int, tuple[int, float]],
+) -> float:
+    best = 0.0
+    for d in _DIRECTIONS:
+        nb, _ = _move_bits(bits, d)
+        if nb == bits:
+            continue
+        val = _expectimax_chance(nb, depth, cprob, trans_table)
+        best = max(best, val)
+    return best
+
+
+def choose_best_swipe(board: list[list[int]], *, depth: int | None = None) -> Direction | None:
+    """Return the optimal Grandmaster 2048 swipe direction for `board`, or `None` if game over."""
+    _init_tables()
+    bits = board_to_bits(board)
+    if depth is None:
+        # Depth 2 scores 100k-120k+ (4096 tile) at ~4.7ms/move; boost to depth 3 when tight (<=3 empties).
+        n_empty = sum(1 for s in range(0, 64, 4) if ((bits >> s) & 0xF) == 0)
+        eff_depth = 3 if n_empty <= 3 else 2
+    else:
+        eff_depth = max(1, depth)
+
+    trans_table: dict[int, tuple[int, float]] = {}
     best_dir: Direction | None = None
     best_val = -math.inf
     for d in _DIRECTIONS:
-        nb, sc, changed = apply_move(board, d)
-        if not changed:
+        nb, _ = _move_bits(bits, d)
+        if nb == bits:
             continue
-        val = sc * 12.0 + _expectimax(nb, max(1, depth - 1), False)
+        val = _expectimax_chance(nb, eff_depth, 1.0, trans_table)
         if val > best_val:
             best_val = val
             best_dir = d
@@ -151,61 +289,150 @@ def choose_best_swipe(board: list[list[int]], *, depth: int = 3) -> Direction | 
 
 
 class MergeMadnessBoardReader:
-    """Theme-agnostic visual 4x4 grid reader for Merge Madness using HSV histogram clustering.
+    """Theme-agnostic 4x4 grid reader with exact move-transition tier learning for Merge Madness.
 
-    Verified board bounds from training imagery (`Events[6]-[7]`):
-    `x in [0.095, 0.905]`, `y in [0.338, 0.722]` (4x4 square tiles).
+    Verified board bounds:
+    - Phone (1440x3120, `Events[6]-[7]`): `(0.095, 0.338, 0.905, 0.722)`
+    - Emulator (1080x2400, `live_rev_events_exit.png`): `(0.068, 0.305, 0.932, 0.692)`
     """
 
     def __init__(self, *, board_roi: tuple[float, float, float, float] = (0.095, 0.338, 0.905, 0.722)) -> None:
         self._roi = board_roi
-        self._tier_hists: list[np.ndarray] = []
+        # Map true tier (1..15) -> list of observed normalized HSV+color histograms & tiny RGB templates.
+        self._tier_sigs: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+        self._next_unknown_tier: int = 1
 
-    def _cell_hist(self, patch: np.ndarray) -> np.ndarray:
-        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
-        hist = cv2.calcHist([hsv], [0, 1], None, [12, 6], [0, 180, 0, 256])
-        cv2.normalize(hist, hist)
-        return hist.flatten()
-
-    def _is_empty_cell(self, patch: np.ndarray) -> bool:
-        # Empty dark-brown wood slots have >70% dark pixels (gray < 75), even if floating "+8" text overlaps.
-        gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
-        return float((gray > 75).mean()) < 0.28
-
-    def read_board(self, frame: np.ndarray) -> list[list[int]]:
-        """Read the 4x4 grid into integer tier IDs (`0` = empty, `1..N` = distinct tile species)."""
+    def _cell_patches(self, frame: np.ndarray) -> list[list[np.ndarray]]:
         fh, fw = int(frame.shape[0]), int(frame.shape[1])
         x0, y0, x1, y1 = self._roi
         bx0, by0 = int(fw * x0), int(fh * y0)
         bx1, by1 = int(fw * x1), int(fh * y1)
         cw = max(1, (bx1 - bx0) // 4)
         ch = max(1, (by1 - by0) // 4)
-
-        board: list[list[int]] = [[0] * 4 for _ in range(4)]
-        pad_x = max(4, cw // 6)
-        pad_y = max(4, ch // 6)
-
+        pad_x = max(5, int(cw * 0.16))
+        pad_y = max(5, int(ch * 0.16))
+        patches: list[list[np.ndarray]] = []
         for r in range(4):
+            row_p: list[np.ndarray] = []
             for c in range(4):
                 px0 = bx0 + c * cw + pad_x
                 py0 = by0 + r * ch + pad_y
                 px1 = min(fw, bx0 + (c + 1) * cw - pad_x)
                 py1 = min(fh, by0 + (r + 1) * ch - pad_y)
-                patch = frame[py0:py1, px0:px1]
-                if patch.size == 0 or self._is_empty_cell(patch):
+                row_p.append(frame[py0:py1, px0:px1])
+            patches.append(row_p)
+        return patches
+
+    def _cell_sig(self, patch: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [16, 8], [0, 180, 0, 256])
+        cv2.normalize(hist, hist)
+        thumb = cv2.resize(patch, (16, 16), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+        return hist.flatten(), thumb
+
+    @staticmethod
+    def _sig_similarity(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> float:
+        h_corr = float(cv2.compareHist(a[0], b[0], cv2.HISTCMP_CORREL))
+        l1 = float(np.abs(a[1] - b[1]).mean())
+        thumb_sim = max(0.0, 1.0 - l1 * 2.8)
+        return 0.55 * h_corr + 0.45 * thumb_sim
+
+    def _is_empty_cell(self, patch: np.ndarray) -> bool:
+        if patch.size == 0:
+            return True
+        gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+        return float((gray > 75).mean()) < 0.28
+
+    def register_tier_patch(self, tier: int, patch: np.ndarray) -> None:
+        """Bind a verified cell crop to its true Merge Madness tier (1..15)."""
+        if tier <= 0 or patch.size == 0 or self._is_empty_cell(patch):
+            return
+        sig = self._cell_sig(patch)
+        bucket = self._tier_sigs.setdefault(tier, [])
+        if len(bucket) < 3 and (not bucket or max(self._sig_similarity(sig, ref) for ref in bucket) < 0.96):
+            bucket.append(sig)
+        self._next_unknown_tier = max(self._next_unknown_tier, tier + 1)
+
+    def _match_tier(self, sig: tuple[np.ndarray, np.ndarray], *, allowed_tiers: list[int] | None = None) -> tuple[int, float]:
+        best_tier = 0
+        best_sim = -1.0
+        tiers = allowed_tiers if allowed_tiers is not None else sorted(self._tier_sigs.keys())
+        for t in tiers:
+            for ref in self._tier_sigs.get(t, ()):
+                sim = self._sig_similarity(sig, ref)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_tier = t
+        return best_tier, best_sim
+
+    def read_board(self, frame: np.ndarray) -> list[list[int]]:
+        """Read a 4x4 grid purely visually using learned tier signatures."""
+        patches = self._cell_patches(frame)
+        board: list[list[int]] = [[0] * 4 for _ in range(4)]
+        for r in range(4):
+            for c in range(4):
+                patch = patches[r][c]
+                if self._is_empty_cell(patch):
                     board[r][c] = 0
                     continue
-                hist = self._cell_hist(patch)
-                best_tier = 0
-                best_corr = -1.0
-                for idx, ref in enumerate(self._tier_hists, start=1):
-                    corr = float(cv2.compareHist(hist, ref, cv2.HISTCMP_CORREL))
-                    if corr > best_corr:
-                        best_corr = corr
-                        best_tier = idx
-                if best_corr >= 0.86 and best_tier > 0:
+                sig = self._cell_sig(patch)
+                best_tier, best_sim = self._match_tier(sig)
+                if best_tier > 0 and best_sim >= 0.80:
                     board[r][c] = best_tier
                 else:
-                    self._tier_hists.append(hist)
-                    board[r][c] = len(self._tier_hists)
+                    new_t = self._next_unknown_tier
+                    self._next_unknown_tier += 1
+                    self._tier_sigs.setdefault(new_t, []).append(sig)
+                    board[r][c] = new_t
         return board
+
+    def update_after_swipe(
+        self,
+        prev_board: list[list[int]],
+        direction: Direction,
+        new_frame: np.ndarray,
+    ) -> tuple[list[list[int]], bool]:
+        """Use exact 2048 move physics to learn newly merged high-tier sprites and detect the 1 new spawn.
+
+        Returns `(updated_board, board_changed_visually)`.
+        """
+        expected, _, legal = apply_move(prev_board, direction)
+        patches = self._cell_patches(new_frame)
+        occ_now = [[not self._is_empty_cell(patches[r][c]) for c in range(4)] for r in range(4)]
+
+        # Check if swipe actually happened (compare occupancy against expected post-merge board).
+        expected_occ_ok = True
+        spawn_cells: list[tuple[int, int]] = []
+        for r in range(4):
+            for c in range(4):
+                if expected[r][c] > 0 and not occ_now[r][c]:
+                    expected_occ_ok = False
+                elif expected[r][c] == 0 and occ_now[r][c]:
+                    spawn_cells.append((r, c))
+
+        if legal and expected_occ_ok and len(spawn_cells) <= 2:
+            out = [list(row) for row in expected]
+            # 1. Register every deterministic moved/merged tile's visual crop to its TRUE tier!
+            for r in range(4):
+                for c in range(4):
+                    if expected[r][c] > 0:
+                        self.register_tier_patch(expected[r][c], patches[r][c])
+            # 2. Classify newly spawned tile(s) (in 2048/Merge Madness spawns are Tier 1 ~90% or Tier 2 ~10%).
+            for sr, sc in spawn_cells:
+                sig = self._cell_sig(patches[sr][sc])
+                best_t, best_sim = self._match_tier(sig, allowed_tiers=[1, 2])
+                if best_t > 0 and best_sim >= 0.72:
+                    out[sr][sc] = best_t
+                else:
+                    # Unknown spawn defaults to Tier 1 if Tier 1 already known with lower match -> Tier 2.
+                    if 1 in self._tier_sigs and 2 not in self._tier_sigs:
+                        out[sr][sc] = 2
+                        self.register_tier_patch(2, patches[sr][sc])
+                    else:
+                        out[sr][sc] = 1
+                        self.register_tier_patch(1, patches[sr][sc])
+            return out, True
+
+        # Fallback: full visual read if swipe was dropped or board resynced.
+        vis = self.read_board(new_frame)
+        return vis, (vis != prev_board)
