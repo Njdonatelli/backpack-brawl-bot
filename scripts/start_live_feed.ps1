@@ -15,28 +15,21 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $OutLog = Join-Path $LogDir "live_feed_server.out.log"
 $ErrLog = Join-Path $LogDir "live_feed_server.err.log"
 
-# Stop any prior instance bound to create_live_feed_server.
+# Stop any prior instance running live_feed.
 Get-CimInstance Win32_Process |
-    Where-Object { $_.CommandLine -match "create_live_feed_server" } |
+    Where-Object { $_.CommandLine -match "create_live_feed_server|backpack_brawl_bot\.api\.live_feed" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 400
 
-$pyCode = "from backpack_brawl_bot.api import create_live_feed_server, get_lan_ip; " +
-    "srv = create_live_feed_server(host='$BindHost', port=$Port); " +
-    "lan = get_lan_ip(); " +
-    "print('LOCAL: http://127.0.0.1:$Port/live', flush=True); " +
-    "print(f'LAN:   http://{lan}:$Port/live', flush=True); " +
-    "srv.serve_forever()"
-
 $p = Start-Process -FilePath $Py `
-    -ArgumentList @("-c", $pyCode) `
+    -ArgumentList @("-m", "backpack_brawl_bot.api.live_feed", "--host", $BindHost, "--port", "$Port") `
     -WorkingDirectory $Repo `
     -WindowStyle Hidden `
     -RedirectStandardOutput $OutLog `
     -RedirectStandardError $ErrLog `
     -PassThru
 
-Start-Sleep -Milliseconds 900
+Start-Sleep -Milliseconds 1200
 $t0 = Get-Date
 $resp = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/live" -TimeoutSec 5
 $ms = [int]((Get-Date) - $t0).TotalMilliseconds
