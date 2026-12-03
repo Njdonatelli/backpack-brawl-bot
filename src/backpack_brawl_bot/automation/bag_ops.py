@@ -38,8 +38,10 @@ class BagOpsMixin:
         before_gold: int | None = None,
         min_w: int = 1,
         min_h: int = 1,
+        max_attempts: int = 4,
+        deadline_ts: float | None = None,
     ) -> tuple[bool, Any]:
-        """Drag a bag onto candidate locked cells matching its size and verify unlocked count increases."""
+        """Drag a bag onto up to `max_attempts` candidate locked cells and verify unlocked count increases."""
         before_cnt = sum(sum(r) for r in unlocked_mask)
         cands = _bag_candidate_targets(cal, unlocked_mask, min_w=min_w, min_h=min_h)
         if not cands:
@@ -48,9 +50,19 @@ class BagOpsMixin:
         can_rotate = min_w != min_h and hasattr(self._controller, "drag_and_rotate")
         tap_x, tap_y = _rotate_tap_xy(cal)
         rot_plan = (0, 1) if can_rotate else (0,)
+        attempts = 0
+        left_shop = False
+        last_left_frame: Any = None
         for dx, dy in cands:
-            dst_y = min(cal.resolution.height - 110, dy + dy_off)
             for rot_steps in rot_plan:
+                if attempts >= max_attempts:
+                    return False, (last_left_frame if left_shop else None)
+                if deadline_ts is not None and self._settle_delay_s > 0 and time.monotonic() >= deadline_ts - 4.0:
+                    return False, (last_left_frame if left_shop else None)
+                attempts += 1
+                eff_span_h = min_w if (rot_steps % 2 == 1) else min_h
+                eff_dy_off = _drag_offset_y(cal, eff_span_h) if rot_steps > 0 else dy_off
+                dst_y = min(cal.resolution.height - 110, dy + eff_dy_off)
                 if rot_steps > 0:
                     self._controller.drag_and_rotate(
                         cur_sx,
@@ -72,12 +84,12 @@ class BagOpsMixin:
                 if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
                     return True, frame
                 # Only switch pickup to Storage if the bag left the shop (gold dropped) or came from Storage.
-                left_shop = False
-                if before_gold is not None and hasattr(self._recognizer, "parse_hud_int"):
+                if not left_shop and before_gold is not None and hasattr(self._recognizer, "parse_hud_int"):
                     after_gold = self._recognizer.parse_hud_int(frame, "gold")
                     if after_gold is not None and after_gold < before_gold:
                         left_shop = True
                 if left_shop:
+                    last_left_frame = frame
                     blobs = _find_storage_item_blobs(frame, cal)
                     bag_blob = next((b for b in blobs if b["is_likely_bag"]), None)
                     if bag_blob is not None:
@@ -85,7 +97,7 @@ class BagOpsMixin:
                     else:
                         cur_sx = int(cal.resolution.width * 0.50)
                         cur_sy = int(cal.resolution.height * 2220 / 2400)
-        return False, None
+        return False, (last_left_frame if left_shop else None)
 
     def _find_fitting_targets_for_item(
         self,

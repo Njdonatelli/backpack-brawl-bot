@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.33] - 2026-12-03
+
+### Fixed
+- **Bag Placement Timeout Eliminated (`automation/bag_ops.py`, `actions.py`):** Capped `_try_place_bag` to `max_attempts=4` with `deadline_ts` guard (fixing 15–29s shop stalls on `Leather Belt` / `Bolstering Bag` that caused 3 of 4 rich 0-buy turns in `v0.9.32`), recomputed rotated `dy_off`, and returned the updated frame when a bag leaves the shop into Storage so gold & rescue stay synced.
+- **Late-Game Carry Weapon Carve Unblocked (`automation/shop_ops.py`, `actions.py`):** Allowed plain common `Dagger` (R8+) and starter `Broadsword` (R9+, when `>=2` stamina weapons exist) past the weapon carve guard so Ronan can carve pockets for `+75..+122` carry weapons (`Bloodletter`, `Jagged Blade`, `Fanged Axe`) instead of fighting R12 with 4 tiny daggers; capped carve tooltip scans to `4–5` cells to prevent 24s shop stalls.
+
 ## [0.9.32] - 2026-12-02
 
 ### Fixed

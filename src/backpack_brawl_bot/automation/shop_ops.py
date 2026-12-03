@@ -325,7 +325,20 @@ class ShopOpsMixin:
             if policy.is_protected_board(low_name):
                 continue
             # Never sell any real weapon (nor the last starter weapon!) during visual room carving.
+            # Exception: on Round 8+, plain common "dagger" clutter (not upgraded Vampiric/Poison daggers)
+            # and starter "broadsword" (when >=2 stamina weapons exist) may be carved to seat a high-tier carry weapon.
             is_disposable_starter_wpn = policy.is_disposable_starter_weapon(low_name)
+            is_disposable_plain_dagger = (
+                round_num >= 8
+                and low_name.strip() == "dagger"
+                and tip.rarity.lower() in ("common", "unknown", "")
+            )
+            is_disposable_broadsword = (
+                round_num >= 9
+                and low_name.strip() == "broadsword"
+                and self._tracker is not None
+                and self._tracker.stamina_weapon_count(self._catalog) >= 2
+            )
             # Never sell Ronan's last stamina weapon even if partial tooltip OCR missed category=="weapon"!
             if (
                 is_disposable_starter_wpn
@@ -333,11 +346,15 @@ class ShopOpsMixin:
                 and self._tracker.stamina_weapon_count(self._catalog) <= 1
             ):
                 continue
-            if tip.category == "weapon" and not is_disposable_starter_wpn:
+            if tip.category == "weapon" and not (
+                is_disposable_starter_wpn or is_disposable_plain_dagger or is_disposable_broadsword
+            ):
                 continue
 
             is_known_junk = (
                 policy.is_junk_board(low_name)
+                or is_disposable_plain_dagger
+                or is_disposable_broadsword
                 or (
                     round_num >= 7
                     and offer_rarity in ("rare", "epic", "legendary", "mythic")

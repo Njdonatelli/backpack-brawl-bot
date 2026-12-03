@@ -1531,7 +1531,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         ),
                                         empty_cells=empty_cells,
                                         already_scanned=scanned_board_cells,
-                                        max_inspect=(8 if (gold >= 20 or _sc >= 40.0) else 5),
+                                        max_inspect=(4 if (turn_deadline - time.monotonic()) < 18.0 else 5),
                                     )
                                     if not sold_vis:
                                         break
@@ -1664,6 +1664,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             before_gold=gold,
                             min_w=bm_w,
                             min_h=bm_h,
+                            max_attempts=4,
+                            deadline_ts=turn_deadline,
                         )
                     elif fit_targets is not None and not fit_targets:
                         # High-priority carry weapon (e.g. Bloodletter, Fanged Axe, Jagged Blade, Tournament Lance):
