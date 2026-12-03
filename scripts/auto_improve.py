@@ -110,26 +110,27 @@ def _run_gated_sweep(
     hero: str,
     rank: str,
     n_matches: int,
+    workers: int | None = None,
 ) -> dict[str, Any]:
     """Run offline strategy sweep to a temp file and promote only if win rate does not regress."""
     strat_path = repo_root / "data" / "optimized_strategies.json"
     with tempfile.TemporaryDirectory() as tmp:
         cand_path = Path(tmp) / "candidate_strategies.json"
-        _run_step(
-            [
-                sys.executable,
-                str(repo_root / "scripts" / "run_offline_sweep.py"),
-                "--heroes",
-                hero,
-                "--ranks",
-                rank,
-                "--n-matches",
-                str(n_matches),
-                "--output",
-                str(cand_path),
-            ],
-            cwd=repo_root,
-        )
+        cmd = [
+            sys.executable,
+            str(repo_root / "scripts" / "run_offline_sweep.py"),
+            "--heroes",
+            hero,
+            "--ranks",
+            rank,
+            "--n-matches",
+            str(n_matches),
+            "--output",
+            str(cand_path),
+        ]
+        if workers:
+            cmd += ["--workers", str(workers)]
+        _run_step(cmd, cwd=repo_root)
         promote, prev_wr, cand_wr = should_promote_strategy(
             strat_path, cand_path, hero=hero, rank=rank
         )
@@ -146,6 +147,7 @@ def run_pipeline(
     n_matches: int = 24,
     dry_run: bool = False,
     skip_sweep: bool = False,
+    workers: int | None = None,
 ) -> dict[str, Any]:
     """Execute the closed-loop calibration pipeline and return the trend digest."""
     py = sys.executable
@@ -204,7 +206,7 @@ def run_pipeline(
     # 3. Regression-gated offline strategy sweep.
     if not skip_sweep:
         digest["strategy_gate"] = _run_gated_sweep(
-            repo_root, hero=hero, rank=rank, n_matches=n_matches
+            repo_root, hero=hero, rank=rank, n_matches=n_matches, workers=workers
         )
 
     # ponytail: flat JSON artifact instead of a DB — upgrade path: SQLite if >1k runs need querying.
@@ -220,6 +222,7 @@ def main() -> None:
     parser.add_argument("--n-matches", type=int, default=24)
     parser.add_argument("--dry-run", action="store_true", help="Compute trend digest without writing data/.")
     parser.add_argument("--skip-sweep", action="store_true", help="Skip offline strategy sweep.")
+    parser.add_argument("--workers", type=int, default=None, help="Sweep worker processes (default: all cores).")
     args = parser.parse_args()
 
     digest = run_pipeline(
@@ -228,6 +231,7 @@ def main() -> None:
         n_matches=args.n_matches,
         dry_run=args.dry_run,
         skip_sweep=args.skip_sweep,
+        workers=args.workers,
     )
     print(json.dumps(digest, indent=2))
 
