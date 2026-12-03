@@ -1220,7 +1220,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             for cid, cnt in self._match_buy_counts.items()
                             if (
                                 (ci := self._catalog.items.get(cid)) is not None
-                                and ci.category == "weapon"
+                                and "weapon" in ci.tags
                                 and ci.stamina_cost > 0
                                 and cid not in ("wooden_sword", "training_blade", "wooden_club")
                             )

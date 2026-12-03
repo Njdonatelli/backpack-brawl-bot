@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.40] - 2026-12-03
+
+### Fixed
+- **Hotfix `ItemDef` Weapon Tag Check (`automation/actions.py`):** Fixed `ci.category == "weapon"` -> `"weapon" in ci.tags` in the `v0.9.39` non-starter stamina-weapon floor (`AttributeError` on first shop turn).
+
 ## [0.9.39] - 2026-12-03
 
 ### Fixed
