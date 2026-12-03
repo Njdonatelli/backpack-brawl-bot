@@ -494,9 +494,13 @@ def score_ronan_offer(
         )
     ):
         stam_boost = (
-            24.0
-            if (weapons_count >= 2 and sustain_count < 2)
-            else (16.0 if (weapons_count >= 1 and sustain_count == 0) else 10.0)
+            30.0
+            if (sustain_count == 0 and (weapons_count >= 2 or round_num >= 4))
+            else (
+                24.0
+                if (weapons_count >= 2 and sustain_count < 2)
+                else (16.0 if (weapons_count >= 1 and sustain_count == 0) else 10.0)
+            )
         )
         score += stam_boost
         reasons.append(f"stamina_sustain(+{stam_boost:.0f})")
@@ -553,7 +557,12 @@ def score_ronan_offer(
             and weapons_count >= 2
             and sustain_count < 2
             and cpath_delta < 15.0
-            and not (is_carry_weapon and has_starter_wpn and weapons_count <= 2)
+            and not (
+                is_carry_weapon
+                and has_starter_wpn
+                and weapons_count <= 2
+                and (sustain_count >= 1 or round_num <= 5)
+            )
         ):
             return -14.0, f"{label} ({cost}g): stamina_overdraft({stam_reason})"
 

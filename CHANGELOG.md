@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.39] - 2026-12-03
+
+### Fixed
+- **Stamina Starvation & Dagger Flood (`solver/hero_policy.py`, `solver/ronan_strategy.py`, `automation/actions.py`):** Added permanent cap `"dagger": 2` to prevent 5-dagger boards (`OoS 21` in M1 R13), floored `weapons_count` with permanent non-starter stamina weapon buys this match (`eff_weapons_r`) so tracker drift can never stack 3 heavy stamina weapons with `0` Bananas (`OoS 14` in M2 R10), boosted `Banana`/stamina sustain to `+30` when `sustain_count == 0` (`R4+` or `>=2` weapons), and gated starter-weapon overdraft exception on `sustain_count >= 1 or round_num <= 5`.
+
 ## [0.9.38] - 2026-12-03
 
 ### Fixed

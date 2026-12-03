@@ -1213,6 +1213,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             )
                         ):
                             continue
+                        # Floor weapon count with permanent carry-weapon buys this match so tracker drift
+                        # can never undercount weapons_count down to 0 and over-stack 3+ stamina weapons (OoS 14-21!).
+                        _carry_buy_cnt = sum(
+                            cnt
+                            for cid, cnt in self._match_buy_counts.items()
+                            if (
+                                (ci := self._catalog.items.get(cid)) is not None
+                                and ci.category == "weapon"
+                                and ci.stamina_cost > 0
+                                and cid not in ("wooden_sword", "training_blade", "wooden_club")
+                            )
+                        )
+                        eff_weapons_r = max(weapons_bought, _carry_buy_cnt)
                         sc, reason = score_ronan_offer(
                             tooltip=tip,
                             item_id=chk_res_s,
@@ -1220,7 +1233,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             on_sale=o.on_sale,
                             round_num=round_num,
                             unlocked_cells=unlocked_cnt,
-                            weapons_count=weapons_bought,
+                            weapons_count=eff_weapons_r,
                             empty_cells=len(empty_cells),
                             board_item_ids=board_ids_ctx if self._tracker is not None else None,
                             catalog=self._catalog,

@@ -537,6 +537,7 @@ _RONAN_ITEM_CAPS: dict[str, int] = {
     "poison_apple": 1,
     "travelers_hat": 1,
     "lucky_clover": 2,
+    "dagger": 2,
 }
 
 _RONAN_PERMANENT_CAPS: frozenset[str] = frozenset(
@@ -562,6 +563,7 @@ _RONAN_PERMANENT_CAPS: frozenset[str] = frozenset(
         "lucky_clover",
         "wooden_buckler",
         "cactus",
+        "dagger",
     }
 )
 
