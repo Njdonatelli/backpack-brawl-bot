@@ -431,12 +431,22 @@ _RONAN_JUNK_BOARD: tuple[str, ...] = (
     "stinkbug",
     "wild rose",
     "witd rose",
+    "ore",
+    "wing",
+    "winged",
+    "pebble",
+    "lava rock",
 )
 
 _RONAN_JUNK_STORAGE: tuple[str, ...] = (
     "rock",
+    "lava rock",
+    "ore",
     "pebble",
     "coal",
+    "feather",
+    "wing",
+    "winged",
     "snowball",
     "boulder",
     "coconut",

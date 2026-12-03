@@ -577,6 +577,20 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 meta={"gold": init_gold, "unlocked_cells": unlk_now, "weapons": weapons_bought},
             )
 
+        # Pre-rescue Storage junk purge (R4+ when >=3 blobs sit in Storage): sell relic-spawned
+        # Rocks/Coal/Ore/Feathers/Cacti for gold BEFORE rescuing Storage onto empty 2x2 shield pockets!
+        storage_sells = 0
+        if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 4 and last_frame is not None:
+            pre_st_blobs = _find_storage_item_blobs(last_frame, cal)
+            if len(pre_st_blobs) >= 3:
+                pre_sell_dl = min(turn_deadline, time.monotonic() + 4.5)
+                last_frame, current_state, pre_sells = self._sell_storage_sweep(
+                    last_frame, current_state, cal, executed_ops, deadline_ts=pre_sell_dl
+                )
+                storage_sells += pre_sells
+                sells += pre_sells
+                last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
+
         # Rescue items and bags sitting in Storage before shopping (capped at 9s to preserve reroll budget).
         pre_rescue_dl = (
             min(turn_deadline, time.monotonic() + 9.0) if self._settle_delay_s > 0 else None
@@ -588,7 +602,6 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
 
         # Sell leftover Storage clutter when Storage is crowded (>= 5 blobs) OR when a late board
         # is nearly full (<= 2 empty cells) with >= 3 stranded Storage blobs, capped at 4.5s.
-        storage_sells = 0
         if self._settle_delay_s > 0 and (current_state.round_num or 1) >= 2 and last_frame is not None:
             rem_storage_blobs = _find_storage_item_blobs(last_frame, cal)
             init_occ = (
@@ -601,24 +614,25 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 len(rem_storage_blobs) >= 3 and len(init_empty) <= 2
             ):
                 sell_st_dl = min(turn_deadline, time.monotonic() + 4.5)
-                last_frame, current_state, storage_sells = self._sell_storage_sweep(
+                last_frame, current_state, post_sells = self._sell_storage_sweep(
                     last_frame, current_state, cal, executed_ops, deadline_ts=sell_st_dl
                 )
-                sells += storage_sells
+                storage_sells += post_sells
+                sells += post_sells
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
-            # Proactive late-game board declutter: when entering R9+ rich (>= 25g) without an open
-            # 2x2 pocket (even if 4 scattered 1x1 holes exist surrounded by Rocks/Cheese/Cacti!),
-            # evict up to 2 junk/common items BEFORE shopping so 2x2 Armor / 1x3 Carry Weapons land!
+            # Proactive board declutter (R6+ with >= 8g) whenever no 2x2 pocket is open:
+            # evict up to 2–3 relic-spawned Rocks/Coal/Ore/Feathers/Cacti BEFORE shopping
+            # so 2x2 Shields (Buckler/Spiked Shield/Knight's Aegis) & Carry Weapons land cleanly!
             cur_round_pre = current_state.round_num or 1
             if (
-                cur_round_pre >= 9
-                and init_gold >= 20
+                cur_round_pre >= 6
+                and init_gold >= 8
                 and (len(init_empty) <= 5 or not _has_contiguous_pocket(init_empty, 2, 2))
                 and time.monotonic() < turn_deadline - 16.0
             ):
                 purge_dl = min(turn_deadline - 14.0, time.monotonic() + 8.5)
-                for _purge_i in range(2):
+                for _purge_i in range(3 if cur_round_pre >= 9 else 2):
                     if time.monotonic() >= purge_dl or _has_contiguous_pocket(init_empty, 2, 2):
                         break
                     sold_p, last_frame = self._sell_untracked_weak_board_cell(

@@ -393,7 +393,6 @@ class ShopOpsMixin:
                     and any(
                         w in low_name
                         for w in (
-                            "wooden buckler",
                             "lucky clover",
                             "quiver",
                             "leather boots",

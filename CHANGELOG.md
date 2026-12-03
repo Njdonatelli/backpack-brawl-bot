@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.38] - 2026-12-03
+
+### Fixed
+- **Pre-Rescue Storage Junk Purge & R6+ 2×2 Shield Pocket Declutter (`automation/actions.py`, `solver/hero_policy.py`, `automation/shop_ops.py`):** Added R4+ pre-rescue Storage junk selling (`len(blobs) >= 3`) so relic-spawned `Rock`/`Ore`/`Coal`/`Feather`/`Cactus` clutter is converted to gold BEFORE `_rescue_storage_sweep` drags it onto empty board cells; expanded proactive pre-shop 2×2 pocket declutter from `R9+/20g` down to `R6+/8g` (evicting up to 3 junk items on R9+); added `ore`/`wing`/`winged`/`pebble`/`lava rock` to junk lists and protected `wooden buckler` from R10+ clutter carving to fix `64%` zero-block losses (`ronan_m2_r15_end_board.jpg`).
+
 ## [0.9.37] - 2026-12-03
 
 ### Fixed
