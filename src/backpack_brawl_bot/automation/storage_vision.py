@@ -46,13 +46,17 @@ def _find_storage_item_blobs(
     pill_x0, pill_x1 = int(fw * 0.36), int(fw * 0.64)
 
     if obb_blobs:
-        # Hybrid OBB + HSV augmentation: append any HSV item blob not already covered by an OBB box
-        # so long/crowded items missed by OBB (e.g. 4x1 Tournament Lance at bottom edge) stay visible!
+        # Hybrid OBB + HSV augmentation: run HSV bag detection FIRST so uncovered Storage bags
+        # (e.g. Bolstering Bag / Fanny Pack) are tagged is_likely_bag=True and NEVER dragged onto
+        # board items as non-bag items (which unseats 4-9 board items into Storage!).
+        hsv_bags, hsv_bag_boxes = _detect_hsv_storage_bags(
+            h_ch, s_ch, v_ch, y0=y0, cell_h=cell_h, pill_y1=pill_y1, pill_x0=pill_x0, pill_x1=pill_x1
+        )
         obb_bag_boxes = [
             (int(b["bx"]), int(b["by"]), int(b["bx"] + b["w"]), int(b["by"] + b["h"]))
             for b in obb_blobs
             if b.get("is_likely_bag")
-        ]
+        ] + list(hsv_bag_boxes)
         hsv_items = _detect_hsv_storage_items(
             h_ch,
             s_ch,
@@ -69,12 +73,12 @@ def _find_storage_item_blobs(
         )
         pad = max(10, int(14 * fw / 1080))
         merged = list(obb_blobs)
-        for hb in hsv_items:
+        for hb in (*hsv_bags, *hsv_items):
             hx, hy = int(hb["x"]), int(hb["y"])
             covered = any(
                 (int(ob["bx"]) - pad) <= hx <= (int(ob["bx"]) + int(ob["w"]) + pad)
                 and (int(ob["by"]) - pad) <= hy <= (int(ob["by"]) + int(ob["h"]) + pad)
-                for ob in obb_blobs
+                for ob in merged
             )
             if not covered:
                 merged.append(hb)

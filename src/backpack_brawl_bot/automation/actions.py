@@ -2247,15 +2247,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             if self._tracker is not None and applied_any:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
 
-        # Final storage sweep before Fight! — always run whenever shopping changed the board OR
-        # Storage still has bags/items with open board space.
+        # Final storage sweep before Fight! — on live runs, ONLY run when Storage actually contains blobs!
         pre_final_blobs = (
             _find_storage_item_blobs(last_frame, cal)
             if last_frame is not None and self._settle_delay_s > 0
             else []
         )
-        if buys > 0 or sells > 0 or repacked_any or bool(pre_final_blobs) or self._settle_delay_s <= 0:
-            rescue_budget_s = 24.0 if len(pre_final_blobs) >= 2 else 16.0
+        if bool(pre_final_blobs) or self._settle_delay_s <= 0:
+            rescue_budget_s = 22.0 if len(pre_final_blobs) >= 2 else 14.0
             post_rescue_dl = time.monotonic() + rescue_budget_s if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl

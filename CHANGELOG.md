@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.41] - 2026-12-03
+
+### Fixed
+- **Bag-Safe Hybrid HSV Storage Vision (`automation/storage_vision.py`):** Run `_detect_hsv_storage_bags` BEFORE `_detect_hsv_storage_items` during hybrid OBB+HSV augmentation so OBB-missed Storage bags (e.g. `Bolstering Bag` on M1 R16) are tagged `is_likely_bag=True` and never dragged onto occupied board items as non-bag items (preventing `-96g` board unseating).
+- **Phase 2b CP-SAT Repack Cascade Guard (`automation/storage_ops.py`, `actions.py`):** Capped Phase 2b to `2` rounds, aborted immediately if any CP-SAT slide drops occupied cells (`occ_after < occ_pre - 1`) to stop cascading 4–9 item Storage dumps (`T11`, `T16`, `T32`), and skipped final `_rescue_storage_sweep` on live turns when Storage is already empty.
+
 ## [0.9.40] - 2026-12-03
 
 ### Fixed

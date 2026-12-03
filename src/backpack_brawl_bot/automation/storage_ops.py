@@ -286,12 +286,13 @@ class StorageOpsMixin:
             and hasattr(self._recognizer, "detect_occupied_cells")
         ):
             skipped_repack: list[tuple[int, int]] = []
-            for _repack_round in range(4):
+            for _repack_round in range(2):
                 if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.5:
                     break
                 occ_now = self._recognizer.detect_occupied_cells(
                     last_frame, current_state.grid.unlocked_mask
                 )
+                occ_pre_repack = len(occ_now)
                 empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
                 blobs_now = _find_storage_item_blobs(last_frame, cal)
                 repack_cands = [
@@ -324,6 +325,13 @@ class StorageOpsMixin:
                     deadline_ts=deadline_ts,
                     allow_zero_moves=True,
                 )
+                occ_after_repack = len(
+                    self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                )
+                if occ_after_repack < occ_pre_repack - 1:
+                    # Guard: a CP-SAT slide unseated a board item into Storage — abort Phase 2b immediately
+                    # to prevent a cascading multi-item board dump!
+                    break
                 if not ok_repack or tgt_xy is None:
                     skipped_repack.append((sx_r, sy_r))
                     continue
