@@ -96,9 +96,30 @@ def test_live_feed_post_feedback_roundtrip(tmp_path: Path) -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=5) as resp:
             html = resp.read().decode()
         assert 'id="teach-btn"' in html and "/api/feedback" in html
+        assert 'media="print"' in html
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_read_tail_thoughts_seeks_large_file(tmp_path: Path) -> None:
+    from backpack_brawl_bot.automation.thought_feed import read_tail_thoughts
+
+    p = tmp_path / "big_thoughts.jsonl"
+    # >128 KB so binary EOF windowing triggers and expands accurately when filtered.
+    lines = [
+        json.dumps({"seq": i, "tag": "BUY" if i % 50 == 0 else "SKIP", "msg": f"row {i} " + ("x" * 160)})
+        for i in range(1000)
+    ]
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    tail, offset = read_tail_thoughts(p, limit=15)
+    assert offset == p.stat().st_size
+    assert [e["seq"] for e in tail] == list(range(985, 1000))
+
+    filtered, offset_f = read_tail_thoughts(p, limit=10, allowed_tags={"BUY"})
+    assert offset_f == p.stat().st_size
+    assert [e["seq"] for e in filtered] == [i for i in range(500, 1000, 50)]
 
 
 def test_capture_settled_end_board_peeks_and_restores(tmp_path: Path) -> None:

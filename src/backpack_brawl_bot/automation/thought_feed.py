@@ -336,12 +336,25 @@ def read_tail_thoughts(
     limit: int = 60,
     allowed_tags: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Read up to the last `limit` normalized thought events and return `(events, end_offset)`."""
+    """Read up to the last `limit` normalized thought events and return `(events, end_offset)`.
+
+    Seeks near EOF in binary mode so multi-MB `live_thoughts.jsonl` files load in O(limit) time,
+    expanding the window only if filtering leaves fewer than `limit` events.
+    """
     if not path.exists():
         return [], 0
-    events: list[dict[str, Any]] = []
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
+    file_size = path.stat().st_size
+    if file_size == 0:
+        return [], 0
+
+    def _parse_chunk(raw_bytes: bytes, *, drop_first_partial: bool) -> list[dict[str, Any]]:
+        if drop_first_partial:
+            nl = raw_bytes.find(b"\n")
+            if nl == -1:
+                return []
+            raw_bytes = raw_bytes[nl + 1 :]
+        out: list[dict[str, Any]] = []
+        for raw in raw_bytes.decode("utf-8", errors="replace").splitlines():
             ev = parse_feed_line(raw)
             if ev is None:
                 continue
@@ -349,17 +362,29 @@ def read_tail_thoughts(
                 continue
             # Collapse repeated identical BATTLE poll rows in legacy run_*.jsonl logs.
             if (
-                events
+                out
                 and ev.get("tag") == "BATTLE"
-                and events[-1].get("tag") == "BATTLE"
-                and ev.get("msg") == events[-1].get("msg")
+                and out[-1].get("tag") == "BATTLE"
+                and ev.get("msg") == out[-1].get("msg")
             ):
                 continue
-            events.append(ev)
-        end_offset = fh.tell()
+            out.append(ev)
+        return out
+
+    window = file_size if limit <= 0 else min(file_size, max(65_536, limit * 1024))
+    with path.open("rb") as fh:
+        while True:
+            start = max(0, file_size - window)
+            fh.seek(start)
+            chunk = fh.read(file_size - start)
+            events = _parse_chunk(chunk, drop_first_partial=(start > 0))
+            if start == 0 or (limit > 0 and len(events) >= limit):
+                break
+            window = min(file_size, window * 4)
+
     if limit > 0 and len(events) > limit:
         events = events[-limit:]
-    return events, end_offset
+    return events, file_size
 
 
 def format_thought_line(ev: dict[str, Any], *, ansi: bool = True) -> str:

@@ -122,7 +122,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v3";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v4";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -140,20 +140,28 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (url.pathname.startsWith("/events") || url.pathname.startsWith("/api/")) {
+  if (event.request.method !== "GET") {
     return;
   }
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/events") || url.pathname.startsWith("/api/")) {
+    return;
+  }
+  // Stale-while-revalidate: paint cached shell instantly even on flaky Wi-Fi, refresh in background.
   event.respondWith(
-    fetch(event.request)
-      .then((resp) => {
-        if (resp && resp.status === 200 && event.request.method === "GET") {
-          const copy = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return resp;
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(event.request).then((cached) => {
+        const net = fetch(event.request)
+          .then((resp) => {
+            if (resp && resp.status === 200) {
+              cache.put(event.request, resp.clone());
+            }
+            return resp;
+          })
+          .catch(() => cached);
+        return cached || net;
       })
-      .catch(() => caches.match(event.request))
+    )
   );
 });
 """
@@ -174,7 +182,8 @@ LIVE_FEED_HTML = """<!doctype html>
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap"></noscript>
 <style>
 :root{
   --gb-shell:#C8C6BC;
@@ -657,6 +666,9 @@ def create_live_feed_server(
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache_control)
+            # Release non-SSE sockets immediately so HTTP/1.1 keep-alive threads never stall Chrome.
+            self.send_header("Connection", "close")
+            self.close_connection = True
             if extra_headers:
                 for k, v in extra_headers.items():
                     self.send_header(k, v)
@@ -878,4 +890,6 @@ def create_live_feed_server(
                 b'{"error":"not_found"}',
             )
 
-    return ThreadingHTTPServer((host, port), LiveFeedHandler)
+    srv = ThreadingHTTPServer((host, port), LiveFeedHandler)
+    srv.daemon_threads = True
+    return srv
