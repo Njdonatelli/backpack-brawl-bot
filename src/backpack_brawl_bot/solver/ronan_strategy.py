@@ -519,17 +519,32 @@ def score_ronan_offer(
         score += 18.0
         reasons.append("late_carry_weapon(+18)")
 
+    shield_count = (
+        sum(
+            1
+            for bid in board_item_ids
+            if any(sk in bid.lower() for sk in ("shield", "buckler", "aegis", "unbreakable"))
+        )
+        if board_item_ids is not None
+        else 0
+    )
     if round_num >= 2 and not is_off_class and is_shield_item:
-        has_shield_already = bool(
+        completes_unbreakable = bool(
             board_item_ids
-            and any(
-                any(sk in bid.lower() for sk in ("shield", "buckler", "aegis", "unbreakable"))
-                for bid in board_item_ids
+            and (
+                ("knight's aegis" in low and any("defender" in b.lower() for b in board_item_ids))
+                or ("defender's shield" in low and any("aegis" in b.lower() for b in board_item_ids))
             )
         )
-        sh_bonus = 26.0 if not has_shield_already else 14.0
-        score += sh_bonus
-        reasons.append(f"ronan_shield(+{sh_bonus:.0f})")
+        if shield_count == 0:
+            score += 26.0
+            reasons.append("ronan_shield(+26)")
+        elif shield_count == 1 or "unbreakable" in low or completes_unbreakable:
+            score += 14.0
+            reasons.append("ronan_shield(+14)")
+        else:
+            # Hard-cap at 2 Shields so 3-4 huge 2x2 Shields never starve Ronan's carry weapon space.
+            return -12.0, f"{label} ({cost}g): enough_shields(-12)"
     elif (
         round_num >= 3
         and not is_off_class
@@ -708,6 +723,19 @@ def score_ronan_offer(
                 score += cpath.score_delta
                 reasons.append(cpath.reason)
 
+    # Weapon-first discipline: when starved for weapons (<2 stamina weapons at R4+), suppress
+    # non-essential accessories/extra armor/2nd shields so gold & board pockets stay open for carry weapons.
+    is_essential_non_weapon = (
+        is_bag
+        or category == "weapon"
+        or (is_shield_item and shield_count == 0)
+        or (sustain_count == 0 and "banana" in low)
+        or any(fk in low for fk in ("iron bar", "steel bar", "whetstone", "knight's sigil"))
+    )
+    if round_num >= 4 and weapons_count < 2 and not is_essential_non_weapon:
+        score -= 14.0
+        reasons.append("need_weapons_first(-14)")
+
     if (
         gold >= 20
         and round_num >= 8
@@ -716,6 +744,7 @@ def score_ronan_offer(
         and not is_junk
         and empty_cells >= 2
         and rarity in ("rare", "epic", "legendary", "mythic")
+        and (weapons_count >= 2 or category == "weapon" or (is_shield_item and shield_count == 0))
     ):
         score += 6.0
         reasons.append("rich_spend_upgrade(+6)")

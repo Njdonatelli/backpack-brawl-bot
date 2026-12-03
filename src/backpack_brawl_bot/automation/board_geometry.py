@@ -57,6 +57,8 @@ _LIVE_FOOTPRINT_OVERRIDES: dict[str, tuple[int, int]] = {
     "fine_sword": (1, 3),
     "knight_s_razor": (1, 3),
     "wing_clipper": (2, 1),
+    "woodsman_s_axe": (2, 2),
+    "woodsmans_axe": (2, 2),
     "champion_s_ripper": (1, 4),
     "platemail": (2, 3),
     "plate_armor": (2, 3),

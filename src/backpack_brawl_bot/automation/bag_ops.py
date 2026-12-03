@@ -394,6 +394,18 @@ class BagOpsMixin:
                 norm_cands.append((xy, 0))
         if not norm_cands:
             return False, None, None
+        # If CP-SAT/pocket search gave a single target for a non-square item (e.g. 1x4 Tournament Lance
+        # or 1x3 Jagged Blade), also queue the perpendicular orientation (rot ^ 90°) as retry #2 in case
+        # the shop sprite's default orientation differs by 90° from catalog geometry.
+        if (
+            len(norm_cands) == 1
+            and item_def is not None
+            and item_def.cells
+            and len({c.col for c in item_def.cells}) != len({c.row for c in item_def.cells})
+        ):
+            xy0, rot0 = norm_cands[0]
+            alt_rot: Rotation = (((rot0 // 90 + 1) % 2) * 90)  # type: ignore[assignment]
+            norm_cands.append((xy0, alt_rot))
         before_occ_set: set[Coord] = (
             self._recognizer.detect_occupied_cells(before_frame, unlocked_mask)
             if before_frame is not None and hasattr(self._recognizer, "detect_occupied_cells")

@@ -1048,3 +1048,31 @@ def test_ronan_dagger_never_hits_stamina_cap_and_rare_carry_swaps_over_starters(
         board_item_ids=["wooden_sword", "fanged_axe", "banana", "leather_boots"], gold=16,
     )
     assert sc_jb >= 40.0 and "stamina_cap" not in r_jb
+
+
+def test_ronan_weapon_first_discipline_and_two_shield_cap() -> None:
+    from backpack_brawl_bot.solver.ronan_strategy import score_ronan_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    cloak = ItemTooltip(
+        name="Ethereal Cloak", category="armor", rarity="legendary", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    sc_cloak_starved, r_cloak = score_ronan_offer(
+        cloak, "ethereal_cloak", cost=13, on_sale=False, round_num=12,
+        unlocked_cells=45, weapons_count=1, empty_cells=4,
+        board_item_ids=["spiked_shield", "banana", "wooden_sword"], gold=29,
+    )
+    assert "need_weapons_first" in r_cloak
+    assert sc_cloak_starved < 10.0
+
+    # 3rd Shield when already holding 2 shields must be penalized with enough_shields(-12)
+    buckler = ItemTooltip(
+        name="Spiked Shield", category="armor", rarity="rare", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_3rd_sh, r_3rd_sh = score_ronan_offer(
+        buckler, "spiked_shield", cost=7, on_sale=False, round_num=10,
+        unlocked_cells=42, weapons_count=2, empty_cells=4,
+        board_item_ids=["spiked_shield", "knight_s_aegis", "fanged_axe", "jagged_blade", "banana"], gold=18,
+    )
+    assert "enough_shields" in r_3rd_sh
+    assert sc_3rd_sh < 15.0

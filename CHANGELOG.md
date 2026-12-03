@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.19] - 2026-12-02
+
+### Fixed
+- Added weapon-first discipline (`need_weapons_first(-14)` at `R4+` when `weapons_count < 2`) and capped Shields at `2` (`enough_shields(-12)`) + `ethereal_cloak` at `1` so Ronan stops filling his entire board with 3-4 Shields & 2 Ethereal Cloaks (`1,227` defense / `0` weapons in `v0.9.18` M2) and saves gold/pockets for carry weapons.
+- Added perpendicular 90-degree orientation retry in `_try_place_item` (`bag_ops.py`) for single-target CP-SAT pockets on non-square carry weapons (`Tournament Lance`, `Jagged Blade`, `Hooked Blade`) when the shop sprite's default orientation differs by 90 degrees from catalog geometry.
+- Added `woodsman_s_axe` / `woodsmans_axe` (`2x2`) to `_LIVE_FOOTPRINT_OVERRIDES` in `board_geometry.py`.
+
 ## [0.9.18] - 2026-12-02
 
 ### Fixed
