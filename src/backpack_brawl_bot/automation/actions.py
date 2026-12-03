@@ -642,14 +642,17 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             cur_round_pre = current_state.round_num or 1
             if (
                 cur_round_pre >= 6
-                and init_gold >= 8
+                and (init_gold >= 8 or weapons_bought == 0)
                 and (len(init_empty) <= 5 or not _has_contiguous_pocket(init_empty, 2, 2))
                 and time.monotonic() < turn_deadline - 16.0 * lat_scale
             ):
-                cramped_late = cur_round_pre >= 8 and init_gold >= 12 and len(init_empty) <= 3
+                cramped_late = (
+                    (cur_round_pre >= 8 and init_gold >= 12 and len(init_empty) <= 3)
+                    or (weapons_bought == 0 and cur_round_pre >= 6 and len(init_empty) <= 5)
+                )
                 purge_dl = min(
                     turn_deadline - 14.0 * lat_scale,
-                    time.monotonic() + (12.0 if cramped_late else 8.5) * lat_scale,
+                    time.monotonic() + (16.0 if cramped_late else 10.0) * lat_scale,
                 )
                 for _purge_i in range(3 if cur_round_pre >= 9 or cramped_late else 2):
                     if time.monotonic() >= purge_dl or _has_contiguous_pocket(init_empty, 2, 2):

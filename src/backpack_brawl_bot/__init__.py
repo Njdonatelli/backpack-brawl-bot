@@ -1,3 +1,3 @@
 """Backpack Brawl Bot package."""
 
-__version__ = "0.9.44"
+__version__ = "0.9.45"

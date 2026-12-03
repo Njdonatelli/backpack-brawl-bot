@@ -478,7 +478,9 @@ class BagOpsMixin:
                 self._last_landed_rotation = eff_rot
                 return True, frame, (empty_cells[0] if empty_cells else None)
             # If gold already dropped, the shop item was purchased and bounced into Storage;
-            # stop dragging the now-empty shop slot so end-of-turn Storage rescue places it.
+            # on attempt #1 for a non-square multi-cell item with a perpendicular alt_rot candidate
+            # (e.g. 1x3 Jagged Blade / 1x4 Tournament Lance whose shop sprite differs by 90°),
+            # immediately retry dragging it from Storage into norm_cands[1] once before deferring.
             if (
                 before_gold is not None
                 and self._settle_delay_s > 0
@@ -486,6 +488,66 @@ class BagOpsMixin:
             ):
                 after_gold = self._recognizer.parse_hud_int(frame, "gold")
                 if after_gold is not None and after_gold < before_gold:
+                    if idx == 0 and len(norm_cands) >= 2 and norm_cands[1][1] != target_rot:
+                        st_blobs = [
+                            b for b in _find_storage_item_blobs(frame, cal) if not b["is_likely_bag"]
+                        ]
+                        if st_blobs:
+                            st_blobs.sort(
+                                key=lambda b: int(b.get("est_width_cells", 1))
+                                * int(b.get("est_height_cells", 1)),
+                                reverse=True,
+                            )
+                            b_st = st_blobs[0]
+                            (adx, ady), alt_rot_deg = norm_cands[1]
+                            alt_steps = (alt_rot_deg // 90) % 4
+                            alt_dy_off = (
+                                _drag_offset_y(cal, _item_row_span(item_def, alt_rot_deg))
+                                if item_def is not None
+                                else dy_off
+                            )
+                            alt_dst_y = min(cal.resolution.height - 110, ady + alt_dy_off)
+                            if alt_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
+                                self._controller.drag_and_rotate(
+                                    int(b_st["x"]),
+                                    int(b_st["y"]),
+                                    adx,
+                                    alt_dst_y,
+                                    rotation_steps=alt_steps,
+                                    tap_x=tap_x,
+                                    tap_y=tap_y,
+                                    duration_ms=280,
+                                )
+                            else:
+                                self._controller.drag(
+                                    int(b_st["x"]), int(b_st["y"]), adx, alt_dst_y, duration_ms=260
+                                )
+                            time.sleep(0.22)
+                            retry_frame = self._controller.screencap()
+                            if hasattr(self._recognizer, "detect_occupied_cells"):
+                                occ_retry = self._recognizer.detect_occupied_cells(
+                                    retry_frame, unlocked_mask
+                                )
+                                expected_cells = (
+                                    len(item_def.cells)
+                                    if item_def is not None and item_def.cells
+                                    else 1
+                                )
+                                min_occ_delta = 2 if expected_cells >= 3 else 1
+                                if len(occ_retry) >= before_occ + min_occ_delta:
+                                    new_cells = occ_retry - before_occ_set
+                                    origin = (
+                                        Coord(
+                                            row=min(c.row for c in new_cells),
+                                            col=min(c.col for c in new_cells),
+                                        )
+                                        if new_cells
+                                        else (empty_cells[0] if empty_cells else None)
+                                    )
+                                    self._last_landed_rotation = alt_rot_deg
+                                    self._last_landed_cells = set(new_cells)
+                                    return True, retry_frame, origin
+                                frame = retry_frame
                     return False, frame, None
             if idx == 0:
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).

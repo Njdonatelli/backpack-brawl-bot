@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.45] - 2026-12-03
+
+### Fixed
+- **Late-Board Phase 2b Protection & Zero-Loss Slide Guard (`automation/storage_ops.py`):** Restricted Phase 2b CP-SAT sliding on heavily populated boards (`>=32` occupied cells) to `>=3`-cell carry items only (preventing `1x2` Storage filler from triggering slides that displaced `Battle Axe` + `Banana` on M2 R16 and crashed DPS `49.5 -> 18.7`), capped `_repack_board_for_dims` to `max_moves=2`, and tightened per-slide guard to `occ_after_mv < occ_before_mv` (0 cells lost).
+- **SwiftShader Board-Scan Cell Budget (`automation/shop_ops.py`, `actions.py`):** Scaled `_sell_untracked_weak_board_cell` `scan_deadline` directly from live `_screencap_s` (`min(30s, target_cells * (_screencap_s + 0.6s))`) so cramped `48/48` boards actually inspect 5–6 cells instead of timing out after 2 cells (`s=0`), and enabled `late_rich_board_purge` whenever `weapons_bought == 0` at `R6+` with `<=5` empty cells.
+- **Instant 90° Storage-Bounce Retry (`automation/bag_ops.py`):** When a newly purchased non-square item (`1x3` `Jagged Blade`, `1x4` `Tournament Lance`, `1x2` `Wooden Sword`) bounces into Storage on attempt #1 (`after_gold < before_gold`) and a perpendicular `alt_rot` target exists, immediately retry seating it from Storage rotated 90° once before deferring.
+
 ## [0.9.44] - 2026-12-03
 
 ### Fixed

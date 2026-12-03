@@ -295,12 +295,16 @@ class StorageOpsMixin:
                 occ_pre_repack = len(occ_now)
                 empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
                 blobs_now = _find_storage_item_blobs(last_frame, cal)
+                # On heavily populated late boards (>=32 occupied cells), only risk CP-SAT slides for
+                # high-value >=3-cell carry items (1x3 swords, 1x4 lances, 2x2 shields/Mythics), never
+                # 1x2 filler (Iron Bar/Belt) that can displace core weapons/Bananas into Storage!
+                min_repack_cells = 3 if occ_pre_repack >= 32 else 2
                 repack_cands = [
                     b
                     for b in blobs_now
                     if not b["is_likely_bag"]
                     and not _is_skipped(int(b["x"]), int(b["y"]), skipped_repack)
-                    and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)) >= 2
+                    and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)) >= min_repack_cells
                     and len(empty_now)
                     >= int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
                 ]
@@ -440,7 +444,7 @@ class StorageOpsMixin:
             occupied_all=occ_now,
             target_w=target_w,
             target_h=target_h,
-            max_moves=3,
+            max_moves=2,
             time_limit_s=0.35,
         )
         if plan is None or (not plan.moves and not allow_zero_moves):
@@ -478,7 +482,7 @@ class StorageOpsMixin:
             occ_after_mv = len(
                 self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
             )
-            if occ_after_mv < occ_before_mv - 1:
+            if occ_after_mv < occ_before_mv:
                 return False, last_frame, None, 0, target_h
             # Sync PersistentBoardTracker coordinates for the slid item so next-turn reconciliation
             # never deletes carry weapons/shields/bananas whose origin moved during CP-SAT repacking!

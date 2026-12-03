@@ -300,8 +300,9 @@ class ShopOpsMixin:
             int(cal.resolution.height * 0.22),
         )
         sell_x, sell_y = _sell_drop_xy(cal)
-        lat_scale = float(getattr(self, "_latency_scale", 1.0))
-        scan_deadline = time.monotonic() + (6.5 if max_inspect >= 6 else 4.5) * lat_scale
+        cell_time_s = max(1.0, float(getattr(self, "_screencap_s", 0.6)) + 0.6)
+        target_cells = min(max_inspect, 6) if max_inspect >= 6 else min(max_inspect, 4)
+        scan_deadline = time.monotonic() + min(30.0, max(4.5, target_cells * cell_time_s))
 
         for cell in sampled:
             if time.monotonic() >= scan_deadline:
