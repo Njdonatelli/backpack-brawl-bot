@@ -1031,7 +1031,9 @@ def _sweep_events(
     # 2. If inside Merge Madness (either 'Play Free!' or already on an active 'Moves:' board), run Expectimax 2048!
     if cfg.allow_merge_madness and mm_box is not None and time.monotonic() < deadline - 8.0:
         mboxes = detect_boxes(cur)
-        already_on_board = any("moves:" in b.text.lower() or "best score" in b.text.lower() for b in mboxes)
+        already_on_board = any("moves:" in b.text.lower() for b in mboxes) and not any(
+            b.text.strip().lower() in ("battle", "guilds", "rewards") for b in mboxes
+        )
         play_free = next((b for b in mboxes if "play free" in b.text.lower()), None)
         if not already_on_board and play_free is not None:
             cur = _tap_and_cap(ctrl, int(play_free.cx), int(play_free.cy), cfg.settle_delay_s)

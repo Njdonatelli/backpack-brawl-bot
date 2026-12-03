@@ -111,7 +111,13 @@ def _parse_event_cumulative_score(boxes: list[OcrBox], fh: int, fw: int) -> int 
 
 def _is_on_mm_board(boxes: list[OcrBox]) -> bool:
     joined = " ".join(b.text.lower() for b in boxes)
-    return ("moves:" in joined or "best score" in joined) and "rewards" not in joined and "leaderboard" not in joined
+    return (
+        "moves:" in joined
+        and "rewards" not in joined
+        and "leaderboard" not in joined
+        and "battle" not in joined
+        and "guilds" not in joined
+    )
 
 
 def _is_on_mm_event_page(boxes: list[OcrBox]) -> bool:
@@ -473,12 +479,12 @@ def run_merge_madness_until_all_rewards(
         cur = ctrl.screencap()
 
     # 1. Navigate to Merge Madness from Home or Events tab if not already inside.
-    for _ in range(5):
+    for _ in range(8):
         boxes = detect_boxes(cur)
         if _is_on_mm_board(boxes) or _is_on_mm_event_page(boxes):
             break
         joined = " ".join(b.text.lower() for b in boxes)
-        if "events" in joined and "merge madness" in joined:
+        if "merge madness" in joined and ("battle" in joined or "events" in joined):
             mm_b = next((b for b in boxes if "merge madness" in b.text.lower()), None)
             if mm_b is not None:
                 ctrl.click(int(mm_b.cx), int(mm_b.cy))
@@ -486,6 +492,12 @@ def run_merge_madness_until_all_rewards(
                 cur = ctrl.screencap()
                 cur = _dismiss_end_overlays(ctrl, detect_boxes, cur, max_taps=2)
                 continue
+        if "upcoming" in joined or "ended" in joined:
+            # Events list scrolled down — swipe down to bring Merge Madness back into view.
+            ctrl.drag(int(fw * 0.50), int(fh * 0.35), int(fw * 0.50), int(fh * 0.80), duration_ms=220)
+            time.sleep(0.5)
+            cur = ctrl.screencap()
+            continue
         if _is_on_home_screen(cur, boxes, recognizer) or "events" in joined:
             ctrl.click(int(fw * 0.90), int(fh * 0.953))
             time.sleep(1.5)
