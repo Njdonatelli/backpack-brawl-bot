@@ -96,7 +96,7 @@ def test_live_feed_post_feedback_roundtrip(tmp_path: Path) -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=5) as resp:
             html = resp.read().decode()
         assert 'id="teach-btn"' in html and "/api/feedback" in html
-        assert 'media="print"' in html
+        assert "fonts.googleapis.com" not in html.split("</head>")[0]
     finally:
         srv.shutdown()
         srv.server_close()

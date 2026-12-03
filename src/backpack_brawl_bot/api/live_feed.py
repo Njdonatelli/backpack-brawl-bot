@@ -122,7 +122,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v4";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v5";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -180,10 +180,6 @@ LIVE_FEED_HTML = """<!doctype html>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap"></noscript>
 <style>
 :root{
   --gb-shell:#C8C6BC;
@@ -510,6 +506,14 @@ themeBtn.addEventListener("click",()=>{
 if("serviceWorker" in navigator){
   window.addEventListener("load",()=>{navigator.serviceWorker.register("/sw.js").catch(()=>{});});
 }
+window.addEventListener("load",()=>{
+  setTimeout(()=>{
+    const l=document.createElement("link");
+    l.rel="stylesheet";
+    l.href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Press+Start+2P&display=swap";
+    document.head.appendChild(l);
+  },100);
+});
 window.addEventListener("beforeinstallprompt",(e)=>{
   e.preventDefault();
   state.deferredPrompt=e;
