@@ -2227,7 +2227,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             else []
         )
         if buys > 0 or sells > 0 or repacked_any or bool(pre_final_blobs) or self._settle_delay_s <= 0:
-            rescue_budget_s = 20.0 if len(pre_final_blobs) >= 3 else 14.0
+            rescue_budget_s = 24.0 if len(pre_final_blobs) >= 2 else 16.0
             post_rescue_dl = time.monotonic() + rescue_budget_s if self._settle_delay_s > 0 else None
             last_frame, current_state = self._rescue_storage_sweep(
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl

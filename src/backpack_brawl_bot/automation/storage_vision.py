@@ -33,11 +33,10 @@ def _find_storage_item_blobs(
 
     # Pass 0 (Trained YOLO11-OBB ONNX Detector): exact oriented bounding boxes for rotated
     # Storage bags (1x1..2x3) and items (1x1..1x4) on live phone frames (~45ms on CPU).
+    obb_blobs: list[dict[str, Any]] = []
     obb_det = get_default_obb_detector()
     if obb_det.is_available and float(frame[: int(fh * 0.45)].std()) >= 12.0:
         obb_blobs = obb_det.detect_storage_blobs(frame, calibration)
-        if obb_blobs:
-            return obb_blobs
 
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
     h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
@@ -45,6 +44,42 @@ def _find_storage_item_blobs(
     # Mask out the "Storage ▲" toggle pill (x=36%..64%, y<=88.0%).
     pill_y1 = max(0, int(fh * 0.880) - y0)
     pill_x0, pill_x1 = int(fw * 0.36), int(fw * 0.64)
+
+    if obb_blobs:
+        # Hybrid OBB + HSV augmentation: append any HSV item blob not already covered by an OBB box
+        # so long/crowded items missed by OBB (e.g. 4x1 Tournament Lance at bottom edge) stay visible!
+        obb_bag_boxes = [
+            (int(b["bx"]), int(b["by"]), int(b["bx"] + b["w"]), int(b["by"] + b["h"]))
+            for b in obb_blobs
+            if b.get("is_likely_bag")
+        ]
+        hsv_items = _detect_hsv_storage_items(
+            h_ch,
+            s_ch,
+            v_ch,
+            fh=fh,
+            fw=fw,
+            y0=y0,
+            cell_w=cell_w,
+            cell_h=cell_h,
+            pill_y1=pill_y1,
+            pill_x0=pill_x0,
+            pill_x1=pill_x1,
+            bag_boxes=obb_bag_boxes,
+        )
+        pad = max(10, int(14 * fw / 1080))
+        merged = list(obb_blobs)
+        for hb in hsv_items:
+            hx, hy = int(hb["x"]), int(hb["y"])
+            covered = any(
+                (int(ob["bx"]) - pad) <= hx <= (int(ob["bx"]) + int(ob["w"]) + pad)
+                and (int(ob["by"]) - pad) <= hy <= (int(ob["by"]) + int(ob["h"]) + pad)
+                for ob in obb_blobs
+            )
+            if not covered:
+                merged.append(hb)
+        merged.sort(key=lambda b: (b["x"], b["y"]))
+        return merged
 
     blobs, bag_boxes = _detect_hsv_storage_bags(
         h_ch, s_ch, v_ch, y0=y0, cell_h=cell_h, pill_y1=pill_y1, pill_x0=pill_x0, pill_x1=pill_x1
@@ -195,8 +230,8 @@ def _detect_hsv_storage_items(
             and fill >= 0.55
             and (red_brown >= 0.70 or green_bag >= 0.55 or grey_bag >= 0.65)
         )
-        est_w = 1 if bw < 1.35 * cell_w else 2
-        est_h = 1 if bh < 1.35 * cell_h else 2
+        est_w = 1 if bw < 1.35 * cell_w else min(4, max(2, round(bw / cell_w)))
+        est_h = 1 if bh < 1.35 * cell_h else min(4, max(2, round(bh / cell_h)))
         if not is_likely_bag and est_w == 2 and est_h == 2 and fill < 0.62:
             est_w = 1
         blobs.append(

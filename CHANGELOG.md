@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.34] - 2026-12-03
+
+### Fixed
+- **Hybrid OBB + HSV Storage Detection (`automation/storage_vision.py`):** Stopped returning early on non-empty YOLO-OBB Storage detections; now augments OBB results with uncovered HSV item blobs and extends HSV size estimation up to `4` cells (verified live on `ronan_m2_mid_shop.jpg`: previously invisible `4x1` `Tournament Lance` now detected cleanly at `(413, 2305)` alongside OBB `Banana` and `Cactus`).
+- **Storage Rescue Leak (`automation/storage_ops.py`, `actions.py`):** Added 90° perpendicular rotation retry in Phase 2b CP-SAT seating when a non-square Storage item's first drop doesn't seat, raised Phase 2 attempt cap (`16 -> 22`, `max_moves 10 -> 12`), and expanded final Storage rescue budget (`24s` for `>=2` blobs) to eliminate wasted Storage turns and `-26.5g` board value deficits.
+
 ## [0.9.33] - 2026-12-03
 
 ### Fixed

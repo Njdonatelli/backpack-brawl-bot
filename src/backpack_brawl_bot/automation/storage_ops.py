@@ -112,8 +112,8 @@ class StorageOpsMixin:
         moved = 0
         attempts = 0
         skipped_items: list[tuple[int, int]] = []
-        max_moves = 10
-        max_attempts = 16
+        max_moves = 12
+        max_attempts = 22
 
         while moved < max_moves and attempts < max_attempts:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
@@ -328,38 +328,47 @@ class StorageOpsMixin:
                     skipped_repack.append((sx_r, sy_r))
                     continue
 
-                # Seat the Storage item directly into the CP-SAT target pocket!
+                # Seat the Storage item directly into the CP-SAT target pocket (with 90° perpendicular retry if non-square).
                 tx, ty_raw = tgt_xy
-                ty = min(fh - 110, ty_raw + (_drag_offset_y(cal, tgt_h) if dy_off > 0 else 0))
-                occ_pre_seat = len(
-                    self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
-                )
-                if tgt_rot > 0 and hasattr(self._controller, "drag_and_rotate"):
-                    self._controller.drag_and_rotate(
-                        sx_r,
-                        sy_r,
-                        tx,
-                        ty,
-                        rotation_steps=tgt_rot,
-                        tap_x=tap_x,
-                        tap_y=tap_y,
-                        duration_ms=280,
+                seat_rots = [tgt_rot]
+                if tw != th:
+                    seat_rots.append((tgt_rot + 1) % 2)
+                seated_ok = False
+                for seat_rot in seat_rots:
+                    seat_span_h = tw if (seat_rot != tgt_rot and tgt_h == th) else tgt_h
+                    ty = min(fh - 110, ty_raw + (_drag_offset_y(cal, seat_span_h) if dy_off > 0 else 0))
+                    occ_pre_seat = len(
+                        self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
                     )
-                else:
-                    self._controller.drag(sx_r, sy_r, tx, ty, duration_ms=260)
-                executed_ops.append(
-                    {
-                        "kind": "cpsat_live_repack_seat",
-                        "dims": (tw, th),
-                        "rot": tgt_rot,
-                    }
-                )
-                time.sleep(0.22)
-                last_frame = self._controller.screencap()
-                occ_post_seat = len(
-                    self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
-                )
-                if occ_post_seat <= occ_pre_seat:
+                    if seat_rot > 0 and hasattr(self._controller, "drag_and_rotate"):
+                        self._controller.drag_and_rotate(
+                            sx_r,
+                            sy_r,
+                            tx,
+                            ty,
+                            rotation_steps=seat_rot,
+                            tap_x=tap_x,
+                            tap_y=tap_y,
+                            duration_ms=280,
+                        )
+                    else:
+                        self._controller.drag(sx_r, sy_r, tx, ty, duration_ms=260)
+                    executed_ops.append(
+                        {
+                            "kind": "cpsat_live_repack_seat",
+                            "dims": (tw, th),
+                            "rot": seat_rot,
+                        }
+                    )
+                    time.sleep(0.22)
+                    last_frame = self._controller.screencap()
+                    occ_post_seat = len(
+                        self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                    )
+                    if occ_post_seat > occ_pre_seat:
+                        seated_ok = True
+                        break
+                if not seated_ok:
                     skipped_repack.append((sx_r, sy_r))
                     continue
                 moved += 1
