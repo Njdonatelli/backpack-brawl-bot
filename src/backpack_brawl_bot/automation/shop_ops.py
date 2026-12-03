@@ -359,7 +359,7 @@ class ShopOpsMixin:
                 or (
                     round_num >= 7
                     and offer_rarity in ("rare", "epic", "legendary", "mythic")
-                    and any(w in low_name for w in ("wooden sword", "training blade", "torch"))
+                    and any(w in low_name for w in ("wooden sword", "training blade", "torch", "cactus"))
                 )
                 or (
                     round_num >= 9

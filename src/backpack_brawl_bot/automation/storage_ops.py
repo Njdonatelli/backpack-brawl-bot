@@ -342,6 +342,7 @@ class StorageOpsMixin:
                 if tw != th:
                     seat_rots.append((tgt_rot + 1) % 2)
                 seated_ok = False
+                seat_displaced = False
                 for seat_rot in seat_rots:
                     seat_span_h = tw if (seat_rot != tgt_rot and tgt_h == th) else tgt_h
                     ty = min(fh - 110, ty_raw + (_drag_offset_y(cal, seat_span_h) if dy_off > 0 else 0))
@@ -373,9 +374,20 @@ class StorageOpsMixin:
                     occ_post_seat = len(
                         self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
                     )
+                    if occ_post_seat < occ_pre_seat:
+                        # Guard: seating unseated existing board items (e.g. bag or mis-sized blob) —
+                        # pull it back to Storage and abort Phase 2b immediately so no cascade dump occurs!
+                        self._controller.drag(tx, ty, int(fw * 0.50), y_bot, duration_ms=260)
+                        executed_ops.append({"kind": "revert_cpsat_seat", "dims": (tw, th)})
+                        time.sleep(0.22)
+                        last_frame = self._controller.screencap()
+                        seat_displaced = True
+                        break
                     if occ_post_seat > occ_pre_seat:
                         seated_ok = True
                         break
+                if seat_displaced:
+                    break
                 if not seated_ok:
                     skipped_repack.append((sx_r, sy_r))
                     continue
@@ -552,8 +564,12 @@ class StorageOpsMixin:
             b0 = sell_blobs[0]
             sx, sy = int(b0["x"]), int(b0["y"])
 
-            # Tooltip guard on live runs: never blindly sell Rare+/Epic+/Unique gear, weapons, shields, or bags!
-            if self._settle_delay_s > 0 and detect_boxes is not None:
+            # Tooltip guard on live runs: never blindly sell Rare+/Epic+/Unique/Special gear, weapons, shields, or bags!
+            if self._settle_delay_s > 0:
+                if detect_boxes is None:
+                    skipped.append((sx, sy))
+                    attempts += 1
+                    continue
                 fh_s = int(last_frame.shape[0])
                 # Never click inside the "Storage ▲" toggle pill zone (would expand Storage drawer).
                 if int(fw * 0.35) <= sx <= int(fw * 0.65) and sy <= int(fh_s * 0.885):
@@ -585,7 +601,7 @@ class StorageOpsMixin:
                         attempts += 1
                         continue
                 else:
-                    is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique")
+                    is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique", "special")
                     is_protected_gear = policy.is_protected_storage(low_name)
                     is_known_storage_junk = policy.is_junk_storage(low_name)
                     # Strict allowlist: ONLY sell explicitly verified junk/clutter names so a partial

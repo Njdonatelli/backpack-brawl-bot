@@ -646,8 +646,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 and (len(init_empty) <= 5 or not _has_contiguous_pocket(init_empty, 2, 2))
                 and time.monotonic() < turn_deadline - 16.0 * lat_scale
             ):
-                purge_dl = min(turn_deadline - 14.0 * lat_scale, time.monotonic() + 8.5 * lat_scale)
-                for _purge_i in range(3 if cur_round_pre >= 9 else 2):
+                cramped_late = cur_round_pre >= 8 and init_gold >= 12 and len(init_empty) <= 3
+                purge_dl = min(
+                    turn_deadline - 14.0 * lat_scale,
+                    time.monotonic() + (12.0 if cramped_late else 8.5) * lat_scale,
+                )
+                for _purge_i in range(3 if cur_round_pre >= 9 or cramped_late else 2):
                     if time.monotonic() >= purge_dl or _has_contiguous_pocket(init_empty, 2, 2):
                         break
                     sold_p, last_frame = self._sell_untracked_weak_board_cell(
@@ -660,7 +664,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         reason_label="late_rich_board_purge",
                         empty_cells=init_empty,
                         already_scanned=scanned_board_cells,
-                        max_inspect=8,
+                        max_inspect=(10 if cramped_late else 8),
                     )
                     if not sold_p:
                         break
@@ -1241,6 +1245,17 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             )
                         )
                         eff_weapons_r = max(weapons_bought, _carry_buy_cnt)
+                        # Sync rescued stamina-sustain buys (e.g. Banana/Stamina Sack bought via Storage rescue)
+                        # into board_ids_ctx so sustain_count is never undercounted at 1 when 2 Bananas are live.
+                        eff_board_ids_r: list[str] | None = (
+                            list(board_ids_ctx) if self._tracker is not None else None
+                        )
+                        if eff_board_ids_r is not None:
+                            for _sid in ("banana", "stamina_sack", "tenacity_potion", "wrath_potion"):
+                                _bought_s = int(self._match_buy_counts.get(_sid, 0))
+                                _have_s = sum(1 for _b in eff_board_ids_r if _b == _sid)
+                                if _bought_s > _have_s:
+                                    eff_board_ids_r.extend([_sid] * (_bought_s - _have_s))
                         sc, reason = score_ronan_offer(
                             tooltip=tip,
                             item_id=chk_res_s,
@@ -1250,7 +1265,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             unlocked_cells=unlocked_cnt,
                             weapons_count=eff_weapons_r,
                             empty_cells=len(empty_cells),
-                            board_item_ids=board_ids_ctx if self._tracker is not None else None,
+                            board_item_ids=eff_board_ids_r,
                             catalog=self._catalog,
                             hero_stamina_regen=hero_regen_r,
                             target_bag_cells=eff_bag_cap,
@@ -2121,7 +2136,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             solution = PlacementSolution(
                 status="LIVE_BYPASSED",
                 placements=list(solve_grid.placed_items),
-                unplaced_instance_ids=[p.instance_id for p in solve_grid.storage_items],
+                unplaced_instance_ids=list(solve_grid.storage_items),
                 objective_value=0.0,
                 active_star_hits=before_star_hits,
                 craft_pairs=live_crafts,

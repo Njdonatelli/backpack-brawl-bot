@@ -417,3 +417,78 @@ def test_rarecroqs_ronan_upgrades() -> None:
         lit_frame, cal, gold=10, round_num=7, lives=3, has_planned_craft=True, executed_ops=ops
     )
     assert ok_lo is True and cost_lo == 5
+
+
+def test_v0944_endgame_carry_upgrade_not_overdraft_blocked() -> None:
+    """Verify R8+ Legendary/Mythic & Rare+ upgrades over cheap early weapons pass with >=1 sustain."""
+    from backpack_brawl_bot.models import load_full_catalog
+
+    cat = load_full_catalog()
+    board_with_banana = ["fanged_axe", "fanged_axe", "wooden_buckler", "banana", "leather_armor"]
+    board_no_sustain = ["fanged_axe", "fanged_axe", "wooden_buckler", "leather_armor"]
+
+    lance_tip = ItemTooltip(
+        name="Tournament Lance",
+        category="weapon",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=1.5,
+        has_craft=False,
+    )
+    soul_tip = ItemTooltip(
+        name="Soulstealer",
+        category="weapon",
+        rarity="mythic",
+        is_bag=False,
+        stamina_cost=1.6,
+        has_craft=False,
+    )
+
+    sc_lance, rsn_lance = score_ronan_offer(
+        lance_tip,
+        "tournament_lance",
+        cost=7,
+        on_sale=False,
+        round_num=11,
+        unlocked_cells=44,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=board_with_banana,
+        catalog=cat,
+        gold=24,
+    )
+    assert sc_lance > 15.0, rsn_lance
+    assert "stamina_overdraft" not in rsn_lance
+
+    sc_soul, rsn_soul = score_ronan_offer(
+        soul_tip,
+        "soulstealer",
+        cost=14,
+        on_sale=False,
+        round_num=12,
+        unlocked_cells=48,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=board_with_banana,
+        catalog=cat,
+        gold=31,
+    )
+    assert sc_soul > 15.0, rsn_soul
+    assert "stamina_overdraft" not in rsn_soul
+
+    # Zero sustain at R11 must still enforce the hard stamina overdraft ceiling!
+    sc_dry, rsn_dry = score_ronan_offer(
+        lance_tip,
+        "tournament_lance",
+        cost=7,
+        on_sale=False,
+        round_num=11,
+        unlocked_cells=44,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=board_no_sustain,
+        catalog=cat,
+        gold=24,
+    )
+    assert sc_dry <= -14.0, rsn_dry
+    assert "stamina" in rsn_dry or "cap" in rsn_dry, rsn_dry

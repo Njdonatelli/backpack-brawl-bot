@@ -233,6 +233,13 @@ def score_ronan_offer(
         "great axe",
         "wing clipper",
         "wingclipper",
+        "soulstealer",
+        "frost cleaver",
+        "polyphemus' bane",
+        "polyphemus bane",
+        "sunforged",
+        "frostbite",
+        "celestial",
     )
     is_high_tier = rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
     is_carry_weapon = (
@@ -544,11 +551,28 @@ def score_ronan_offer(
 
         # Hard stamina overdraft ceiling: never stack another non-merging stamina weapon once
         # projected stamina demand hits severe overdraft (stam_delta <= -8.0, ~1.8x supply) with <2 sustain.
-        # Exception: never hard-reject a Tier-S carry weapon when the board is still carrying a disposable
-        # starter weapon (wooden_sword / training_blade / broadsword) that it should upgrade over!
+        # Exceptions:
+        # 1) Never hard-reject a Tier-S carry weapon replacing a disposable starter weapon (R<=5 or >=1 sustain).
+        # 2) At R8+ with >=1 true stamina sustain (Banana/Stamina Sack) and <=3 weapons, never hard-reject
+        #    a Legendary/Mythic carry weapon or a Rare/Epic+ upgrade over cheap early weapons (Fanged Axe / Jagged Blade),
+        #    otherwise rich late-game Ronan boards lock at 2x Fanged Axe and lose to DPS deficit with 35g unspent.
         has_starter_wpn = bool(
             board_item_ids
             and (set(board_item_ids) & {"wooden_sword", "training_blade", "broadsword", "wooden_club"})
+        )
+        has_early_wpn = has_starter_wpn or bool(
+            board_item_ids
+            and (set(board_item_ids) & {"fanged_axe", "jagged_blade", "hooked_blade", "iron_sword"})
+        )
+        is_endgame_carry_upgrade = (
+            is_carry_weapon
+            and round_num >= 8
+            and sustain_count >= 1
+            and weapons_count <= 3
+            and (
+                rarity in ("legendary", "mythic")
+                or (rarity in ("rare", "epic") and has_early_wpn and cost >= 6)
+            )
         )
         if (
             is_stamina_weapon
@@ -557,6 +581,7 @@ def score_ronan_offer(
             and weapons_count >= 2
             and sustain_count < 2
             and cpath_delta < 15.0
+            and not is_endgame_carry_upgrade
             and not (
                 is_carry_weapon
                 and has_starter_wpn

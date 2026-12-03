@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.44] - 2026-12-03
+
+### Fixed
+- **Endgame Carry Upgrade Unlock & Rescued Sustain Sync (`solver/ronan_strategy.py`, `automation/actions.py`):** Synced rescued stamina-sustain buys (`banana`, `stamina_sack`, `tenacity_potion`, `wrath_potion`) from `_match_buy_counts` into `board_item_ids`, added Mythic/Legendary carry weapons (`Soulstealer`, `Frost Cleaver`, `Polyphemus' Bane`, etc.) to `_ronan_carry_names`, and exempted R8+ Legendary/Mythic or Rare/Epic+ upgrades over cheap early weapons (`Fanged Axe`, `Jagged Blade`, starters) from the hard `-14.0 stamina_overdraft` block when `sustain_count >= 1` and `weapons_count <= 3` (fixing M2 R11–R12 rejecting `Tournament Lance` & `Soulstealer` with `31g` unspent and `OoS=0`).
+- **Phase 2b Zero-Dump Seat Guard (`automation/storage_ops.py`):** Added `occ_post_seat < occ_pre_seat` revert-to-Storage + immediate Phase 2b abort inside `cpsat_live_repack_seat`, preventing mis-sized/bag Storage blobs from displacing 4–9 board items (M1 R12 `occ 34 -> 25`, `stg 4 -> 7`).
+- **Cramped-Board Relic Cactus Purge (`automation/shop_ops.py`, `actions.py`):** Enabled evicting plain `cactus` (preserving `cactrio`) starting at `R7+` for Rare+ offers and widened `late_rich_board_purge` on cramped R8+ boards (`<=3` empty cells, `>=12g`) to `max_inspect=10` / `12s * lat_scale` so 10 relic-spawned Cacti can no longer lock `48/48` boards against `Knight's Aegis`.
+
 ## [0.9.43] - 2026-12-03
 
 ### Fixed
