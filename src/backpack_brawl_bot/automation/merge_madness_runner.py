@@ -329,7 +329,10 @@ def play_single_merge_madness_run(
     fh, fw = int(cur.shape[0]), int(cur.shape[1])
     # Verified emulator 1080x2400 board ROI from live_rev_events_exit.png & mm_undimmed_end.png.
     if reader is None:
-        reader = MergeMadnessBoardReader(board_roi=(0.068, 0.305, 0.932, 0.692))
+        reader = MergeMadnessBoardReader(
+            board_roi=(0.068, 0.305, 0.932, 0.692),
+            templates_dir=Path("data/mm_tier_templates"),
+        )
 
     # Initialize board cleanly: if starting from existing Moves: 1 / Score: 8 board, seed exact Tier 1 & Tier 2
     # by hue (Blue flower = Tier 1, Purple dahlia = Tier 2); on a fresh game both starting tiles are Tier 1.
@@ -540,7 +543,10 @@ def run_merge_madness_until_all_rewards(
         cur = _dismiss_end_overlays(ctrl, detect_boxes, cur, max_taps=2)
 
     # 2. Loop: play run -> claim rewards -> check Milestone 15 (135,000) -> repeat until all rewards collected!
-    shared_reader = MergeMadnessBoardReader(board_roi=(0.068, 0.305, 0.932, 0.692))
+    shared_reader = MergeMadnessBoardReader(
+        board_roi=(0.068, 0.305, 0.932, 0.692),
+        templates_dir=Path("data/mm_tier_templates"),
+    )
     for run_idx in range(1, max_runs + 1):
         if time.monotonic() >= deadline:
             report.stop_reason = "time_limit"

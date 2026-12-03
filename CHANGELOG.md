@@ -13,6 +13,11 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.32] - 2026-12-02
+
+### Fixed
+- **Merge Madness Persistent Tier Templates & Floating-Text Immunity:** Added on-disk tier template persistence (`data/mm_tier_templates/tier_NN.png`, seeded with verified `T1`–`T10` live crops and auto-saving `T11+` on verified merges) so resumed/continued runs immediately read exact true tiers on move 1; tightened bottom cell crop (`0.24`) to exclude floating `+8`/`+50` score popups and prevented fallback `read_board` from minting inflated tier IDs (`48/48` exact match across `m320`/`m400`/`m480`).
+
 ## [0.9.31] - 2026-12-02
 
 ### Fixed

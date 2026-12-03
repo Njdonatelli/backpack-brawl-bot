@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Literal
 
 import cv2
@@ -301,11 +302,26 @@ class MergeMadnessBoardReader:
     - Emulator (1080x2400, `live_rev_events_exit.png` & `mm_undimmed_end.png`): `(0.068, 0.305, 0.932, 0.692)`
     """
 
-    def __init__(self, *, board_roi: tuple[float, float, float, float] = (0.095, 0.338, 0.905, 0.722)) -> None:
+    def __init__(
+        self,
+        *,
+        board_roi: tuple[float, float, float, float] = (0.095, 0.338, 0.905, 0.722),
+        templates_dir: Path | None = None,
+    ) -> None:
         self._roi = board_roi
+        self._templates_dir = templates_dir
         # Map true tier (1..15) -> list of observed (foreground HSV hist, zero-mean 24x24 BGR template).
         self._tier_sigs: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
         self._next_unknown_tier: int = 1
+        if templates_dir is not None and templates_dir.exists():
+            for p in sorted(templates_dir.glob("tier_*.png")):
+                try:
+                    t = int(p.stem.split("_")[1])
+                except (IndexError, ValueError):
+                    continue
+                img = cv2.imread(str(p))
+                if img is not None and img.size > 0:
+                    self.register_tier_patch(t, img, save=False)
 
     def _cell_patches(self, frame: np.ndarray) -> list[list[np.ndarray]]:
         fh, fw = int(frame.shape[0]), int(frame.shape[1])
@@ -314,16 +330,18 @@ class MergeMadnessBoardReader:
         bx1, by1 = int(fw * x1), int(fh * y1)
         cw = max(1, (bx1 - bx0) // 4)
         ch = max(1, (by1 - by0) // 4)
+        # Tighter bottom crop (0.24) excludes floating '+8'/'+50' merge score popups at the bottom edge of cells.
         pad_x = max(5, int(cw * 0.16))
-        pad_y = max(5, int(ch * 0.16))
+        pad_top = max(5, int(ch * 0.15))
+        pad_bot = max(6, int(ch * 0.24))
         patches: list[list[np.ndarray]] = []
         for r in range(4):
             row_p: list[np.ndarray] = []
             for c in range(4):
                 px0 = bx0 + c * cw + pad_x
-                py0 = by0 + r * ch + pad_y
+                py0 = by0 + r * ch + pad_top
                 px1 = min(fw, bx0 + (c + 1) * cw - pad_x)
-                py1 = min(fh, by0 + (r + 1) * ch - pad_y)
+                py1 = min(fh, by0 + (r + 1) * ch - pad_bot)
                 row_p.append(frame[py0:py1, px0:px1])
             patches.append(row_p)
         return patches
@@ -353,14 +371,20 @@ class MergeMadnessBoardReader:
         gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
         return float((gray > 75).mean()) < 0.28
 
-    def register_tier_patch(self, tier: int, patch: np.ndarray) -> None:
-        """Bind a verified cell crop to its true Merge Madness tier (1..15)."""
+    def register_tier_patch(self, tier: int, patch: np.ndarray, *, save: bool = True) -> None:
+        """Bind a verified cell crop to its true Merge Madness tier (1..15) and optionally persist to disk."""
         if tier <= 0 or patch.size == 0 or self._is_empty_cell(patch):
             return
         sig = self._cell_sig(patch)
         bucket = self._tier_sigs.setdefault(tier, [])
-        if len(bucket) < 3 and (not bucket or max(self._sig_similarity(sig, ref) for ref in bucket) < 0.985):
+        is_first = len(bucket) == 0
+        if len(bucket) < 3 and (is_first or max(self._sig_similarity(sig, ref) for ref in bucket) < 0.985):
             bucket.append(sig)
+        if save and is_first and self._templates_dir is not None:
+            self._templates_dir.mkdir(parents=True, exist_ok=True)
+            out_path = self._templates_dir / f"tier_{tier:02d}.png"
+            if not out_path.exists():
+                cv2.imwrite(str(out_path), patch)
         self._next_unknown_tier = max(self._next_unknown_tier, tier + 1)
 
     def _match_tier(self, sig: tuple[np.ndarray, np.ndarray], *, allowed_tiers: list[int] | None = None) -> tuple[int, float]:
@@ -388,6 +412,10 @@ class MergeMadnessBoardReader:
                 sig = self._cell_sig(patch)
                 best_tier, best_sim = self._match_tier(sig)
                 if best_tier > 0 and best_sim >= 0.78:
+                    board[r][c] = best_tier
+                elif best_tier > 0 and best_sim >= 0.52 and len(self._tier_sigs) >= 6:
+                    # Snap transiently occluded tiles (e.g. floating '+8' text) to closest known tier
+                    # instead of minting bogus inflated tier IDs (new tiers are registered on verified merges).
                     board[r][c] = best_tier
                 else:
                     new_t = self._next_unknown_tier
