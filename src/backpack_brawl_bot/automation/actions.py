@@ -566,7 +566,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         )
 
         init_gold = current_state.gold if current_state.gold is not None else 0
-        turn_budget_s = 72.0 if init_gold >= 35 else (60.0 if init_gold >= 22 else 44.0)
+        turn_budget_s = 90.0 if init_gold >= 30 else (68.0 if init_gold >= 20 else 48.0)
         turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
         if self._thought_feed is not None:
             self._thought_feed.set_context(round_num=current_state.round_num or 1)
@@ -1508,11 +1508,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         and len(empty_cells) <= 12
                                     )
                                 )
-                                and time.monotonic() < turn_deadline - 10.0
+                                and time.monotonic() < (turn_deadline + (12.0 if _sc >= 60.0 else 0.0)) - 10.0
                             ):
+                                item_dl = turn_deadline + (12.0 if _sc >= 60.0 else 0.0)
                                 max_carves = 3 if gold >= 30 else (2 if gold >= 18 else 1)
                                 for carve_i in range(max_carves):
-                                    if (sells - storage_sells) >= sell_weak_cap or time.monotonic() >= turn_deadline - 10.0:
+                                    if (sells - storage_sells) >= sell_weak_cap or time.monotonic() >= item_dl - 10.0:
                                         break
                                     sold_vis, last_frame = self._sell_untracked_weak_board_cell(
                                         last_frame,
@@ -1605,7 +1606,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         and len(empty_cells) >= len(place_item.cells)
                                         and _sc >= 12.0
                                         and repacks_this_turn < (3 if _sc >= 40.0 else 2)
-                                        and time.monotonic() < turn_deadline - 7.0
+                                        and time.monotonic() < (turn_deadline + (12.0 if _sc >= 60.0 else 0.0)) - 7.0
                                     ):
                                         item_w = max(1, len({c.col for c in place_item.cells}))
                                         item_h = max(1, len({c.row for c in place_item.cells}))
@@ -1621,7 +1622,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                             item_w,
                                             item_h,
                                             executed_ops,
-                                            deadline_ts=turn_deadline,
+                                            deadline_ts=turn_deadline + (12.0 if _sc >= 60.0 else 0.0),
                                             allow_zero_moves=False,
                                         )
                                         if ok_rp:

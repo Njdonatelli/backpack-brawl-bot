@@ -540,6 +540,12 @@ def score_ronan_offer(
 
         # Hard stamina overdraft ceiling: never stack another non-merging stamina weapon once
         # projected stamina demand hits severe overdraft (stam_delta <= -8.0, ~1.8x supply) with <2 sustain.
+        # Exception: never hard-reject a Tier-S carry weapon when the board is still carrying a disposable
+        # starter weapon (wooden_sword / training_blade / broadsword) that it should upgrade over!
+        has_starter_wpn = bool(
+            board_item_ids
+            and (set(board_item_ids) & {"wooden_sword", "training_blade", "broadsword", "wooden_club"})
+        )
         if (
             is_stamina_weapon
             and stam_delta <= -8.0
@@ -547,6 +553,7 @@ def score_ronan_offer(
             and weapons_count >= 2
             and sustain_count < 2
             and cpath_delta < 15.0
+            and not (is_carry_weapon and has_starter_wpn and weapons_count <= 2)
         ):
             return -14.0, f"{label} ({cost}g): stamina_overdraft({stam_reason})"
 

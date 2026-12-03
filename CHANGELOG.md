@@ -13,6 +13,12 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.36] - 2026-12-03
+
+### Fixed
+- **Carry-Weapon Upgrade Over Starter Weapons (`solver/ronan_strategy.py`):** Stopped hard-rejecting Tier-S carry weapons (`Hooked Blade`, `Fanged Axe`, etc.) via `-14.0` `stamina_overdraft` when the board is at `<=2` weapons and still holding a disposable starter weapon (`wooden_sword`, `training_blade`, `broadsword`), preventing M2 R5 skips of 3g `Hooked Blade` and 4g `Fanged Axe`.
+- **Rich Late-Game Shop Budget & High-Priority Grace (`automation/actions.py`):** Raised rich shop budget (`72s -> 90s` at `>=30g`, `60s -> 68s` at `>=20g`, `44s -> 48s` base) and granted `+12s` carve/repack grace for `>= +60` carry weapons so late-reroll upgrades like `+128.8` `Jagged Blade` are never abandoned with `45g` unspent.
+
 ## [0.9.35] - 2026-12-03
 
 ### Fixed
