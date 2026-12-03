@@ -1840,6 +1840,28 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             slot_tooltips.pop(b_offer.slot_index, None)
                         continue
 
+                if self._settle_delay_s > 0 and not current_state.shop_offers:
+                    # Never spam reroll behind a Relic/Boon modal when 0 shop offers are visible;
+                    # attempt modal dismissal once and re-recognize, otherwise exit cleanly.
+                    last_frame, current_state, weapons_bought = self._handle_preturn_relic_or_boon(
+                        last_frame, current_state, cal, weapons_bought, executed_ops, _recognize_game_state
+                    )
+                    last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
+                    if last_frame is not None:
+                        refreshed_m = _recognize_game_state(self._recognizer, last_frame)
+                        if refreshed_m.screen == ScreenState.SHOP and refreshed_m.shop_offers:
+                            if self._tracker is not None:
+                                current_state, weapons_bought = self._reconcile_tracker_state(
+                                    refreshed_m, last_frame
+                                )
+                            else:
+                                current_state = refreshed_m
+                            tried_slots.clear()
+                            bought_slots.clear()
+                            slot_tooltips.clear()
+                            continue
+                    break
+
                 if self._hero == "enoch":
                     max_rr = 4 if gold >= 5 else (3 if gold >= 4 else ENOCH_MAX_REROLLS_PER_ROUND)
                     min_gold = 3

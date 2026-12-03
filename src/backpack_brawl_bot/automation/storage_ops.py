@@ -24,7 +24,7 @@ from backpack_brawl_bot.automation.storage_vision import (
     _is_dimmed_modal_open,
     _is_storage_drawer_open,
 )
-from backpack_brawl_bot.models import GameState, ScreenState
+from backpack_brawl_bot.models import Coord, GameState, ScreenState
 from backpack_brawl_bot.solver.hero_policy import get_hero_policy
 from backpack_brawl_bot.solver.live_repacker import plan_minimum_move_repack
 from backpack_brawl_bot.vision import CalibrationConfig
@@ -430,6 +430,24 @@ class StorageOpsMixin:
             )
             if occ_after_mv < occ_before_mv - 1:
                 return False, last_frame, None, 0, target_h
+            # Sync PersistentBoardTracker coordinates for the slid item so next-turn reconciliation
+            # never deletes carry weapons/shields/bananas whose origin moved during CP-SAT repacking!
+            if self._tracker is not None and mv.src_cells and mv.dst_cells:
+                src_set = set(mv.src_cells)
+                new_origin = Coord(
+                    row=min(c.row for c in mv.dst_cells),
+                    col=min(c.col for c in mv.dst_cells),
+                )
+                for ti in self._tracker.placed_items:
+                    ti_cells = (
+                        set(ti.occupied_cells(self._catalog))
+                        if ti.item_id in self._catalog.items
+                        else {ti.origin}
+                    )
+                    if ti_cells & src_set:
+                        ti.origin = new_origin
+                        ti.rotation = ((ti.rotation + mv.rotation_steps * 90) % 360)  # type: ignore[assignment]
+                        break
 
         tgt_pts = [_cell_center(cal, c) for c in plan.target_cells]
         tx = round(sum(p[0] for p in tgt_pts) / len(tgt_pts))

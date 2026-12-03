@@ -1076,3 +1076,18 @@ def test_ronan_weapon_first_discipline_and_two_shield_cap() -> None:
     )
     assert "enough_shields" in r_3rd_sh
     assert sc_3rd_sh < 15.0
+
+    # Essential chest armor and tier-S gloves must NOT be blocked by need_weapons_first
+    for name, cid, cat_s, rar, cost in (
+        ("Leather Armor", "leather_armor", "armor", "common", 5),
+        ("Platemail", "platemail", "armor", "legendary", 11),
+        ("Gloves of Power", "gloves_of_power", "accessory", "epic", 7),
+    ):
+        tip = ItemTooltip(name=name, category=cat_s, rarity=rar, is_bag=False, stamina_cost=0.0, has_craft=False)
+        sc_ess, r_ess = score_ronan_offer(
+            tip, cid, cost=cost, on_sale=False, round_num=10,
+            unlocked_cells=42, weapons_count=1, empty_cells=4,
+            board_item_ids=["spiked_shield", "banana", "wooden_sword"], gold=20,
+        )
+        assert "need_weapons_first" not in r_ess, f"{name} hit need_weapons_first: {r_ess}"
+        assert sc_ess >= 12.0

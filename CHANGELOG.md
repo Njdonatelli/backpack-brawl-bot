@@ -13,6 +13,13 @@ Single source of truth: `src/backpack_brawl_bot/__init__.py` (`__version__`), co
 
 ---
 
+## [0.9.22] - 2026-12-02
+
+### Fixed
+- Synced `self._tracker.placed_items` origins and rotations immediately after every CP-SAT live board slide in `_repack_board_for_dims` (`storage_ops.py`) so moved carry weapons, shields, and sustain items are not deleted on the next turn's `reconcile_observation` (fixes tracker weapon-count collapse and late OoS over-buying).
+- Added a zero-offer modal-recovery guard before rerolling in `actions.py` so open Relic/Boon overlays never trigger 5 blind rerolls with 0 visible shop offers and unchanged gold.
+- Narrowed `need_weapons_first(-14)` in `ronan_strategy.py` to exempt `tier_s` items (`Gloves of Power`, `Lucky Clover`, `Speed Essence`, `Banana`) and chest armor (`Platemail`, `Plate Armor`, `Scalemail`, `Chainmail`, `Leather Armor`, `Thornwall`) while still suppressing non-essential accessories when `weapons_count < 2`.
+
 ## [0.9.20] - 2026-12-02
 
 ### Fixed

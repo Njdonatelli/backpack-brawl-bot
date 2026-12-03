@@ -551,13 +551,29 @@ def score_ronan_offer(
                 reasons.append(cpath.reason)
 
     # Weapon-first discipline: when starved for weapons (<2 stamina weapons at R4+), suppress
-    # non-essential accessories/extra armor/2nd shields so gold & board pockets stay open for carry weapons.
+    # low-impact filler accessories/extra cloaks/hats/boots/2nd shields so gold & board pockets stay open
+    # for carry weapons — without ever starving Tier-S core armor/utility/sustain!
     is_essential_non_weapon = (
         is_bag
         or category == "weapon"
+        or in_tier_s
         or (is_shield_item and shield_count == 0)
         or (sustain_count == 0 and "banana" in low)
-        or any(fk in low for fk in ("iron bar", "steel bar", "whetstone", "knight's sigil"))
+        or any(
+            fk in low
+            for fk in (
+                "iron bar",
+                "steel bar",
+                "whetstone",
+                "knight's sigil",
+                "platemail",
+                "plate armor",
+                "scalemail",
+                "chainmail",
+                "leather armor",
+                "thornwall",
+            )
+        )
     )
     if round_num >= 4 and weapons_count < 2 and not is_essential_non_weapon:
         score -= 14.0
