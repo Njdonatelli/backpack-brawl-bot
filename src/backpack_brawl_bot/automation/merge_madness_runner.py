@@ -453,8 +453,24 @@ def run_merge_madness_until_all_rewards(
         report.stop_reason = "no_ocr"
         return report
 
+    ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+    time.sleep(2.0)
     cur = ctrl.screencap()
     fh, fw = int(cur.shape[0]), int(cur.shape[1])
+
+    # Wait out Unity 'Loading..' splash if cold-starting.
+    for _ in range(15):
+        boxes0 = detect_boxes(cur)
+        j0 = " ".join(b.text.lower() for b in boxes0)
+        if "loading" not in j0 and (
+            _is_on_mm_board(boxes0)
+            or _is_on_mm_event_page(boxes0)
+            or _is_on_home_screen(cur, boxes0, recognizer)
+            or "events" in j0
+        ):
+            break
+        time.sleep(2.0)
+        cur = ctrl.screencap()
 
     # 1. Navigate to Merge Madness from Home or Events tab if not already inside.
     for _ in range(5):
