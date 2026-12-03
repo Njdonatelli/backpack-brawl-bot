@@ -2154,7 +2154,6 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 )
             )
         )
-        repacked_any = False
         if should_repack:
             src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
                 (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
@@ -2243,7 +2242,6 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         # Guard: abort repacking immediately if any move displaced items off-board.
                         if post_occ < pre_occ:
                             break
-            repacked_any = applied_any
             if self._tracker is not None and applied_any:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
 
