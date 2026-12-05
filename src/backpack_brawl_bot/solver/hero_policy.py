@@ -7,7 +7,19 @@ for periodic architecture/data-health audits.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
+
+
+@lru_cache(maxsize=2048)
+def _word_boundary_pattern(token: str) -> re.Pattern[str]:
+    return re.compile(rf"\b{re.escape(token)}\b")
+
+
+def _matches_any(low: str, tokens: tuple[str, ...]) -> bool:
+    return any(_word_boundary_pattern(k).search(low) is not None for k in tokens)
 
 
 @dataclass(frozen=True)
@@ -34,43 +46,53 @@ class HeroItemPolicy:
 
     def is_tier_s(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.tier_s)
+        return _matches_any(low, self.tier_s)
 
     def is_tier_a(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.tier_a)
+        return _matches_any(low, self.tier_a)
 
     def is_avoid_always(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.avoid_always)
+        if _matches_any(low, self.tier_s):
+            return False
+        return _matches_any(low, self.avoid_always)
 
     def is_avoid_late(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.avoid_late)
+        if _matches_any(low, self.tier_s):
+            return False
+        return _matches_any(low, self.avoid_late)
 
     def is_junk_shop(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.junk_shop_words)
+        if _matches_any(low, self.tier_s):
+            return False
+        return _matches_any(low, self.junk_shop_words)
 
     def is_junk_board(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.junk_board_words)
+        if _matches_any(low, self.tier_s) or _matches_any(low, self.tier_a) or _matches_any(low, self.protected_board_words):
+            return False
+        return _matches_any(low, self.junk_board_words)
 
     def is_junk_storage(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.junk_storage_words)
+        if _matches_any(low, self.tier_s) or _matches_any(low, self.tier_a) or _matches_any(low, self.protected_storage_words):
+            return False
+        return _matches_any(low, self.junk_storage_words)
 
     def is_protected_board(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.protected_board_words)
+        return _matches_any(low, self.protected_board_words)
 
     def is_protected_storage(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.protected_storage_words)
+        return _matches_any(low, self.protected_storage_words)
 
     def is_disposable_starter_weapon(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        return any(k in low for k in self.disposable_starter_weapons)
+        return _matches_any(low, self.disposable_starter_weapons)
 
     def cap_for_item(self, item_id: str) -> tuple[int | None, bool]:
         """Return `(max_copies, is_permanent_match_cap)` for `item_id`."""
@@ -599,8 +621,182 @@ DEFAULT_POLICY = HeroItemPolicy(
     permanent_cap_ids=frozenset({"rock", "wooden_stick"}),
 )
 
+_ENOCH_TIER_S: tuple[str, ...] = (
+    "bag of lost souls",
+    "soulharvester",
+    "duskreaver",
+    "grim scythe",
+    "simple sickle",
+    "scythe",
+    "sickle",
+    "harvest skull",
+    "weathered skull",
+    "heavenly skull",
+    "skull",
+    "cat-o-lantern",
+    "black cat",
+    "scarecrow",
+    "jack-o-lantern",
+    "haunted bat",
+    "all-seeing bat",
+    "ancient soul",
+    "flying broomstick",
+    "cemetery sweeper",
+    "bloodsucker",
+    "rebirth mask",
+    "bat visor",
+    "unblinking overwatch",
+    "trick-or-treat",
+    "jelly jar",
+    "candy swirl",
+    "cursed candy",
+    "spiderweb",
+    "lantern",
+    "graveyard soil",
+    "eyeball",
+    "lucky clover",
+    "poison apple",
+    "spiked shield",
+    "tower shield",
+    "knight's shield",
+    "knight's aegis",
+    "plate armor",
+    "chainmail",
+    "leather armor",
+    "wooden buckler",
+)
+
+_ENOCH_TIER_A: tuple[str, ...] = (
+    "harvest pumpkin",
+    "pumpkin patch",
+    "shield",
+    "buckler",
+    "armor",
+    "helm",
+    "clover",
+    "health potion",
+    "mana potion",
+    "heroic potion",
+    "ruby",
+    "emerald",
+    "sapphire",
+    "topaz",
+    "amethyst",
+    "boots",
+    "gloves",
+    "ring",
+    "amulet",
+    "candy",
+    "bat",
+    "soul",
+)
+
+_ENOCH_JUNK_WORDS: tuple[str, ...] = (
+    "banana",
+    "witd rose",
+    "wild rose",
+    "rock",
+    "pebble",
+    "coal",
+    "fisherman",
+    "hook",
+    "wooden stick",
+    "brown rat",
+    "rat",
+    "carp",
+    "fish",
+    "sausage",
+    "cheese",
+    "garlic",
+    "coconut",
+    "bow tie",
+    "bowtie",
+    "stinkbug",
+    "wooden club",
+    "club",
+    "tusk",
+    "watermelon",
+    "torch",
+    "succulent",
+    "night dahlia",
+    "ginseng",
+    "longing begonia",
+    "present",
+    "snowball",
+    "boulder",
+)
+
+_ENOCH_PROTECTED_BOARD_WORDS: tuple[str, ...] = tuple(
+    w for w in _SHARED_PROTECTED_BOARD_WORDS if w != "banana"
+) + (
+    "scythe",
+    "sickle",
+    "soulharvester",
+    "duskreaver",
+    "rebirth mask",
+    "lantern",
+    "skull",
+    "black cat",
+    "scarecrow",
+    "trick-or-treat",
+    "candy swirl",
+    "cursed candy",
+    "poison apple",
+    "graveyard soil",
+)
+
+_ENOCH_PROTECTED_STORAGE_WORDS: tuple[str, ...] = tuple(
+    w for w in _SHARED_PROTECTED_STORAGE_WORDS if w != "banana"
+) + (
+    "scythe",
+    "sickle",
+    "soulharvester",
+    "duskreaver",
+    "rebirth mask",
+    "lantern",
+    "skull",
+    "black cat",
+    "scarecrow",
+    "trick-or-treat",
+    "candy swirl",
+    "cursed candy",
+    "poison apple",
+    "graveyard soil",
+)
+
+_ENOCH_ITEM_CAPS: dict[str, int] = {
+    "harvest_pumpkin": 2,
+    "eyeball": 2,
+    "sash": 1,
+    "whetstone": 1,
+    "dagger": 1,
+    "throwing_hatchet": 1,
+    "wooden_sword": 1,
+    "nightshade": 1,
+    "banana": 0,
+    "rock": 0,
+    "wooden_stick": 0,
+}
+
+ENOCH_POLICY = HeroItemPolicy(
+    hero="enoch",
+    tier_s=_ENOCH_TIER_S,
+    tier_a=_ENOCH_TIER_A,
+    avoid_always=("banana", "witd rose", "wild rose", "teapot"),
+    avoid_late=("wooden stick", "rock", "broom", "throwing hatchet", "wooden sword"),
+    junk_shop_words=_ENOCH_JUNK_WORDS,
+    junk_board_words=_ENOCH_JUNK_WORDS + ("throwing hatchet", "wooden sword", "sash", "whetstone"),
+    junk_storage_words=_ENOCH_JUNK_WORDS + ("throwing hatchet", "wooden sword"),
+    protected_board_words=_ENOCH_PROTECTED_BOARD_WORDS,
+    protected_storage_words=_ENOCH_PROTECTED_STORAGE_WORDS,
+    disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
+    item_caps=_ENOCH_ITEM_CAPS,
+    permanent_cap_ids=frozenset({"banana", "rock", "wooden_stick", "dagger", "throwing_hatchet", "sash"}),
+)
+
 _POLICIES: dict[str, HeroItemPolicy] = {
     "ronan": RONAN_POLICY,
+    "enoch": ENOCH_POLICY,
     "default": DEFAULT_POLICY,
 }
 
@@ -610,7 +806,7 @@ def get_hero_policy(hero: str) -> HeroItemPolicy:
     return _POLICIES.get(hero.strip().lower(), DEFAULT_POLICY)
 
 
-def validate_hero_policy(policy: HeroItemPolicy) -> list[str]:
+def validate_hero_policy(policy: HeroItemPolicy, catalog: Any | None = None) -> list[str]:
     """Return any internal policy contradictions (e.g., Tier S item also marked junk/avoid)."""
     issues: list[str] = []
     avoid_set = set(policy.avoid_always)
@@ -631,5 +827,20 @@ def validate_hero_policy(policy: HeroItemPolicy) -> list[str]:
             issues.append(f"{policy.hero}: '{tok}' in both protected_board_words and junk_board_words")
         if tok in avoid_set:
             issues.append(f"{policy.hero}: '{tok}' in both protected_board_words and avoid_always")
+
+    if catalog is not None:
+        for item in catalog.items.values():
+            name = getattr(item, "name", "") or getattr(item, "id", "")
+            if policy.is_tier_s(name) and (
+                policy.is_avoid_always(name)
+                or policy.is_junk_shop(name)
+                or policy.is_junk_board(name)
+                or policy.is_junk_storage(name)
+            ):
+                issues.append(f"{policy.hero}: Tier-S catalog item '{name}' triggered avoid/junk")
+            if policy.is_protected_board(name) and policy.is_junk_board(name):
+                issues.append(f"{policy.hero}: protected board item '{name}' triggered junk_board")
+            if policy.is_protected_storage(name) and policy.is_junk_storage(name):
+                issues.append(f"{policy.hero}: protected storage item '{name}' triggered junk_storage")
 
     return issues

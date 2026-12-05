@@ -453,7 +453,7 @@ class BagOpsMixin:
             else:
                 self._controller.drag(cur_sx, cur_sy, dx, dst_y, duration_ms=260)
             if self._settle_delay_s > 0:
-                time.sleep(0.22)
+                time.sleep(0.30)
             frame = self._controller.screencap()
             if hasattr(self._recognizer, "detect_occupied_cells"):
                 occ_now_set = self._recognizer.detect_occupied_cells(frame, unlocked_mask)
@@ -549,6 +549,11 @@ class BagOpsMixin:
                                     return True, retry_frame, origin
                                 frame = retry_frame
                     return False, frame, None
+                elif idx == 0 and after_gold is not None and after_gold >= before_gold:
+                    # Pickup likely missed a small/offset 1x1 sprite (e.g. Speed Essence, Lucky Clover);
+                    # nudge attempt #2 deeper onto the sprite body away from the top-left coin badge.
+                    cur_sx = min(cal.resolution.width - 10, sx + max(14, int(26 * cal.resolution.width / 1080)))
+                    cur_sy = min(int(cal.resolution.height * 0.50), sy + max(14, int(26 * cal.resolution.height / 2400)))
             if idx == 0:
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
                 cur_sx, cur_sy = sx, sy + max(12, round(25 * cal.resolution.height / 2400))

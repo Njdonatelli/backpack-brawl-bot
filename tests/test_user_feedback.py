@@ -147,7 +147,7 @@ def test_read_tail_thoughts_seeks_large_file(tmp_path: Path) -> None:
     assert [e["seq"] for e in filtered] == [i for i in range(500, 1000, 50)]
 
 
-def test_push_event_result_emits_thought_and_sms(tmp_path: Path, monkeypatch: object) -> None:
+def test_push_event_result_emits_thought_without_sms(tmp_path: Path, monkeypatch: object) -> None:
     import subprocess
     from types import SimpleNamespace
 
@@ -169,8 +169,9 @@ def test_push_event_result_emits_thought_and_sms(tmp_path: Path, monkeypatch: ob
         sms_to="6199079955@tmomail.net",
         thoughts_path=tp,
     )
-    assert res["sms_ok"] is True
-    assert len(calls) == 1 and "6199079955@tmomail.net" in calls[0]
+    assert res["sms_ok"] is False
+    assert res["sms_to"] is None
+    assert calls == []
     evts, _ = read_tail_thoughts(tp, limit=5)
     assert len(evts) == 1
     assert evts[0]["tag"] == "MINIGAME"

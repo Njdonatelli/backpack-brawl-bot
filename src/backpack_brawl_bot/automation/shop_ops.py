@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from typing import Any
 
 from backpack_brawl_bot.automation.board_geometry import (
@@ -15,9 +16,9 @@ from backpack_brawl_bot.automation.board_geometry import (
 )
 from backpack_brawl_bot.automation.storage_vision import is_crafting_hammer_ready
 from backpack_brawl_bot.models import Coord, GameState, ScreenState
-from backpack_brawl_bot.solver.enoch_strategy import score_enoch_boon
+from backpack_brawl_bot.solver.board_ev import best_swap_for_offer
 from backpack_brawl_bot.solver.hero_policy import get_hero_policy
-from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon
+from backpack_brawl_bot.solver.hero_strategy import score_hero_boon
 from backpack_brawl_bot.state import TrackedItem
 from backpack_brawl_bot.vision import CalibrationConfig
 from backpack_brawl_bot.vision.tooltip import parse_tooltip_texts
@@ -77,6 +78,28 @@ class ShopOpsMixin:
         top_joined = " ".join(b.text.lower() for b in top_boxes)
 
         if "relic" in top_joined or "unique" in top_joined:
+            # Evaluate visible Relic/Unique offerings before picking; if a free 'Reroll' button
+            # is visible and offerings score weakly for our hero, reroll ONCE first (Nick rule #8).
+            if self._settle_delay_s > 0 and "relic" in top_joined:
+                reroll_btn = next(
+                    (
+                        b
+                        for b in top_boxes
+                        if "reroll" in b.text.strip().lower()
+                        and "$" not in b.text
+                        and "gem" not in b.text.lower()
+                    ),
+                    None,
+                )
+                relic_score = score_hero_boon(self._hero, top_joined)
+                if reroll_btn is not None and relic_score < 4.5:
+                    self._controller.click(int(reroll_btn.cx), int(reroll_btn.cy))
+                    executed_ops.append({"kind": "reroll_relic", "prev_score": round(relic_score, 2)})
+                    self._sleep(0.75)
+                    last_frame = self._controller.screencap()
+                    top_boxes = detect_boxes(last_frame[:fh_top, :])
+                    top_joined = " ".join(b.text.lower() for b in top_boxes)
+
             x_fracs = (
                 (0.50, 0.67, 0.33, 0.76, 0.41, 0.24, 0.59)
                 if "unique" in top_joined
@@ -132,12 +155,11 @@ class ShopOpsMixin:
             if choose_btns:
                 best_btn = choose_btns[0]
                 best_bscore = float("-inf")
-                boon_fn = score_enoch_boon if self._hero == "enoch" else score_ronan_boon
                 for idx_c, btn_c in enumerate(choose_btns):
                     col_x1 = int(fw_f * (idx_c / max(1, len(choose_btns))))
                     col_x2 = int(fw_f * ((idx_c + 1) / max(1, len(choose_btns))))
                     col_txt = " ".join(b.text for b in top_boxes if col_x1 <= b.cx <= col_x2)
-                    sc = boon_fn(col_txt)
+                    sc = score_hero_boon(self._hero, col_txt)
                     if sc > best_bscore:
                         best_bscore = sc
                         best_btn = btn_c
@@ -163,18 +185,30 @@ class ShopOpsMixin:
         *,
         round_num: int = 1,
         allow_uncommon: bool = False,
+        offer_item_id: str | None = None,
+        offer_cost: int = 1,
+        unlocked_cells: int = 20,
     ) -> TrackedItem | None:
-        """Find the weakest filler item on the tracked board safe to sell for an upgrade."""
+        """Find the weakest filler item on the tracked board safe to sell for an upgrade.
+
+        When `offer_item_id` is supplied, ranks eligible unprotected weak fillers by exact
+        marginal swap EV (`board_ev.best_swap_for_offer`), falling back to deterministic
+        `(is_junk, rarity, base_power, sell_val)` ordering if no net-positive EV swap exists.
+        """
         if self._tracker is None or not self._tracker.placed_items:
             return None
         weapon_cnt = self._tracker.weapon_count(self._catalog)
-        board_ids = {ti.item_id for ti in self._tracker.placed_items}
-        # Protect at most 1 instance per active recipe ingredient (never lock duplicate copies).
+        board_counts = Counter(ti.item_id for ti in self._tracker.placed_items)
+        # Protect at most 1 instance per active recipe ingredient (never lock duplicate copies,
+        # and require >= 2 copies on board for self-merge recipes like (tusk, tusk)).
         protected_instance_ids: set[str] = set()
         protected_item_ids: set[str] = set()
         for recipe in self._catalog.recipes.values():
             ing_a, ing_b = recipe.ingredients
-            if ing_a in board_ids and ing_b in board_ids:
+            if ing_a == ing_b:
+                if board_counts[ing_a] >= 2:
+                    protected_item_ids.add(ing_a)
+            elif board_counts[ing_a] >= 1 and board_counts[ing_b] >= 1:
                 protected_item_ids.add(ing_a)
                 protected_item_ids.add(ing_b)
         if round_num < 10:
@@ -184,6 +218,7 @@ class ShopOpsMixin:
                     protected_instance_ids.add(ti.instance_id)
                     seen_prot.add(ti.item_id)
 
+        policy = getattr(self, "_hero_policy", None) or get_hero_policy(getattr(self, "_hero", "ronan"))
         allowed_rarities = ("common", "uncommon") if allow_uncommon else ("common",)
         candidates: list[tuple[tuple[int, int, float, int], TrackedItem]] = []
         for ti in self._tracker.placed_items:
@@ -203,7 +238,7 @@ class ShopOpsMixin:
                 continue
             base_power = float(item_def.base_power) if item_def is not None else 1.0
             sell_val = int(item_def.sell_value) if item_def is not None else 1
-            is_junk = any(
+            is_junk = policy.is_junk_board(low_id.replace("_", " ")) or any(
                 k in low_id
                 for k in ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage", "torch", "skull")
             )
@@ -212,6 +247,25 @@ class ShopOpsMixin:
             )
         if not candidates:
             return None
+        if offer_item_id and offer_item_id in self._catalog.items:
+            eligible_ids = {ti.item_id for _, ti in candidates}
+            board_ids = [ti.item_id for ti in self._tracker.placed_items]
+            protected_non_eligible = frozenset(set(board_ids) - eligible_ids)
+            swap = best_swap_for_offer(
+                board_ids,
+                offer_item_id,
+                self._catalog,
+                hero=getattr(self, "_hero", "enoch"),
+                gold_cost=max(1, int(offer_cost)),
+                round_num=round_num,
+                unlocked_cells=unlocked_cells,
+                protected_ids=protected_non_eligible,
+            )
+            if swap is not None and swap.drop_item_id is not None:
+                matching = [pair for pair in candidates if pair[1].item_id == swap.drop_item_id]
+                if matching:
+                    matching.sort(key=lambda pair: pair[0])
+                    return matching[0][1]
         candidates.sort(key=lambda pair: pair[0])
         return candidates[0][1]
 
@@ -229,6 +283,7 @@ class ShopOpsMixin:
         empty_cells: list[Coord] | None = None,
         already_scanned: set[Coord] | None = None,
         max_inspect: int = 5,
+        deadline_ts: float | None = None,
     ) -> tuple[bool, Any]:
         """Inspect occupied board cells via tooltip and sell weak junk/common filler.
 
@@ -303,6 +358,8 @@ class ShopOpsMixin:
         cell_time_s = max(1.0, float(getattr(self, "_screencap_s", 0.6)) + 0.6)
         target_cells = min(max_inspect, 6) if max_inspect >= 6 else min(max_inspect, 4)
         scan_deadline = time.monotonic() + min(30.0, max(4.5, target_cells * cell_time_s))
+        if deadline_ts is not None:
+            scan_deadline = min(scan_deadline, deadline_ts)
 
         for cell in sampled:
             if time.monotonic() >= scan_deadline:
@@ -310,14 +367,14 @@ class ShopOpsMixin:
             scanned.add(cell)
             cx, cy = _cell_center(cal, cell)
             self._controller.click(cx, cy)
-            self._sleep(0.15)
+            self._sleep(0.28)
             tip_frame = self._controller.screencap()
             th, tw = tip_frame.shape[:2]
             overlay = tip_frame[int(th * 0.06) : int(th * 0.56), int(tw * 0.04) : int(tw * 0.96)]
             boxes = detect_boxes(overlay)
             tip = parse_tooltip_texts([b.text for b in boxes])
             self._controller.click(*dismiss_xy)
-            self._sleep(0.08)
+            self._sleep(0.18)
 
             low_name = tip.name.lower()
             if tip.is_bag or low_name in ("unknown", ""):
@@ -353,8 +410,15 @@ class ShopOpsMixin:
             ):
                 continue
 
+            is_excess_enoch_pumpkin = (
+                getattr(self, "_hero", "ronan") == "enoch"
+                and "harvest pumpkin" in low_name
+                and self._tracker is not None
+                and sum(1 for ti in self._tracker.placed_items if ti.item_id == "harvest_pumpkin") >= 3
+            )
             is_known_junk = (
                 policy.is_junk_board(low_name)
+                or is_excess_enoch_pumpkin
                 or is_disposable_plain_dagger
                 or is_disposable_broadsword
                 or (

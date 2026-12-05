@@ -79,3 +79,102 @@ def test_build_trend_digest_filters_short_runs_and_orders_chronologically(tmp_pa
     assert digest["trend"][0]["log"] == "run_good.jsonl"
     assert digest["trend"][0]["turns"] == 6
     assert digest["trend"][0]["avg_storage"] == 1.0
+
+
+def _make_old_run(path: Path, size_bytes: int, age_s: float = 120.0) -> None:
+    line = '{"screen": "SHOP", "turn": 1, "gold": 5, "storage_blobs": 0}\n'
+    reps = max(1, (size_bytes // len(line)) + 1)
+    content = (line * reps)[:size_bytes]
+    path.write_text(content, encoding="utf-8")
+    ts = time.time() - age_s
+    os.utime(path, (ts, ts))
+
+
+def test_compute_runs_fingerprint_ignores_821_byte_stub(tmp_path: Path) -> None:
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    _make_old_run(runs_dir / "run_1.jsonl", 2000)
+    fp1 = auto_improve.compute_runs_fingerprint(runs_dir)
+
+    # Adding an 821-byte empty/aborted stub must not change the fingerprint.
+    _make_old_run(runs_dir / "run_stub.jsonl", 821)
+    fp2 = auto_improve.compute_runs_fingerprint(runs_dir)
+    assert fp2 == fp1
+
+    # Adding a substantial (>= 1500 byte) log changes the fingerprint.
+    _make_old_run(runs_dir / "run_2.jsonl", 1600)
+    fp3 = auto_improve.compute_runs_fingerprint(runs_dir)
+    assert fp3 != fp1
+
+
+def test_run_pipeline_skips_when_unchanged_and_reruns_on_new_log_or_force(
+    tmp_path: Path, monkeypatch
+) -> None:
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    _make_old_run(runs_dir / "run_1.jsonl", 2000)
+
+    steps_called: list[list[str]] = []
+    monkeypatch.setattr(auto_improve, "_run_step", lambda cmd, cwd, timeout_s=1800: steps_called.append(cmd))
+
+    class _FakeAudit:
+        healthy = True
+        verified_shape_count = 1
+        total_items = 1
+        missing_shape_count = 0
+        tooltip_cache_corrupt_count = 0
+        blocking_issues: list[str] = []
+        review_model = "test"
+        implementation_model = "test"
+
+    import backpack_brawl_bot.automation.architecture_audit as audit_mod
+
+    monkeypatch.setattr(audit_mod, "run_architecture_and_data_audit", lambda root: _FakeAudit())
+    monkeypatch.setattr(
+        audit_mod,
+        "save_architecture_audit",
+        lambda rep, out_dir: (out_dir / "a.json", out_dir / "a.md"),
+    )
+
+    # First run executes steps and saves fingerprint.
+    res1 = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True)
+    assert "skipped" not in res1
+    assert len(steps_called) == 2
+
+    # Second run with no new substantial runs short-circuits.
+    steps_called.clear()
+    res2 = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True)
+    assert res2["skipped"] is True
+    assert res2["reason"] == "no_new_substantial_runs"
+    assert steps_called == []
+
+    # Force bypasses short-circuit.
+    res_force = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True, force=True)
+    assert "skipped" not in res_force
+    assert len(steps_called) == 2
+
+    # New substantial log triggers re-run without force.
+    steps_called.clear()
+    _make_old_run(runs_dir / "run_2.jsonl", 2000, age_s=60.0)
+    res3 = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True)
+    assert "skipped" not in res3
+    assert len(steps_called) == 2
+
+
+def test_atomic_strategy_promotion_replaces_without_leftover_tmp(tmp_path: Path, monkeypatch) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    strat_path = data_dir / "optimized_strategies.json"
+    _write_strategy(strat_path, "ronan", "gold", 0.50)
+
+    def _fake_run_step(cmd: list[str], cwd: Path, timeout_s: int = 1800) -> None:
+        out_idx = cmd.index("--output") + 1
+        _write_strategy(Path(cmd[out_idx]), "ronan", "gold", 0.75)
+
+    monkeypatch.setattr(auto_improve, "_run_step", _fake_run_step)
+
+    res = auto_improve._run_gated_sweep(tmp_path, hero="ronan", rank="gold", n_matches=4)
+    assert res["promoted"] is True
+    assert res["cand_win_rate"] == 0.75
+    assert auto_improve._strategy_win_rate(strat_path, "ronan", "gold") == 0.75
+    assert not strat_path.with_suffix(".json.tmp").exists()

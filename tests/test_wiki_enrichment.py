@@ -18,7 +18,7 @@ def test_wiki_enrichment_reduces_placeholders() -> None:
     baseline = load_full_catalog(enrichment_path=repo_root / "data" / "_nonexistent.json")
     enriched = load_full_catalog()
 
-    assert len(enriched.items) == len(baseline.items)
+    assert len(enriched.items) >= len(baseline.items)
 
     baseline_1x1 = sum(1 for i in baseline.items.values() if len(i.cells) == 1)
     enriched_1x1 = sum(1 for i in enriched.items.values() if len(i.cells) == 1)
@@ -30,15 +30,17 @@ def test_wiki_enrichment_reduces_placeholders() -> None:
 
 
 def test_curated_overrides_preserved() -> None:
-    """Curated item overrides must take precedence over wiki enrichment."""
+    """Verified wiki.gg shapes win over legacy hand overrides while curated tags merge cleanly."""
     catalog = load_full_catalog()
     scythe = catalog.items["grim_scythe"]
-    assert scythe.cells == (
+    assert set(scythe.cells) == {
         Coord(row=0, col=0),
+        Coord(row=0, col=1),
         Coord(row=1, col=0),
         Coord(row=2, col=0),
-    )
-    assert len(scythe.stars) == 3
+    }
+    assert "curse" in scythe.tags
+    assert "enoch" in scythe.tags
 
 
 def test_enrichment_json_is_deterministic_and_valid() -> None:

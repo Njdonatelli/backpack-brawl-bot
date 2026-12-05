@@ -26,6 +26,36 @@ class Catalog:
         """Return a RecipeDef by ID or raise KeyError."""
         return self.recipes[recipe_id]
 
+    def for_hero(self, hero: str) -> Catalog:
+        """Return a hero-scoped view keeping only `hero`-exclusive and `Shared` items/recipes."""
+        target = hero.strip().lower()
+        if not target or target == "shared":
+            return self
+        scoped_items = {
+            iid: item
+            for iid, item in self.items.items()
+            if (item.hero or "shared").strip().lower() in ("shared", "", target)
+        }
+        scoped_recipes = {
+            rid: rec
+            for rid, rec in self.recipes.items()
+            if rec.ingredients[0] in scoped_items
+            and rec.ingredients[1] in scoped_items
+            and (rec.result_id in scoped_items or rec.result_id not in self.items)
+        }
+        scoped_multi = tuple(
+            (ings, res)
+            for ings, res in self.multi_recipes
+            if all(ing in scoped_items for ing in ings)
+            and (res in scoped_items or res not in self.items)
+        )
+        return Catalog(
+            items=scoped_items,
+            recipes=scoped_recipes,
+            starter_seed=self.starter_seed,
+            multi_recipes=scoped_multi,
+        )
+
 
 def load_catalog(
     items_path: Path | None = None,

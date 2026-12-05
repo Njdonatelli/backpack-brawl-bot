@@ -223,7 +223,7 @@ def test_enoch_optimizer_winning_parameters() -> None:
         score_enoch_offer,
     )
 
-    assert ENOCH_TARGET_BAG_CELLS == 40
+    assert ENOCH_TARGET_BAG_CELLS == 52
     assert ENOCH_BAG_PRIORITY_UNTIL_ROUND == 14
     assert ENOCH_MAX_STAMINA_RATIO == 1.35
     assert ENOCH_STAMINA_OVERDRAFT_PENALTY == 8.0
@@ -238,35 +238,35 @@ def test_enoch_optimizer_winning_parameters() -> None:
         stamina_cost=0.0,
         has_craft=False,
     )
-    # Still gets full +24 bag expansion bonus at 32 cells (<40) in round 12 (<=14)
+    # Still gets full +28 bag expansion bonus at 32 cells (<48) in round 12 (<=14)
     bag_sc, bag_reason = score_enoch_offer(
         bag_tip, "bag_of_lost_souls", cost=7, on_sale=False, round_num=12,
         unlocked_cells=32, weapons_count=2, empty_cells=4,
     )
-    assert "bag_expansion(+24)" in bag_reason
+    assert "bag_expansion(+28)" in bag_reason
     assert bag_sc > 30.0
 
-    # Stamina overdraft beyond 1.35x regen incurs -8.0 penalty when >=2 weapons
-    scythe = ItemTooltip(
-        name="Simple Sickle",
+    # Stamina overdraft beyond 1.35x regen incurs -8.0 penalty on non-scythe weapons when >=2 weapons
+    axe = ItemTooltip(
+        name="Battle Axe",
         category="weapon",
-        rarity="common",
+        rarity="rare",
         is_bag=False,
         stamina_cost=1.5,
         has_craft=False,
     )
     sc_ok, _ = score_enoch_offer(
-        scythe, "simple_sickle", cost=4, on_sale=False, round_num=6,
+        axe, "battle_axe", cost=6, on_sale=False, round_num=6,
         unlocked_cells=24, weapons_count=2, empty_cells=4,
         stamina_demand_per_sec=0.5, stamina_regen=1.15,
     )
     sc_over, reason_over = score_enoch_offer(
-        scythe, "simple_sickle", cost=4, on_sale=False, round_num=6,
+        axe, "battle_axe", cost=6, on_sale=False, round_num=6,
         unlocked_cells=24, weapons_count=2, empty_cells=4,
         stamina_demand_per_sec=1.4, stamina_regen=1.15,
     )
     assert "stamina_overdraft" in reason_over
-    assert sc_over == sc_ok - 8.0
+    assert abs(sc_over - (sc_ok - 8.0)) < 1e-6
 
 
 def test_sell_storage_sweep_sells_items_and_updates_gold() -> None:
@@ -492,3 +492,183 @@ def test_v0944_endgame_carry_upgrade_not_overdraft_blocked() -> None:
     )
     assert sc_dry <= -14.0, rsn_dry
     assert "stamina" in rsn_dry or "cap" in rsn_dry, rsn_dry
+
+
+def test_enoch_nick_feedback_tuning_rules() -> None:
+    """Verify Nick's 27 live Enoch rules: Scythe > Dagger, no Bananas, Medium Bags to 52, Hero Bag wrap."""
+    from backpack_brawl_bot.automation.board_geometry import _bag_candidate_targets, _cell_center
+    from backpack_brawl_bot.automation.user_feedback import build_item_directives
+    from backpack_brawl_bot.models import Coord, load_full_catalog
+    from backpack_brawl_bot.solver.enoch_strategy import score_enoch_offer
+    from backpack_brawl_bot.solver.hero_policy import (
+        ENOCH_POLICY,
+        get_hero_policy,
+        validate_hero_policy,
+    )
+
+    cat = load_full_catalog()
+    assert get_hero_policy("enoch") is ENOCH_POLICY
+    assert validate_hero_policy(ENOCH_POLICY, cat) == []
+    assert ENOCH_POLICY.is_junk_board("Banana") is True
+    assert ENOCH_POLICY.is_protected_board("Banana") is False
+
+    # 1. Scythe line crushes plain Dagger even when weapons_count >= 2
+    sickle_tip = ItemTooltip(
+        name="Simple Sickle", category="weapon", rarity="common", is_bag=False, stamina_cost=1.0, has_craft=True
+    )
+    dagger_tip = ItemTooltip(
+        name="Dagger", category="weapon", rarity="rare", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_sickle, rsn_sickle = score_enoch_offer(
+        sickle_tip, "simple_sickle", cost=4, on_sale=False, round_num=6,
+        unlocked_cells=36, weapons_count=2, empty_cells=4,
+        board_item_ids=["simple_sickle", "harvest_pumpkin"], catalog=cat,
+    )
+    sc_dagger, rsn_dagger = score_enoch_offer(
+        dagger_tip, "dagger", cost=4, on_sale=False, round_num=6,
+        unlocked_cells=36, weapons_count=2, empty_cells=4,
+        board_item_ids=["simple_sickle", "harvest_pumpkin"], catalog=cat,
+    )
+    assert sc_sickle > sc_dagger + 25.0, f"sickle={sc_sickle} ({rsn_sickle}) vs dagger={sc_dagger} ({rsn_dagger})"
+
+    # 2. Banana and OCR typo 'Witd Rose' hard-rejected on Enoch; hero-scoped feedback preserves Ronan Banana
+    ban_tip = ItemTooltip(name="Banana", category="accessory", rarity="common", is_bag=False, stamina_cost=0.0, has_craft=True)
+    rose_tip = ItemTooltip(name="Witd Rose", category="accessory", rarity="common", is_bag=False, stamina_cost=0.0, has_craft=False)
+    sc_ban, _ = score_enoch_offer(ban_tip, "banana", cost=3, on_sale=False, round_num=4, unlocked_cells=28, weapons_count=1, empty_cells=5)
+    sc_rose, _ = score_enoch_offer(rose_tip, None, cost=3, on_sale=False, round_num=4, unlocked_cells=28, weapons_count=1, empty_cells=5)
+    assert sc_ban == -20.0
+    assert sc_rose == -20.0
+
+    dirs = build_item_directives([{"kind": "avoid", "text": "Enoch does not need bananas", "item": "Enoch does not need bananas"}])
+    assert dirs.delta_for("Banana", hero="enoch")[0] < 0
+    assert dirs.delta_for("Banana", hero="ronan")[0] == 0.0
+
+    # 3. Medium Bag stays high priority past 40 unlocked cells + Clover combines with Poison Apple
+    bag_tip = ItemTooltip(name="Medium Bag", category="bag", rarity="common", is_bag=True, stamina_cost=0.0, has_craft=False)
+    sc_bag, rsn_bag = score_enoch_offer(bag_tip, "medium_bag", cost=3, on_sale=False, round_num=8, unlocked_cells=42, weapons_count=2, empty_cells=2)
+    assert sc_bag > 30.0, rsn_bag
+    assert "medium_bag_value" in rsn_bag
+
+    clov_tip = ItemTooltip(name="Lucky Clover", category="accessory", rarity="uncommon", is_bag=False, stamina_cost=0.0, has_craft=True)
+    sc_clov, rsn_clov = score_enoch_offer(
+        clov_tip, "lucky_clover", cost=3, on_sale=True, round_num=5, unlocked_cells=32, weapons_count=1, empty_cells=6,
+        board_item_ids=["poison_apple", "simple_sickle"], catalog=cat,
+    )
+    assert "clover_poison_apple_craft(+18)" in rsn_clov
+    assert "sale(+7.5)" in rsn_clov
+    assert sc_clov > 50.0
+
+    # 4. New 2x2 bags prioritize wrapping around the Character-Specific Hero Bag (rows 2..3, cols 4..6)
+    cal = load_calibration()
+    mask = [[False for _ in range(9)] for _ in range(6)]
+    for r in (2, 3):
+        for c in (2, 3, 4, 5, 6):
+            mask[r][c] = True
+    targs = _bag_candidate_targets(cal, mask, min_w=2, min_h=2)
+    assert targs
+    tx, ty = targs[0]
+    # Top/bottom/right adjacent to Hero Bag (cols 4..6): x must be near cols 4..7, NOT far left col 0..1!
+    c3_x, _ = _cell_center(cal, Coord(row=0, col=3))
+    assert tx >= c3_x, f"Expected first 2x2 bag near Hero Bag perimeter (>=x={c3_x}), got ({tx}, {ty})"
+
+
+def test_milestone1_enoch_hero_and_item_synergy() -> None:
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.solver.enoch_strategy import score_enoch_offer
+    from backpack_brawl_bot.solver.synergy import (
+        detect_build_arc,
+        load_wiki_synergy_index,
+        score_item_synergy,
+    )
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    idx = load_wiki_synergy_index()
+    assert len(idx) >= 500
+    assert "soul_trapper" in idx["graveyard_soil"].star_target_tags
+    assert "pet" in idx["bat_visor"].star_target_tags
+    assert "soul_trapper" in idx["simple_sickle"].types
+
+    # Enoch archetype detection distinguishes soul_scythe and pet_swarm
+    arc_soul = detect_build_arc(
+        ["simple_sickle", "grim_scythe", "graveyard_soil"], hero="enoch", round_num=4
+    )
+    assert arc_soul.arc == "soul_scythe"
+    arc_pet = detect_build_arc(
+        ["black_cat", "haunted_bat", "all_seeing_bat"], hero="enoch", round_num=5
+    )
+    assert arc_pet.arc == "pet_swarm"
+
+    # Item-to-item star matching: Graveyard Soil wants Simple Sickle; Bat Visor wants Black Cat
+    syn_soil_hit = score_item_synergy(
+        "graveyard_soil", "Graveyard Soil", ["simple_sickle"], hero="enoch", round_num=3
+    )
+    syn_soil_empty = score_item_synergy(
+        "graveyard_soil", "Graveyard Soil", [], hero="enoch", round_num=3
+    )
+    assert syn_soil_hit.star_delta > 0.0
+    assert "simple_sickle" in syn_soil_hit.matched_stars
+    assert syn_soil_hit.total > syn_soil_empty.total + 4.0
+
+    syn_visor_pet = score_item_synergy(
+        "bat_visor", "Bat Visor", ["black_cat", "haunted_bat"], hero="enoch", round_num=5
+    )
+    syn_visor_none = score_item_synergy(
+        "bat_visor", "Bat Visor", ["sash"], hero="enoch", round_num=5
+    )
+    assert syn_visor_pet.star_delta >= 6.0
+    assert syn_visor_none.star_delta == 0.0
+    assert syn_visor_pet.total > syn_visor_none.total + 5.0
+
+    # Blind craft(+12) is gone: off-class common filler with has_craft=True is rejected (< 0)
+    cat = load_catalog()
+    board = ["simple_sickle", "harvest_pumpkin", "eyeball"]
+    for name, iid, catg, cost in (
+        ("Sash", "sash", "accessory", 3),
+        ("Traveler's Hat", "traveler_s_hat", "armor", 3),
+        ("Nightshade", "nightshade", "accessory", 2),
+    ):
+        tip = ItemTooltip(
+            name=name,
+            category=catg,
+            rarity="common",
+            is_bag=False,
+            stamina_cost=0.0,
+            has_craft=True,
+        )
+        sc, rsn = score_enoch_offer(
+            tip,
+            iid,
+            cost=cost,
+            on_sale=False,
+            round_num=3,
+            unlocked_cells=28,
+            weapons_count=1,
+            empty_cells=5,
+            board_item_ids=board,
+            catalog=cat,
+        )
+        assert sc < 0.0, f"{name} should be rejected, got {sc} ({rsn})"
+
+    # Hero-synergistic Enoch items decisively outrank off-class filler
+    soil_tip = ItemTooltip(
+        name="Graveyard Soil",
+        category="accessory",
+        rarity="rare",
+        is_bag=False,
+        stamina_cost=0.0,
+        has_craft=True,
+    )
+    sc_soil, rsn_soil = score_enoch_offer(
+        soil_tip,
+        "graveyard_soil",
+        cost=4,
+        on_sale=False,
+        round_num=3,
+        unlocked_cells=28,
+        weapons_count=1,
+        empty_cells=5,
+        board_item_ids=board,
+        catalog=cat,
+    )
+    assert sc_soil > 25.0, rsn_soil
+    assert "stars_want_board(simple_sickle" in rsn_soil

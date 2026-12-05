@@ -281,7 +281,7 @@ def test_http_api_endpoints(shared_engine: VirtualMatchEngine) -> None:
             method="POST",
             payload={
                 "hero": "enoch",
-                "items": ["wooden_sword", "whetstone", "healing_herb"],
+                "items": ["wooden_sword", "whetstone", "apple"],
                 "time_limit_s": 0.3,
             },
         )

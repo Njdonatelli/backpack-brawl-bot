@@ -1147,3 +1147,97 @@ def test_ronan_v0924_rejects_late_chest_clutter_and_boots_as_stamina_sustain() -
         gold=20, catalog=cat,
     )
     assert sc_lance <= -14.0 and ("stamina_cap" in r_lance or "stamina_overdraft" in r_lance)
+
+
+def test_enoch_sell_storage_sweep_sells_overflow_harvest_pumpkin() -> None:
+    """Enoch sells excess Harvest Pumpkins clogging Storage once >=2 sit on board, but keeps them when <2."""
+    from types import SimpleNamespace
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import GameState, GridState, ScreenState, load_catalog
+    from backpack_brawl_bot.state.board_tracker import PersistentBoardTracker, TrackedItem
+
+    cal = _make_cal().scale_to(1600, 720)
+    cat = load_catalog(include_unlocked=True)
+    # Frame with one bright orange 2x1 Harvest Pumpkin blob in Storage strip (x=200..300, y=1450..1510)
+    frame_with_pumpkin = np.full((1600, 720, 3), (24, 22, 20), dtype=np.uint8)
+    frame_with_pumpkin[1450:1510, 200:310] = (30, 120, 220)
+    frame_empty_storage = np.full((1600, 720, 3), (24, 22, 20), dtype=np.uint8)
+
+    class _FakeOcr:
+        def detect_boxes(self, _img: np.ndarray) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(text="Harvest Pumpkin", cx=300.0, cy=300.0),
+                SimpleNamespace(text="Common", cx=300.0, cy=340.0),
+            ]
+
+    class _FakeRec:
+        ocr_fn = _FakeOcr()
+
+        def __init__(self) -> None:
+            self.gold = 20
+
+        def parse_hud_int(self, _img: np.ndarray, key: str) -> int | None:
+            return self.gold if key == "gold" else None
+
+    class _FakeCtrl:
+        def __init__(self, rec: _FakeRec) -> None:
+            self.rec = rec
+            self.drags: list[tuple[int, int, int, int]] = []
+            self.sold = False
+
+        def click(self, _x: int, _y: int) -> None:
+            return None
+
+        def drag(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 200) -> None:
+            self.drags.append((x1, y1, x2, y2))
+            self.sold = True
+            self.rec.gold += 1
+
+        def screencap(self) -> np.ndarray:
+            return frame_empty_storage if self.sold else frame_with_pumpkin
+
+    mask = [[True] * 9 for _ in range(6)]
+    state = GameState(
+        screen=ScreenState.SHOP,
+        gold=20,
+        round_num=5,
+        grid=GridState(unlocked_mask=mask, placed_items=[]),
+    )
+
+    # Case 1: Only 1 Harvest Pumpkin on board -> keep Storage pumpkin (0 drags).
+    rec1 = _FakeRec()
+    ctrl1 = _FakeCtrl(rec1)
+    tr1 = PersistentBoardTracker(unlocked_mask=mask, gold=20)
+    tr1.placed_items = [TrackedItem(instance_id="p1", item_id="harvest_pumpkin", origin=Coord(row=2, col=4))]
+    act1 = BackpackShopTurnAction(
+        controller=ctrl1,  # type: ignore[arg-type]
+        recognizer=rec1,  # type: ignore[arg-type]
+        catalog=cat,
+        calibration=cal,
+        hero="enoch",
+        tracker=tr1,
+        settle_delay_s=0.01,
+    )
+    _, _, sold1 = act1._sell_storage_sweep(frame_with_pumpkin, state, cal, [])
+    assert sold1 == 0 and len(ctrl1.drags) == 0
+
+    # Case 2: 2 Harvest Pumpkins on board -> sell overflow Storage pumpkin cleanly!
+    rec2 = _FakeRec()
+    ctrl2 = _FakeCtrl(rec2)
+    tr2 = PersistentBoardTracker(unlocked_mask=mask, gold=20)
+    tr2.placed_items = [
+        TrackedItem(instance_id="p1", item_id="harvest_pumpkin", origin=Coord(row=2, col=4)),
+        TrackedItem(instance_id="p2", item_id="harvest_pumpkin", origin=Coord(row=3, col=4)),
+    ]
+    act2 = BackpackShopTurnAction(
+        controller=ctrl2,  # type: ignore[arg-type]
+        recognizer=rec2,  # type: ignore[arg-type]
+        catalog=cat,
+        calibration=cal,
+        hero="enoch",
+        tracker=tr2,
+        settle_delay_s=0.01,
+    )
+    _, _, sold2 = act2._sell_storage_sweep(frame_with_pumpkin, state, cal, [])
+    assert sold2 == 1 and len(ctrl2.drags) == 1

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,12 +26,17 @@ from backpack_brawl_bot.automation.controller import (
     MaaAdbController,
 )
 from backpack_brawl_bot.automation.daily_revenue import DailyRevenueConfig, collect_daily_revenue
+from backpack_brawl_bot.automation.device_supervisor import (
+    DeviceHealthAdapter,
+    DeviceSupervisor,
+)
 from backpack_brawl_bot.automation.reassessment import (
     build_reassessment_report,
     save_reassessment_report,
 )
 from backpack_brawl_bot.automation.revenue_ledger import DailyRevenueState
 from backpack_brawl_bot.automation.rewards import collect_home_rewards
+from backpack_brawl_bot.automation.storage_vision import _is_storage_drawer_open
 from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
 from backpack_brawl_bot.solver.ladder_scheduler import load_owned_heroes, recommend_ladder_hero
@@ -106,112 +110,21 @@ def _send_screencap_sms(
     extra: dict[str, Any] | None = None,
     move_to_label_id: str | None = None,
 ) -> bool:
-    """Save a <150 KB screencap JPEG and text/email it via Gmail CLI if configured."""
+    """Save a <150 KB screencap JPEG locally (Gmail/SMS sending disabled 2026-12-03)."""
     jpg_path.parent.mkdir(parents=True, exist_ok=True)
     _save_preview(frame, jpg_path)
-    global _GMAIL_ROUND_COOLDOWN_UNTIL
-    sms_ok = False
-    err_msg = ""
-    is_milestone_evt = event_name == "trophy_milestone"
-    if sms_to and not is_milestone_evt and time.monotonic() < _GMAIL_ROUND_COOLDOWN_UNTIL:
-        err_msg = "gmail_429_cooldown_active"
-    elif sms_to:
-        safe_subject = (
-            subject.replace("\r", " ").replace("\n", " ").replace("|", ";").replace("&", "and")
-        )
-        safe_body = (
-            body.replace("\r", " ")
-            .replace("\n", " ; ")
-            .replace("|", ";")
-            .replace("&", "and")
-            .replace(">", "gt")
-            .replace("<", "lt")
-        )
-        try:
-            proc = subprocess.run(
-                [
-                    "gmail",
-                    "mutate",
-                    "send-with-attachment",
-                    "--json",
-                    "--to",
-                    sms_to,
-                    "--subject",
-                    safe_subject,
-                    "--body",
-                    safe_body,
-                    "--file",
-                    str(jpg_path),
-                ],
-                shell=True,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-            sms_ok = proc.returncode == 0
-            if not sms_ok:
-                err_msg = (proc.stderr or proc.stdout or "").strip()[:200]
-                if "429" in err_msg or "rateLimitExceeded" in err_msg:
-                    _GMAIL_ROUND_COOLDOWN_UNTIL = time.monotonic() + 1800.0
-            elif move_to_label_id:
-                # Self-sent emails arrive in INBOX ~1s after send; search INBOX directly so all copies move cleanly.
-                time.sleep(1.0)
-                srch = subprocess.run(
-                    [
-                        "gmail",
-                        "readonly",
-                        "search",
-                        "in:inbox from:me (subject:Pre-Fight OR subject:Ronan OR subject:Enoch)",
-                        "--max",
-                        "20",
-                        "--json",
-                    ],
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                    check=False,
-                )
-                msg_ids: list[str] = []
-                if srch.returncode == 0 and srch.stdout:
-                    try:
-                        items = json.loads(srch.stdout)
-                        if isinstance(items, list):
-                            msg_ids = [str(it["id"]) for it in items if isinstance(it, dict) and it.get("id")]
-                    except json.JSONDecodeError:
-                        pass
-                if msg_ids:
-                    subprocess.run(
-                        [
-                            "gmail",
-                            "mutate",
-                            "batch-modify",
-                            ",".join(msg_ids),
-                            "--add-labels",
-                            move_to_label_id,
-                            "--remove-labels",
-                            "INBOX",
-                        ],
-                        shell=True,
-                        capture_output=True,
-                        text=True,
-                        timeout=15,
-                        check=False,
-                    )
-        except Exception as exc:  # noqa: BLE001
-            err_msg = str(exc)[:200]
+    del subject, body, move_to_label_id
     payload: dict[str, Any] = {
         "event": event_name,
         "path": str(jpg_path),
-        "sms_to": sms_to,
-        "sms_ok": sms_ok,
-        "error": err_msg,
+        "sms_to": None,
+        "sms_ok": False,
+        "error": "email_sms_disabled" if sms_to else "",
     }
     if extra:
         payload.update(extra)
     append_fn(log_path, payload)
-    return sms_ok
+    return False
 
 
 def _send_trophy_milestone_sms(
@@ -240,6 +153,52 @@ def _send_trophy_milestone_sms(
         event_name="trophy_milestone",
         extra={"match_idx": match_idx, "milestone": milestone},
     )
+
+
+def _detect_android_anr_dismiss_point(
+    frame: np.ndarray, ocr_fn: Any
+) -> tuple[int, int, str] | None:
+    """Detect a blocking Android system ANR/crash modal overlaid on any game screen.
+
+    Fast-gated (<0.2ms) by checking for a bright neutral-white Material card across the
+    center band so normal dark-UI gameplay frames pay zero OCR overhead.
+    """
+    if frame is None or frame.ndim != 3:
+        return None
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 100 or fw < 100:
+        return None
+    band = frame[int(fh * 0.42) : int(fh * 0.58), int(fw * 0.12) : int(fw * 0.88)]
+    if band.size == 0:
+        return None
+    min_c = band.min(axis=2)
+    max_c = band.max(axis=2)
+    white_frac = float(((min_c >= 215) & ((max_c - min_c) <= 25)).mean())
+    if white_frac < 0.55:
+        return None
+
+    detect_boxes = getattr(ocr_fn, "detect_boxes", None)
+    if detect_boxes is None:
+        return None
+    boxes = [b for b in detect_boxes(frame) if fh * 0.34 <= b.cy <= fh * 0.68]
+    if not boxes:
+        return None
+    joined = " ".join(b.text.strip().lower() for b in boxes)
+    is_anr = (
+        "isn't responding" in joined
+        or "not responding" in joined
+        or ("close app" in joined and "wait" in joined)
+        or "keeps stopping" in joined
+    )
+    if not is_anr:
+        return None
+
+    prefer = ("close app", "ok") if "keeps stopping" in joined else ("wait", "close app", "ok")
+    for target in prefer:
+        for b in boxes:
+            if b.text.strip().lower() == target or target in b.text.strip().lower():
+                return int(b.cx), int(b.cy), target
+    return None
 
 
 def _handle_unknown_screen(
@@ -285,11 +244,16 @@ def _handle_unknown_screen(
             "victory chest",
             "daily quests",
             "weekly quests",
+            "weekly rewards",
+            "daily rewards",
+            "quests",
+            "season pass",
+            "guilds",
             "endless riches",
             "wild garden",
             "flower market",
         )
-    ) and not any(k in joined for k in ("fight!", "next fight", "trophies", "defeat!")):
+    ) and not any(k in joined for k in ("fight!", "next fight", "trophies", "defeat!", "victory!")):
         h, w = frame.shape[:2]
         if idle_polls <= 2:
             ctrl.click(int(w * 0.082), int(h * 0.960))
@@ -327,11 +291,14 @@ def _handle_unknown_screen(
         )
     )
 
-    # 1. Loading / Connecting — auto force-stop & cold-relaunch if "Stuck loading?" or hung >= 18 polls (~36s)
-    if ("loading" in joined or "connecting" in joined) and not any(
-        kw in joined for kw in ("get from cloud", "continue", "play", "claim")
+    # 1. Splash / Loading / Connecting — never send BACK on the startup splash ("AZUR GAMES RAPIDFIRE"),
+    # and never force-relaunch on the passive "Stuck loading?" help footer before SwiftShader has had
+    # ~3 minutes (idle_polls >= 35) to finish unpacking Unity assets (~165s cold boot on swiftshader).
+    is_splash = ("azur" in joined and "rapidfire" in joined) or ("rapidfire" in joined and "games" in joined)
+    if (is_splash or "loading" in joined or "connecting" in joined) and not any(
+        kw in joined for kw in ("get from cloud", "upload to cloud", "continue", "play", "claim")
     ):
-        if "stuck loading" in joined or idle_polls >= 18:
+        if ("stuck loading" in joined and idle_polls >= 35) or idle_polls >= 50:
             if hasattr(ctrl, "stop_app"):
                 ctrl.stop_app("com.rapidfiregames.backpackbrawl")
                 time.sleep(1.0)
@@ -463,13 +430,15 @@ def _handle_unknown_screen(
                     return f"relic_{btn_kw}", False, texts
         return "relic_center_tap", False, texts
 
-    # 5. Priority OCR buttons (never tap "survival", ads, or real-money prices)
+    # 5. Priority OCR buttons (never tap "survival", ads, real-money prices, or destructive run/guild exits)
+    has_spend_or_iap_signal = any(
+        sig in joined
+        for sig in ("$", "usd", "buy", "purchase", "limited offer", "special offer", "empty tiles", "gems")
+    )
     for kw in (
         "finish",
         "claim",
         "collect",
-        "end run",
-        "leave",
         "next fight",
         "continue",
         "tap to continue",
@@ -485,6 +454,8 @@ def _handle_unknown_screen(
         "menu",
         "home",
     ):
+        if has_spend_or_iap_signal and kw in ("confirm", "continue", "ok", "play"):
+            continue
         max_len = 22 if kw == "tap to continue" else 18
         pat = re.compile(rf"\b{re.escape(kw)}\b")
         for b in boxes:
@@ -520,12 +491,14 @@ class BotRunner:
         runs_dir: Path = Path("runs"),
         resource_dir: Path = Path("assets/maa_resource"),
         heroes: dict[str, HeroDef] | None = None,
+        device_supervisor: DeviceHealthAdapter | None = None,
     ) -> None:
         self._catalog = catalog
         self._calibration = calibration
         self._recognizer = recognizer
         self._runs_dir = runs_dir
         self._resource_dir = resource_dir
+        self._device_supervisor = device_supervisor
         if heroes is not None:
             self._heroes: dict[str, HeroDef] = heroes
         else:
@@ -709,6 +682,7 @@ class BotRunner:
         daily_revenue: bool = True,
         rewards_cooldown_s: float = 600.0,
         thought_feed: ThoughtFeed | None = None,
+        device_supervisor: DeviceHealthAdapter | None = None,
     ) -> RunReport:
         """Run the bot loop against a live ADB device via MaaAdbController."""
         if hero.strip().lower() == "auto":
@@ -722,6 +696,19 @@ class BotRunner:
         ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
         if poll_delay_s > 0:
             time.sleep(2.0)
+
+        configured_supervisor = (
+            device_supervisor if device_supervisor is not None else self._device_supervisor
+        )
+        supervisor: DeviceHealthAdapter | None
+        if isinstance(ctrl, DryRunController):
+            supervisor = None
+        elif configured_supervisor is not None:
+            supervisor = configured_supervisor
+        elif poll_delay_s > 0 and isinstance(ctrl, MaaAdbController):
+            supervisor = DeviceSupervisor()
+        else:
+            supervisor = None
 
         log_path = self._new_log_path()
         feed = thought_feed or ThoughtFeed(
@@ -788,6 +775,7 @@ class BotRunner:
         static_battle_polls = 0
         last_unknown_act: str = ""
         same_unknown_act_streak = 0
+        consecutive_screencap_fails = 0
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -796,13 +784,86 @@ class BotRunner:
                 for _sc_try in range(3):
                     try:
                         frame = ctrl.screencap()
-                        break
+                        if frame is not None:
+                            break
                     except RuntimeError:
-                        time.sleep(1.5)
+                        if poll_delay_s > 0:
+                            time.sleep(1.5)
                 if frame is None:
+                    consecutive_screencap_fails += 1
                     idle_polls += 1
+                    if consecutive_screencap_fails >= 4:
+                        if supervisor is not None:
+                            rec_res = supervisor.attempt_recovery(
+                                ctrl,
+                                serial=device_address,
+                                poll_delay_s=(
+                                    None if configured_supervisor is not None else poll_delay_s
+                                ),
+                            )
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "device_recovery",
+                                    "recovered": rec_res.recovered,
+                                    "action": rec_res.action,
+                                    "detail": rec_res.detail,
+                                    "attempts_in_window": rec_res.attempts_in_window,
+                                    "device": device_address,
+                                },
+                            )
+                            if rec_res.recovered:
+                                consecutive_screencap_fails = 0
+                                feed.emit(
+                                    "ALERT",
+                                    f"Recovered device via {rec_res.action} "
+                                    f"({rec_res.attempts_in_window} in window): {rec_res.detail}",
+                                    level="warn",
+                                    meta={
+                                        "action": rec_res.action,
+                                        "attempts_in_window": rec_res.attempts_in_window,
+                                    },
+                                )
+                                continue
+                            stop_reason = "screencap_disconnected"
+                            feed.emit(
+                                "ALERT",
+                                f"Stopped: {consecutive_screencap_fails} consecutive screencap failures "
+                                f"(recovery {rec_res.action}: {rec_res.detail})",
+                                level="error",
+                                meta={
+                                    "action": rec_res.action,
+                                    "attempts_in_window": rec_res.attempts_in_window,
+                                },
+                            )
+                            break
+                        stop_reason = "screencap_disconnected"
+                        feed.emit(
+                            "ALERT",
+                            f"Stopped: {consecutive_screencap_fails} consecutive screencap failures (ADB/emulator offline)",
+                            level="error",
+                        )
+                        break
                     continue
+                consecutive_screencap_fails = 0
                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                anr_hit = _detect_android_anr_dismiss_point(frame, self._recognizer.ocr_fn)
+                if anr_hit is not None:
+                    ax, ay, alabel = anr_hit
+                    ctrl.click(ax, ay)
+                    gestures += 1
+                    self._append_jsonl(
+                        log_path,
+                        {"event": "android_anr_dismissed", "button": alabel, "x": ax, "y": ay},
+                    )
+                    feed.emit(
+                        "ALERT",
+                        f"Dismissed Android ANR modal via '{alabel}' ({ax},{ay})",
+                        level="warn",
+                    )
+                    if poll_delay_s > 0:
+                        time.sleep(0.8)
+                    continue
                 cal = self._calibration.scale_to(fh, fw)
                 screen, conf = self._recognizer.classify_screen(frame)
                 if screen.value != last_emitted_screen:
@@ -811,6 +872,12 @@ class BotRunner:
                         "BATTLE" if screen == ScreenState.BATTLE else "SCREEN",
                         f"Screen -> {screen.value} (conf={conf:.2f})",
                     )
+
+                if screen == ScreenState.BATTLE and not saw_battle_this_round:
+                    # Entering a brand-new BATTLE proves the preceding shop turn completed;
+                    # reset the round timer so live combat isn't killed by shop-turn latency.
+                    round_start_ts = time.monotonic()
+                    consecutive_shop_turns = 0
 
                 if (
                     poll_delay_s > 0
@@ -824,20 +891,16 @@ class BotRunner:
                         if len(round_durations) >= 3
                         else max(max_avg_round_s, 60.0)
                     )
-                    limit_s = max(270.0, 2.2 * baseline_avg)
+                    limit_s = max(300.0, 2.2 * baseline_avg)
                     eff_limit_s = limit_s
-                    if saw_battle_this_round and elapsed_s > limit_s and elapsed_s <= limit_s + 25.0:
-                        if screen in (ScreenState.POST_BATTLE, ScreenState.MATCH_END):
-                            eff_limit_s = limit_s + 25.0
-                        elif screen == ScreenState.UNKNOWN:
-                            det_wd = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
-                            wd_txt = (
-                                " ".join(b.text.lower() for b in det_wd(frame))
-                                if det_wd is not None
-                                else ""
-                            )
-                            if "victory" in wd_txt or "defeat" in wd_txt or "fight statistics" in wd_txt:
-                                eff_limit_s = limit_s + 25.0
+                    if screen == ScreenState.BATTLE or (
+                        saw_battle_this_round
+                        and screen in (ScreenState.POST_BATTLE, ScreenState.MATCH_END, ScreenState.UNKNOWN)
+                    ):
+                        # SwiftShader battles (~230s) + Fight Statistics capture (~60s) + post-battle
+                        # transitions (~50s) can exceed 335s; grant a 420s ceiling so live post-battle
+                        # progress is never aborted on Next fight / Victory! / Defeat!.
+                        eff_limit_s = max(limit_s + 120.0, 420.0)
                     if elapsed_s > eff_limit_s or (
                         consecutive_shop_turns >= 3 and screen != ScreenState.BATTLE
                     ):
@@ -1072,6 +1135,7 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 elif screen == ScreenState.SHOP:
+                    was_after_battle = saw_battle_this_round
                     if saw_battle_this_round:
                         dur = time.monotonic() - round_start_ts
                         if 3.0 <= dur <= 300.0:
@@ -1092,7 +1156,39 @@ class BotRunner:
                     elif match_turns == 0:
                         round_start_ts = time.monotonic()
                     consecutive_shop_turns += 1
+                    # Wait for post-battle -> shop fade-in, round-income coins, board items, and shop
+                    # price badges to settle before parsing state (fixes 0-board / stale-gold Pass 1).
+                    if poll_delay_s > 0 and (was_after_battle or match_turns == 0):
+                        time.sleep(1.8 if was_after_battle else 0.8)
+                        settled_frame = ctrl.screencap()
+                        if settled_frame is not None:
+                            frame = settled_frame
+                            fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                            cal = self._calibration.scale_to(fh, fw)
+                    if poll_delay_s > 0 and _is_storage_drawer_open(frame):
+                        close_btn = _button_center(cal, "storage_close") or (
+                            int(fw * 0.50),
+                            int(fh * 0.553),
+                        )
+                        ctrl.click(*close_btn)
+                        gestures += 1
+                        time.sleep(0.6)
+                        closed_frame = ctrl.screencap()
+                        if closed_frame is not None:
+                            frame = closed_frame
+                            fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                            cal = self._calibration.scale_to(fh, fw)
                     state = _recognize_game_state(self._recognizer, frame)
+                    if poll_delay_s > 0 and len(state.shop_offers) < 2:
+                        time.sleep(1.0)
+                        retry_frame = ctrl.screencap()
+                        if retry_frame is not None:
+                            retry_state = _recognize_game_state(self._recognizer, retry_frame)
+                            if retry_state.screen == ScreenState.SHOP and len(retry_state.shop_offers) >= len(state.shop_offers):
+                                frame = retry_frame
+                                fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                                cal = self._calibration.scale_to(fh, fw)
+                                state = retry_state
                     turns += 1
                     match_turns += 1
                     tracker.round_num = match_turns
@@ -1348,6 +1444,26 @@ class BotRunner:
                         )
                         assessed_battle_this_round = True
                         gestures += log_g
+                        crafted_live = tracker.apply_pending_crafts(self._catalog)
+                        if crafted_live:
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "live_crafts_applied",
+                                    "match_idx": match_idx,
+                                    "round_num": match_turns,
+                                    "crafted": [
+                                        {"ing_a": a, "ing_b": b, "result_id": r}
+                                        for a, b, r in crafted_live
+                                    ],
+                                },
+                            )
+                            feed.emit(
+                                "CRAFT",
+                                "Applied post-battle crafts: "
+                                + ", ".join(r for _, _, r in crafted_live),
+                                level="ok",
+                            )
                         if assessment is not None:
                             last_battle_summary = assessment.summary_line
                             self._append_jsonl(

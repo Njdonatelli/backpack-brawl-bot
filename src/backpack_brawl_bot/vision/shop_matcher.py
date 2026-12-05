@@ -124,7 +124,7 @@ class ShopMatcher:
             cv2.cvtColor(slot_bgr, cv2.COLOR_BGR2GRAY) if slot_bgr.ndim == 3 else slot_bgr
         )
         sh, sw = slot_gray.shape[:2]
-        if sh < 12 or sw < 12:
+        if sh < 12 or sw < 12 or int(slot_gray.max()) - int(slot_gray.min()) < 2:
             return ShopMatchResult(item_id=None, confidence=0.0, is_confident=False)
 
         # Stage 1: coarse ranking on downsampled slot

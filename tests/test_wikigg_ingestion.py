@@ -173,10 +173,19 @@ def test_load_full_catalog_integrates_wikigg_items_and_recipes() -> None:
         assert rec_id in catalog.recipes, f"Missing recipe {rec_id} in full catalog"
         assert Counter(catalog.get_recipe(rec_id).ingredients) == expected_ings
 
-    # Curated overrides and backward-compatible Enoch recipes remain intact
+    # Verified wiki.gg geometry is preserved (never clobbered by legacy curated overrides)
     scythe = catalog.get_item("grim_scythe")
-    assert scythe.cells == (Coord(row=0, col=0), Coord(row=1, col=0), Coord(row=2, col=0))
-    assert len(scythe.stars) == 3
+    assert set(scythe.cells) == {
+        Coord(row=0, col=0),
+        Coord(row=0, col=1),
+        Coord(row=1, col=0),
+        Coord(row=2, col=0),
+    }
+    pumpkin = catalog.get_item("harvest_pumpkin")
+    assert set(pumpkin.cells) == {Coord(row=0, col=0), Coord(row=0, col=1)}
+    assert len(pumpkin.stars) == 6
+    sickle = catalog.get_item("simple_sickle")
+    assert set(sickle.cells) == {Coord(row=0, col=0), Coord(row=0, col=1), Coord(row=1, col=0)}
     assert Counter(catalog.get_recipe("grim_scythe").ingredients) == Counter(
         ("simple_sickle", "harvest_skull")
     )

@@ -13,6 +13,8 @@
   New strategies take effect on the next `bbb run` launch.
 #>
 param(
+    [ValidateSet("ColabSync", "Local")]
+    [string]$Mode = "ColabSync",
     [switch]$WikiRefresh,
     [string]$Hero = "ronan",
     [string]$Rank = "gold",
@@ -33,11 +35,16 @@ function Write-Log([string]$Msg) {
     Add-Content -Path $Log -Value $line -Encoding UTF8
 }
 
-# One pipeline at a time; a lock older than 3h is treated as stale (crashed run).
+# One pipeline at a time; verify PID in lock is alive, otherwise reclaim stale lock immediately.
 if (Test-Path $Lock) {
-    $age = (Get-Date) - (Get-Item $Lock).LastWriteTime
-    if ($age.TotalHours -lt 3) { Write-Log "SKIP: previous pipeline still running ($([int]$age.TotalMinutes) min)"; exit 0 }
-    Write-Log "Removing stale lock ($([int]$age.TotalHours) h old)"
+    $rawPid = (Get-Content $Lock -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $lockPid = 0
+    if ([int]::TryParse("$rawPid".Trim(), [ref]$lockPid) -and (Get-Process -Id $lockPid -ErrorAction SilentlyContinue)) {
+        $age = (Get-Date) - (Get-Item $Lock).LastWriteTime
+        Write-Log "SKIP: previous pipeline (PID $lockPid) still running ($([int]$age.TotalMinutes) min)"
+        exit 0
+    }
+    Write-Log "Reclaiming stale lock (PID '$rawPid' not running)"
 }
 Set-Content -Path $Lock -Value $PID
 
@@ -47,8 +54,12 @@ function Invoke-Step([string]$Name, [string[]]$PyArgs) {
     $err = Join-Path $LogDir "step_$Stamp.err"
     $p = Start-Process -FilePath $Py -ArgumentList $PyArgs -WorkingDirectory $Repo -NoNewWindow -PassThru `
         -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $p.Handle
     try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { Write-Log "WARN: could not lower priority" }
-    $p.WaitForExit()
+    if (-not $p.WaitForExit(3600000)) {
+        try { $p.Kill($true) } catch { $p.Kill() }
+        throw "Step $Name timed out after 60m"
+    }
     Get-Content $out, $err -ErrorAction SilentlyContinue | Add-Content -Path $Log -Encoding UTF8
     Remove-Item $out, $err -ErrorAction SilentlyContinue
     Write-Log "END $Name exit=$($p.ExitCode)"
@@ -56,12 +67,18 @@ function Invoke-Step([string]$Name, [string[]]$PyArgs) {
 }
 
 try {
-    $live = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "bbb.exe" -and $_.CommandLine -match "\brun\b" }
-    $workers = if ($live) { 4 } else { 12 }
-    Write-Log "live_bot_running=$([bool]$live) workers=$workers hero=$Hero rank=$Rank n_matches=$NMatches"
+    if ($Mode -eq "ColabSync") {
+        Write-Log "mode=ColabSync hero=$Hero rank=$Rank"
+        $code = Invoke-Step "colab_tuning_sync" @("scripts\colab_tuning_sync.py", "sync",
+            "--hero", $Hero, "--rank", $Rank)
+    } else {
+        $live = Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "bbb.exe" -and $_.CommandLine -match "\brun\b" }
+        $workers = if ($live) { 4 } else { 12 }
+        Write-Log "mode=Local live_bot_running=$([bool]$live) workers=$workers hero=$Hero rank=$Rank n_matches=$NMatches"
 
-    $code = Invoke-Step "auto_improve" @("scripts\auto_improve.py", "--hero", $Hero, "--rank", $Rank,
-        "--n-matches", "$NMatches", "--workers", "$workers")
+        $code = Invoke-Step "auto_improve" @("scripts\auto_improve.py", "--hero", $Hero, "--rank", $Rank,
+            "--n-matches", "$NMatches", "--workers", "$workers")
+    }
 
     $isSunday = (Get-Date).DayOfWeek -eq [DayOfWeek]::Sunday
     if ($WikiRefresh -or ($isSunday -and (Get-Date).Hour -lt 6)) {

@@ -1,25 +1,27 @@
 {
   "summary": {
-    "total_log_files": 104,
-    "completed_runs_mined": 104,
-    "skipped_active_or_empty": 0,
-    "skipped_lines": 0,
-    "total_shop_turns": 790,
-    "total_battle_polls": 2437,
+    "total_log_files": 311,
+    "completed_runs_mined": 310,
+    "skipped_active_or_empty": 1,
+    "skipped_lines": 1,
+    "total_shop_turns": 2882,
+    "total_battle_polls": 12513,
     "heroes_seen": {
-      "ronan": 27,
-      "enoch": 22
+      "ronan": 156,
+      "enoch": 34,
+      "chana": 6
     },
     "outcomes_seen": {
-      "WIN": 3,
-      "LOSS": 80
+      "WIN": 937,
+      "LOSS": 1333,
+      "UNKNOWN": 3
     }
   },
   "previews": {
     "dir": "C:\\Users\\nicol\\.gemini\\antigravity\\brain\\6c25336f-0752-4d5f-872a-6a4d3e592605",
-    "count": 59,
+    "count": 61,
     "by_category": {
-      "other": 23,
+      "other": 25,
       "boon_relic": 10,
       "battle": 8,
       "shop": 11,
@@ -75,6 +77,11 @@
       {
         "name": "concede_confirm.jpg",
         "size_bytes": 55309,
+        "category": "other"
+      },
+      {
+        "name": "diag_after_wd.jpg",
+        "size_bytes": 74762,
         "category": "other"
       },
       {
@@ -160,6 +167,11 @@
       {
         "name": "home_after.jpg",
         "size_bytes": 125686,
+        "category": "other"
+      },
+      {
+        "name": "live_screen_smoke.jpg",
+        "size_bytes": 60170,
         "category": "other"
       },
       {
@@ -326,38 +338,38 @@
   },
   "diagnostics": {
     "ocr_junk_items": {
-      "10": 179,
-      "0": 163,
-      "X": 154,
-      "3": 96,
-      "9": 87,
-      "A": 71,
-      "_": 71,
-      "4": 61,
-      "1": 48,
-      "15": 37,
-      "18": 36,
-      "V": 36,
-      "2": 35,
-      "5": 35,
-      "17": 30,
-      "13": 29,
-      "16": 27,
-      "19": 24,
-      "133": 23,
-      "14": 21,
-      "x1": 20,
-      "218": 19,
-      "140": 18,
-      "213": 17,
-      "11": 17,
-      "x13": 17,
-      "225": 15,
-      "6": 14,
-      "12": 14,
-      "216": 14
+      "10": 1610,
+      "8": 971,
+      "0": 721,
+      "12": 710,
+      "13": 534,
+      "14": 528,
+      "X": 493,
+      "3": 450,
+      "9": 424,
+      "5": 369,
+      "6": 357,
+      "15": 311,
+      "11": 300,
+      "7": 279,
+      "1": 249,
+      "103": 216,
+      "4": 198,
+      "330": 197,
+      "x1": 170,
+      "2": 151,
+      "\u5341": 130,
+      "A": 102,
+      "18": 92,
+      "x0": 86,
+      "++": 80,
+      "x3": 78,
+      "_": 75,
+      "\u4e00": 75,
+      "29": 72,
+      "185": 69
     },
-    "storage_bounce_outs_count": 82,
+    "storage_bounce_outs_count": 309,
     "storage_bounce_outs_sample": [
       {
         "run": "run_20261130_003720_340220.jsonl",
@@ -500,7 +512,7 @@
         "placed_count": 4
       }
     ],
-    "missed_craft_pairs_count": 50,
+    "missed_craft_pairs_count": 209,
     "missed_craft_pairs_sample": [
       {
         "run": "run_20261130_012021_738200.jsonl",
@@ -603,7 +615,7 @@
         "placed_count": 9
       }
     ],
-    "shop_droughts_count": 210,
+    "shop_droughts_count": 449,
     "shop_droughts_sample": [
       {
         "run": "run_20261129_065419_736640.jsonl",
@@ -726,7 +738,7 @@
         "gold": 11
       }
     ],
-    "round_duration_outliers_count": 265,
+    "round_duration_outliers_count": 1836,
     "round_duration_outliers_sample": [
       {
         "run": "run_20261129_061925_353227.jsonl",
@@ -854,144 +866,144 @@
     "rank_range": "150-470",
     "by_round": {
       "1": {
-        "samples": 82,
-        "avg_occupied_cells": 7.1,
-        "avg_unlocked_cells": 16.34,
-        "avg_placed_count": 2.48,
-        "avg_estimated_dps": 3.78
+        "samples": 311,
+        "avg_occupied_cells": 9.8,
+        "avg_unlocked_cells": 18.24,
+        "avg_placed_count": 3.71,
+        "avg_estimated_dps": 4.81
       },
       "2": {
-        "samples": 80,
-        "avg_occupied_cells": 9.47,
-        "avg_unlocked_cells": 18.73,
-        "avg_placed_count": 3.14,
-        "avg_estimated_dps": 4.52
-      },
-      "3": {
-        "samples": 81,
-        "avg_occupied_cells": 11.31,
-        "avg_unlocked_cells": 20.57,
-        "avg_placed_count": 3.54,
-        "avg_estimated_dps": 4.39
-      },
-      "4": {
-        "samples": 71,
-        "avg_occupied_cells": 12.86,
-        "avg_unlocked_cells": 22.59,
-        "avg_placed_count": 4.08,
-        "avg_estimated_dps": 4.74
-      },
-      "5": {
-        "samples": 69,
-        "avg_occupied_cells": 15.96,
-        "avg_unlocked_cells": 25.17,
-        "avg_placed_count": 4.28,
-        "avg_estimated_dps": 4.69
-      },
-      "6": {
-        "samples": 45,
-        "avg_occupied_cells": 19.49,
-        "avg_unlocked_cells": 27.53,
-        "avg_placed_count": 4.93,
-        "avg_estimated_dps": 5.09
-      },
-      "7": {
-        "samples": 31,
-        "avg_occupied_cells": 23.42,
-        "avg_unlocked_cells": 31.23,
-        "avg_placed_count": 5.42,
+        "samples": 293,
+        "avg_occupied_cells": 12.03,
+        "avg_unlocked_cells": 20.61,
+        "avg_placed_count": 4.61,
         "avg_estimated_dps": 5.43
       },
-      "8": {
-        "samples": 21,
-        "avg_occupied_cells": 25.48,
-        "avg_unlocked_cells": 34.14,
-        "avg_placed_count": 5.71,
-        "avg_estimated_dps": 5.41
+      "3": {
+        "samples": 277,
+        "avg_occupied_cells": 14.51,
+        "avg_unlocked_cells": 22.27,
+        "avg_placed_count": 5.13,
+        "avg_estimated_dps": 5.76
       },
-      "9": {
-        "samples": 13,
-        "avg_occupied_cells": 27.46,
-        "avg_unlocked_cells": 35.23,
-        "avg_placed_count": 6.38,
-        "avg_estimated_dps": 6.74
+      "4": {
+        "samples": 248,
+        "avg_occupied_cells": 16.38,
+        "avg_unlocked_cells": 24.67,
+        "avg_placed_count": 5.66,
+        "avg_estimated_dps": 5.88
       },
-      "10": {
-        "samples": 8,
-        "avg_occupied_cells": 25.88,
-        "avg_unlocked_cells": 34.62,
-        "avg_placed_count": 7.12,
-        "avg_estimated_dps": 7.23
+      "5": {
+        "samples": 231,
+        "avg_occupied_cells": 18.87,
+        "avg_unlocked_cells": 26.9,
+        "avg_placed_count": 6.21,
+        "avg_estimated_dps": 6.3
       },
-      "11": {
-        "samples": 6,
-        "avg_occupied_cells": 28.17,
-        "avg_unlocked_cells": 35.83,
+      "6": {
+        "samples": 198,
+        "avg_occupied_cells": 21.71,
+        "avg_unlocked_cells": 30.13,
+        "avg_placed_count": 7.05,
+        "avg_estimated_dps": 6.73
+      },
+      "7": {
+        "samples": 173,
+        "avg_occupied_cells": 24.36,
+        "avg_unlocked_cells": 33.06,
         "avg_placed_count": 7.83,
-        "avg_estimated_dps": 8.38
+        "avg_estimated_dps": 7.3
       },
-      "12": {
-        "samples": 3,
-        "avg_occupied_cells": 26.0,
-        "avg_unlocked_cells": 32.0,
-        "avg_placed_count": 7.33,
+      "8": {
+        "samples": 156,
+        "avg_occupied_cells": 27.37,
+        "avg_unlocked_cells": 36.47,
+        "avg_placed_count": 8.53,
         "avg_estimated_dps": 8.0
       },
+      "9": {
+        "samples": 139,
+        "avg_occupied_cells": 31.17,
+        "avg_unlocked_cells": 38.99,
+        "avg_placed_count": 9.3,
+        "avg_estimated_dps": 8.95
+      },
+      "10": {
+        "samples": 120,
+        "avg_occupied_cells": 33.25,
+        "avg_unlocked_cells": 40.84,
+        "avg_placed_count": 9.46,
+        "avg_estimated_dps": 8.82
+      },
+      "11": {
+        "samples": 106,
+        "avg_occupied_cells": 36.27,
+        "avg_unlocked_cells": 42.8,
+        "avg_placed_count": 9.98,
+        "avg_estimated_dps": 9.24
+      },
+      "12": {
+        "samples": 89,
+        "avg_occupied_cells": 38.25,
+        "avg_unlocked_cells": 44.21,
+        "avg_placed_count": 10.22,
+        "avg_estimated_dps": 9.75
+      },
       "13": {
-        "samples": 3,
-        "avg_occupied_cells": 26.0,
-        "avg_unlocked_cells": 33.0,
-        "avg_placed_count": 7.67,
-        "avg_estimated_dps": 8.08
+        "samples": 76,
+        "avg_occupied_cells": 39.11,
+        "avg_unlocked_cells": 45.08,
+        "avg_placed_count": 10.5,
+        "avg_estimated_dps": 10.11
       },
       "14": {
-        "samples": 2,
-        "avg_occupied_cells": 17.0,
-        "avg_unlocked_cells": 23.0,
-        "avg_placed_count": 4.0,
-        "avg_estimated_dps": 6.17
+        "samples": 72,
+        "avg_occupied_cells": 36.62,
+        "avg_unlocked_cells": 42.42,
+        "avg_placed_count": 9.97,
+        "avg_estimated_dps": 10.11
       },
       "15": {
-        "samples": 2,
-        "avg_occupied_cells": 19.5,
-        "avg_unlocked_cells": 23.5,
-        "avg_placed_count": 4.0,
-        "avg_estimated_dps": 6.17
+        "samples": 50,
+        "avg_occupied_cells": 40.06,
+        "avg_unlocked_cells": 44.82,
+        "avg_placed_count": 10.5,
+        "avg_estimated_dps": 8.92
       },
       "16": {
-        "samples": 2,
-        "avg_occupied_cells": 20.0,
-        "avg_unlocked_cells": 24.0,
-        "avg_placed_count": 4.0,
-        "avg_estimated_dps": 5.95
+        "samples": 33,
+        "avg_occupied_cells": 39.24,
+        "avg_unlocked_cells": 44.48,
+        "avg_placed_count": 10.21,
+        "avg_estimated_dps": 8.94
       },
       "17": {
-        "samples": 2,
-        "avg_occupied_cells": 20.0,
-        "avg_unlocked_cells": 24.0,
-        "avg_placed_count": 4.0,
-        "avg_estimated_dps": 5.95
+        "samples": 18,
+        "avg_occupied_cells": 38.89,
+        "avg_unlocked_cells": 43.28,
+        "avg_placed_count": 11.17,
+        "avg_estimated_dps": 10.93
       },
       "18": {
-        "samples": 2,
-        "avg_occupied_cells": 20.5,
-        "avg_unlocked_cells": 24.0,
-        "avg_placed_count": 4.0,
-        "avg_estimated_dps": 6.17
+        "samples": 10,
+        "avg_occupied_cells": 37.3,
+        "avg_unlocked_cells": 41.1,
+        "avg_placed_count": 9.4,
+        "avg_estimated_dps": 8.53
       },
       "19": {
-        "samples": 2,
-        "avg_occupied_cells": 19.0,
-        "avg_unlocked_cells": 24.0,
-        "avg_placed_count": 4.0,
-        "avg_estimated_dps": 6.17
+        "samples": 5,
+        "avg_occupied_cells": 31.4,
+        "avg_unlocked_cells": 35.2,
+        "avg_placed_count": 6.8,
+        "avg_estimated_dps": 6.83
       },
       "20": {
-        "samples": 9,
-        "avg_occupied_cells": 10.44,
-        "avg_unlocked_cells": 14.78,
-        "avg_placed_count": 0.89,
-        "avg_estimated_dps": 1.37
+        "samples": 11,
+        "avg_occupied_cells": 15.36,
+        "avg_unlocked_cells": 20.27,
+        "avg_placed_count": 2.64,
+        "avg_estimated_dps": 2.53
       },
       "21": {
         "samples": 2,

@@ -16,6 +16,7 @@ from backpack_brawl_bot.models.schemas import (
     GridState,
     ItemDef,
     PlacedItem,
+    Rotation,
     rotate_cells,
     rotate_stars,
     unique_rotations,
@@ -406,24 +407,31 @@ def _find_best_placement(
 ) -> PlacedItem | None:
     """Find a legal placement for `item_def`, scoring bag bonuses, adjacency, and star webs."""
     rots = unique_rotations(item_def.cells, item_def.stars)
-    best_cand: tuple[float, PlacedItem] | None = None
-    candidates: list[tuple[float, PlacedItem]] = []
+    best_cand: tuple[float, int, int, Rotation] | None = None
+    candidates: list[tuple[float, int, int, Rotation]] = []
     tags_lower = frozenset(t.lower() for t in item_def.tags)
 
     for rot in rots:
         rcells = rotate_cells(item_def.cells, rot)
         if not rcells:
             continue
+        rcells_rc = tuple((dc.row, dc.col) for dc in rcells)
         rstars = rotate_stars(item_def.cells, item_def.stars, rot) if item_def.stars else ()
-        max_r = max(c.row for c in rcells)
-        max_c = max(c.col for c in rcells)
+        max_r = max(dr for dr, _ in rcells_rc)
+        max_c = max(dc for _, dc in rcells_rc)
         for r in range(rows - max_r):
             for c in range(cols - max_c):
-                abs_rc = [(r + dc.row, c + dc.col) for dc in rcells]
-                if not all(mask[rr][cc] and (rr, cc) not in occupied for rr, cc in abs_rc):
+                ok = True
+                for dr, dc in rcells_rc:
+                    rr, cc = r + dr, c + dc
+                    if not mask[rr][cc] or (rr, cc) in occupied:
+                        ok = False
+                        break
+                if not ok:
                     continue
                 score = 0.0
-                for rr, cc in abs_rc:
+                for dr, dc in rcells_rc:
+                    rr, cc = r + dr, c + dc
                     bonus = bag_bonuses.get((rr, cc))
                     if bonus is not None:
                         b_tags, b_val = bonus
@@ -437,9 +445,14 @@ def _find_best_placement(
                                 if not s_tags or any(st in tags_lower for st in s_tags):
                                     score += s_bonus * synergy_mult
                     # Slight adjacency bonus to already-occupied cells for tighter packing
-                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                        if (rr + dr, cc + dc) in occupied:
-                            score += 0.35
+                    if (rr - 1, cc) in occupied:
+                        score += 0.35
+                    if (rr + 1, cc) in occupied:
+                        score += 0.35
+                    if (rr, cc - 1) in occupied:
+                        score += 0.35
+                    if (rr, cc + 1) in occupied:
+                        score += 0.35
                 # Forward star hits: this item's stars hitting already-placed items
                 if rstars and placed_cells_tags:
                     for star in rstars:
@@ -448,21 +461,62 @@ def _find_best_placement(
                             not star.tag_filter or any(st.lower() in target_tags for st in star.tag_filter)
                         ):
                             score += star.bonus * synergy_mult
-                placed = PlacedItem(
-                    instance_id="",
-                    item_id=item_def.id,
-                    origin=Coord(row=r, col=c),
-                    rotation=rot,
-                )
-                candidates.append((score, placed))
+                cand_entry: tuple[float, int, int, Rotation] = (score, r, c, rot)
+                candidates.append(cand_entry)
                 if best_cand is None or score > best_cand[0]:
-                    best_cand = (score, placed)
+                    best_cand = cand_entry
 
     if not candidates:
         return None
-    if rng.random() < synergy_bias and best_cand is not None:
-        return best_cand[1]
-    return rng.choice(candidates)[1]
+    chosen = best_cand if (rng.random() < synergy_bias and best_cand is not None) else rng.choice(candidates)
+    _, wr, wc, wrot = chosen
+    return PlacedItem(
+        instance_id="",
+        item_id=item_def.id,
+        origin=Coord(row=wr, col=wc),
+        rotation=wrot,
+    )
+
+
+# Per-catalog cached non-bag ghost candidate pools: (id(catalog), len(items), hero_lower) ->
+# tuple of (ItemDef, item_hero_lower, frozenset_lower_tags), sorted by item.id.
+_GHOST_POOL_CACHE: dict[
+    tuple[int, int, str],
+    tuple[tuple[ItemDef, str, frozenset[str]], ...],
+] = {}
+
+
+def _get_hero_ghost_pool(
+    catalog: Catalog,
+    hero_lower: str,
+) -> tuple[tuple[ItemDef, str, frozenset[str]], ...]:
+    cache_key = (id(catalog), len(catalog.items), hero_lower)
+    cached = _GHOST_POOL_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    entries: list[tuple[ItemDef, str, frozenset[str]]] = []
+    for item_def in catalog.items.values():
+        if item_def.is_bag or not item_def.cells:
+            continue
+        item_hero = str(getattr(item_def, "hero", "Shared")).strip().lower()
+        if item_hero in ("", "shared", "neutral", hero_lower):
+            entries.append((item_def, item_hero, frozenset(t.lower() for t in item_def.tags)))
+    if not entries:
+        entries = [
+            (
+                it,
+                str(getattr(it, "hero", "Shared")).strip().lower(),
+                frozenset(t.lower() for t in it.tags),
+            )
+            for it in catalog.items.values()
+            if not it.is_bag and it.cells
+        ]
+    entries.sort(key=lambda e: e[0].id)
+    result = tuple(entries)
+    if len(_GHOST_POOL_CACHE) > 256:
+        _GHOST_POOL_CACHE.clear()
+    _GHOST_POOL_CACHE[cache_key] = result
+    return result
 
 
 def generate_ghost_board(
@@ -533,27 +587,17 @@ def generate_ghost_board(
 
     # Candidate item pool (non-bag items matching Shared or opponent hero)
     hero_lower = resolved_hero_name.lower()
-    pool: list[ItemDef] = []
-    for item_def in catalog.items.values():
-        if item_def.is_bag or not item_def.cells:
-            continue
-        item_hero = str(getattr(item_def, "hero", "Shared")).strip().lower()
-        if item_hero in ("", "shared", "neutral", hero_lower):
-            pool.append(item_def)
-    if not pool:
-        pool = [it for it in catalog.items.values() if not it.is_bag and it.cells]
-    pool.sort(key=lambda it: it.id)
+    pool_entries = _get_hero_ghost_pool(catalog, hero_lower)
+    pool: list[ItemDef] = [it for it, _, _ in pool_entries]
 
     effective_round = max(1, clamped_round + profile.rarity_round_offset)
     core_ids = frozenset(chosen_archetype.core_item_ids) if chosen_archetype is not None else frozenset()
     pref_tags = frozenset(t.lower() for t in chosen_archetype.preferred_tags) if chosen_archetype is not None else frozenset()
 
     base_weights: list[float] = []
-    for it in pool:
+    for it, it_hero, it_tags in pool_entries:
         w = _rarity_weight(it.rarity, effective_round) * (1.0 + max(0.0, it.base_power) * 0.05)
         if chosen_archetype is not None:
-            it_tags = {t.lower() for t in it.tags}
-            it_hero = str(getattr(it, "hero", "Shared")).strip().lower()
             if it.id in core_ids:
                 w *= chosen_archetype.core_weight_mult
             elif pref_tags and (it_tags & pref_tags):

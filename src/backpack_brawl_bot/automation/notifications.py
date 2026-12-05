@@ -1,10 +1,10 @@
 """Unified push notifications for Backpack Brawl minigame & event results.
 
-Delivers every result to two channels simultaneously:
-1. Live Thought Feed (`runs/live_thoughts.jsonl`, `meta.notify = True`) -> triggers instant
-   Browser/PWA notifications + toast/chime in the Game Boy app over SSE.
-2. Phone lock-screen SMS/MMS via Gmail CLI -> `@tmomail.net` gateway (never round emails).
-   Override destination via `BBB_NOTIFY_SMS` env var (`off` / `""` disables SMS).
+Delivers results to the Live Thought Feed (`runs/live_thoughts.jsonl`, `meta.notify = True`) ->
+triggers instant Browser/PWA notifications + toast/chime in the Game Boy app over SSE.
+
+Gmail / `@tmomail.net` email-to-SMS delivery is permanently disabled (2026-12-03) because T-Mobile's
+gateway throttles Gmail (`452 AUP#MXRT`) and floods the mailbox with bounce notifications.
 """
 
 from __future__ import annotations
@@ -21,13 +21,16 @@ import numpy as np
 
 from backpack_brawl_bot.automation.thought_feed import DEFAULT_THOUGHTS_PATH, ThoughtFeed
 
-DEFAULT_PUSH_SMS = "6199079955@tmomail.net"
+DEFAULT_PUSH_SMS = ""
 _DISABLE_TOKENS = frozenset({"", "0", "false", "no", "none", "off"})
 _SMS_COOLDOWN_UNTIL: float = 0.0
+_GMAIL_SMS_DISABLED = True
 
 
 def resolve_notify_sms(explicit: str | None = None) -> str | None:
-    """Resolve SMS gateway destination from explicit arg, `BBB_NOTIFY_SMS` env, or default."""
+    """Resolve SMS gateway destination (permanently disabled to prevent Gmail/@tmomail bounces)."""
+    if _GMAIL_SMS_DISABLED:
+        return None
     if explicit is None and "PYTEST_CURRENT_TEST" in os.environ:
         return None
     raw = explicit if explicit is not None else os.environ.get("BBB_NOTIFY_SMS", DEFAULT_PUSH_SMS)

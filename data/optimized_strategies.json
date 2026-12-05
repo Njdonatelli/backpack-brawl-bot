@@ -1,86 +1,116 @@
 {
   "metadata": {
-    "generated_at": "2026-12-01T00:30:06.841044+00:00",
+    "generated_at": "2026-12-03T20:43:47.615720+00:00",
     "base_seed": 42,
-    "n_matches": 20,
-    "workers": 12,
+    "n_matches": 24,
+    "workers": 4,
     "heroes": [
-      "ronan",
-      "enoch"
+      "ronan"
     ],
     "ranks": [
-      "silver",
-      "gold",
-      "diamond",
-      "heroic"
+      "gold"
     ],
-    "total_evaluations": 152,
-    "elapsed_s": 339.42
+    "total_evaluations": 19,
+    "elapsed_s": 803.463
   },
   "strategies": {
     "ronan": {
-      "silver": {
+      "gold": {
         "baseline_metrics": {
-          "perfect_run_rate": 0.2,
-          "match_win_rate": 0.9,
-          "r1_r5_win_rate": 0.82,
-          "avg_round_win_rate": 0.8934,
-          "avg_trophies": 14.3,
-          "avg_star_hits": 12.65,
-          "avg_crafts": 2.2,
-          "avg_stamina_starved_ticks": 298.7
+          "perfect_run_rate": 0.1667,
+          "match_win_rate": 0.7083,
+          "r1_r5_win_rate": 0.6807,
+          "avg_round_win_rate": 0.7967,
+          "avg_trophies": 12.25,
+          "avg_star_hits": 19.78,
+          "avg_crafts": 2.75,
+          "avg_stamina_starved_ticks": 130.92
         },
-        "best_label": "target_bag_cells=46",
+        "best_label": "stamina_overdraft_penalty=14.0",
         "best_config": {
-          "name": "ronan_silver_cand_3",
+          "name": "ronan_gold_cand_14",
           "use_cpsat": true,
           "cpsat_time_limit_s": 0.025,
           "cpsat_workers": 1,
           "cpsat_max_items": 12,
           "cpsat_every_n_rounds": 4,
           "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 8.0,
+          "stamina_overdraft_penalty": 14.0,
           "use_stamina_guard": true,
           "max_stamina_ratio": 1.2,
-          "target_bag_cells": 46,
+          "target_bag_cells": 34,
           "bag_priority_until_round": 10,
           "enable_sell_weak": true,
           "max_rerolls_per_round": 1,
           "reroll_cost": 2,
           "target_trophies": 15,
-          "max_rounds": 25
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
         },
         "best_metrics": {
-          "perfect_run_rate": 0.2,
-          "match_win_rate": 0.95,
-          "r1_r5_win_rate": 0.83,
-          "avg_round_win_rate": 0.9152,
-          "avg_trophies": 14.75,
-          "avg_star_hits": 13.4,
-          "avg_crafts": 2.25,
-          "avg_stamina_starved_ticks": 385.65
+          "perfect_run_rate": 0.2083,
+          "match_win_rate": 0.7917,
+          "r1_r5_win_rate": 0.6891,
+          "avg_round_win_rate": 0.8096,
+          "avg_trophies": 12.62,
+          "avg_star_hits": 19.93,
+          "avg_crafts": 2.79,
+          "avg_stamina_starved_ticks": 58.12
         },
         "deltas": {
-          "perfect_run_rate_delta": 0.0,
-          "match_win_rate_delta": 0.05,
-          "r1_r5_win_rate_delta": 0.01,
-          "trophy_delta": 0.45
+          "perfect_run_rate_delta": 0.0416,
+          "match_win_rate_delta": 0.0834,
+          "r1_r5_win_rate_delta": 0.0084,
+          "trophy_delta": 0.37
         },
         "pareto_front": [
           {
-            "label": "target_bag_cells=46",
+            "label": "stamina_overdraft_penalty=14.0",
             "metrics": {
-              "perfect_run_rate": 0.2,
-              "match_win_rate": 0.95,
-              "r1_r5_win_rate": 0.83,
-              "avg_round_win_rate": 0.9152,
-              "avg_trophies": 14.75,
-              "avg_star_hits": 13.4,
-              "avg_crafts": 2.25,
-              "avg_stamina_starved_ticks": 385.65
+              "perfect_run_rate": 0.2083,
+              "match_win_rate": 0.7917,
+              "r1_r5_win_rate": 0.6891,
+              "avg_round_win_rate": 0.8096,
+              "avg_trophies": 12.62,
+              "avg_star_hits": 19.93,
+              "avg_crafts": 2.79,
+              "avg_stamina_starved_ticks": 58.12
             },
             "config": {
-              "name": "ronan_silver_cand_3",
+              "name": "ronan_gold_cand_14",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 14.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=40",
+            "metrics": {
+              "perfect_run_rate": 0.2083,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.6975,
+              "avg_round_win_rate": 0.8039,
+              "avg_trophies": 12.38,
+              "avg_star_hits": 20.2,
+              "avg_crafts": 2.83,
+              "avg_stamina_starved_ticks": 162.75
+            },
+            "config": {
+              "name": "ronan_gold_cand_2",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
@@ -90,77 +120,27 @@
               "stamina_overdraft_penalty": 8.0,
               "use_stamina_guard": true,
               "max_stamina_ratio": 1.2,
-              "target_bag_cells": 46,
+              "target_bag_cells": 40,
               "bag_priority_until_round": 10,
               "enable_sell_weak": true,
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
-          }
-        ],
-        "evaluations": 19
-      },
-      "gold": {
-        "baseline_metrics": {
-          "perfect_run_rate": 0.2,
-          "match_win_rate": 0.8,
-          "r1_r5_win_rate": 0.78,
-          "avg_round_win_rate": 0.8432,
-          "avg_trophies": 13.2,
-          "avg_star_hits": 12.23,
-          "avg_crafts": 2.1,
-          "avg_stamina_starved_ticks": 362.25
-        },
-        "best_label": "max_stamina_ratio=1.5",
-        "best_config": {
-          "name": "ronan_gold_cand_12",
-          "use_cpsat": true,
-          "cpsat_time_limit_s": 0.025,
-          "cpsat_workers": 1,
-          "cpsat_max_items": 12,
-          "cpsat_every_n_rounds": 4,
-          "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 8.0,
-          "use_stamina_guard": true,
-          "max_stamina_ratio": 1.5,
-          "target_bag_cells": 34,
-          "bag_priority_until_round": 10,
-          "enable_sell_weak": true,
-          "max_rerolls_per_round": 1,
-          "reroll_cost": 2,
-          "target_trophies": 15,
-          "max_rounds": 25
-        },
-        "best_metrics": {
-          "perfect_run_rate": 0.25,
-          "match_win_rate": 0.75,
-          "r1_r5_win_rate": 0.78,
-          "avg_round_win_rate": 0.8316,
-          "avg_trophies": 12.8,
-          "avg_star_hits": 12.1,
-          "avg_crafts": 2.1,
-          "avg_stamina_starved_ticks": 485.45
-        },
-        "deltas": {
-          "perfect_run_rate_delta": 0.05,
-          "match_win_rate_delta": -0.05,
-          "r1_r5_win_rate_delta": 0.0,
-          "trophy_delta": -0.4
-        },
-        "pareto_front": [
+          },
           {
             "label": "max_stamina_ratio=1.5",
             "metrics": {
-              "perfect_run_rate": 0.25,
-              "match_win_rate": 0.75,
-              "r1_r5_win_rate": 0.78,
-              "avg_round_win_rate": 0.8316,
-              "avg_trophies": 12.8,
-              "avg_star_hits": 12.1,
-              "avg_crafts": 2.1,
-              "avg_stamina_starved_ticks": 485.45
+              "perfect_run_rate": 0.2083,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.6975,
+              "avg_round_win_rate": 0.8118,
+              "avg_trophies": 12.38,
+              "avg_star_hits": 19.14,
+              "avg_crafts": 2.88,
+              "avg_stamina_starved_ticks": 192.5
             },
             "config": {
               "name": "ronan_gold_cand_12",
@@ -179,122 +159,8 @@
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "stamina_overdraft_penalty=20.0",
-            "metrics": {
-              "perfect_run_rate": 0.2,
-              "match_win_rate": 0.85,
-              "r1_r5_win_rate": 0.78,
-              "avg_round_win_rate": 0.847,
-              "avg_trophies": 13.3,
-              "avg_star_hits": 9.74,
-              "avg_crafts": 2.05,
-              "avg_stamina_starved_ticks": 130.7
-            },
-            "config": {
-              "name": "ronan_gold_cand_15",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 20.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          }
-        ],
-        "evaluations": 19
-      },
-      "diamond": {
-        "baseline_metrics": {
-          "perfect_run_rate": 0.05,
-          "match_win_rate": 0.2,
-          "r1_r5_win_rate": 0.4468,
-          "avg_round_win_rate": 0.4647,
-          "avg_trophies": 6.15,
-          "avg_star_hits": 7.4,
-          "avg_crafts": 1.7,
-          "avg_stamina_starved_ticks": 120.0
-        },
-        "best_label": "stamina_overdraft_penalty=20.0",
-        "best_config": {
-          "name": "ronan_diamond_cand_15",
-          "use_cpsat": true,
-          "cpsat_time_limit_s": 0.025,
-          "cpsat_workers": 1,
-          "cpsat_max_items": 12,
-          "cpsat_every_n_rounds": 4,
-          "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 20.0,
-          "use_stamina_guard": true,
-          "max_stamina_ratio": 1.2,
-          "target_bag_cells": 34,
-          "bag_priority_until_round": 10,
-          "enable_sell_weak": true,
-          "max_rerolls_per_round": 1,
-          "reroll_cost": 2,
-          "target_trophies": 15,
-          "max_rounds": 25
-        },
-        "best_metrics": {
-          "perfect_run_rate": 0.05,
-          "match_win_rate": 0.25,
-          "r1_r5_win_rate": 0.4574,
-          "avg_round_win_rate": 0.4801,
-          "avg_trophies": 6.75,
-          "avg_star_hits": 6.59,
-          "avg_crafts": 1.75,
-          "avg_stamina_starved_ticks": 57.1
-        },
-        "deltas": {
-          "perfect_run_rate_delta": 0.0,
-          "match_win_rate_delta": 0.05,
-          "r1_r5_win_rate_delta": 0.0106,
-          "trophy_delta": 0.6
-        },
-        "pareto_front": [
-          {
-            "label": "stamina_overdraft_penalty=20.0",
-            "metrics": {
-              "perfect_run_rate": 0.05,
-              "match_win_rate": 0.25,
-              "r1_r5_win_rate": 0.4574,
-              "avg_round_win_rate": 0.4801,
-              "avg_trophies": 6.75,
-              "avg_star_hits": 6.59,
-              "avg_crafts": 1.75,
-              "avg_stamina_starved_ticks": 57.1
-            },
-            "config": {
-              "name": "ronan_diamond_cand_15",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 20.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           }
         ],
@@ -302,174 +168,25 @@
       },
       "heroic": {
         "baseline_metrics": {
-          "perfect_run_rate": 0.05,
-          "match_win_rate": 0.05,
-          "r1_r5_win_rate": 0.3152,
-          "avg_round_win_rate": 0.3115,
-          "avg_trophies": 3.1,
-          "avg_star_hits": 5.3,
-          "avg_crafts": 1.45,
-          "avg_stamina_starved_ticks": 44.85
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.25,
+          "r1_r5_win_rate": 0.3973,
+          "avg_round_win_rate": 0.3937,
+          "avg_trophies": 5.69,
+          "avg_star_hits": 13.0,
+          "avg_crafts": 1.19,
+          "avg_stamina_starved_ticks": 59.31
         },
-        "best_label": "max_stamina_ratio=1.05",
+        "best_label": "stamina_overdraft_penalty=14.0",
         "best_config": {
-          "name": "ronan_heroic_cand_10",
+          "name": "ronan_heroic_cand_14",
           "use_cpsat": true,
           "cpsat_time_limit_s": 0.025,
           "cpsat_workers": 1,
           "cpsat_max_items": 12,
           "cpsat_every_n_rounds": 4,
           "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 8.0,
-          "use_stamina_guard": true,
-          "max_stamina_ratio": 1.05,
-          "target_bag_cells": 34,
-          "bag_priority_until_round": 10,
-          "enable_sell_weak": true,
-          "max_rerolls_per_round": 1,
-          "reroll_cost": 2,
-          "target_trophies": 15,
-          "max_rounds": 25
-        },
-        "best_metrics": {
-          "perfect_run_rate": 0.05,
-          "match_win_rate": 0.05,
-          "r1_r5_win_rate": 0.3261,
-          "avg_round_win_rate": 0.3182,
-          "avg_trophies": 3.15,
-          "avg_star_hits": 5.27,
-          "avg_crafts": 1.45,
-          "avg_stamina_starved_ticks": 36.25
-        },
-        "deltas": {
-          "perfect_run_rate_delta": 0.0,
-          "match_win_rate_delta": 0.0,
-          "r1_r5_win_rate_delta": 0.0109,
-          "trophy_delta": 0.05
-        },
-        "pareto_front": [
-          {
-            "label": "max_stamina_ratio=1.05",
-            "metrics": {
-              "perfect_run_rate": 0.05,
-              "match_win_rate": 0.05,
-              "r1_r5_win_rate": 0.3261,
-              "avg_round_win_rate": 0.3182,
-              "avg_trophies": 3.15,
-              "avg_star_hits": 5.27,
-              "avg_crafts": 1.45,
-              "avg_stamina_starved_ticks": 36.25
-            },
-            "config": {
-              "name": "ronan_heroic_cand_10",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.05,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "max_stamina_ratio=1.5",
-            "metrics": {
-              "perfect_run_rate": 0.05,
-              "match_win_rate": 0.05,
-              "r1_r5_win_rate": 0.3261,
-              "avg_round_win_rate": 0.3135,
-              "avg_trophies": 3.15,
-              "avg_star_hits": 5.62,
-              "avg_crafts": 1.5,
-              "avg_stamina_starved_ticks": 101.9
-            },
-            "config": {
-              "name": "ronan_heroic_cand_12",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.5,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "enable_sell_weak=False",
-            "metrics": {
-              "perfect_run_rate": 0.05,
-              "match_win_rate": 0.05,
-              "r1_r5_win_rate": 0.3152,
-              "avg_round_win_rate": 0.3262,
-              "avg_trophies": 3.3,
-              "avg_star_hits": 5.19,
-              "avg_crafts": 1.5,
-              "avg_stamina_starved_ticks": 44.8
-            },
-            "config": {
-              "name": "ronan_heroic_cand_16",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": false,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          }
-        ],
-        "evaluations": 19
-      }
-    },
-    "enoch": {
-      "silver": {
-        "baseline_metrics": {
-          "perfect_run_rate": 0.45,
-          "match_win_rate": 1.0,
-          "r1_r5_win_rate": 0.89,
-          "avg_round_win_rate": 0.9442,
-          "avg_trophies": 15.0,
-          "avg_star_hits": 19.07,
-          "avg_crafts": 2.3,
-          "avg_stamina_starved_ticks": 175.35
-        },
-        "best_label": "baseline",
-        "best_config": {
-          "name": "enoch_silver_baseline",
-          "use_cpsat": true,
-          "cpsat_time_limit_s": 0.025,
-          "cpsat_workers": 1,
-          "cpsat_max_items": 12,
-          "cpsat_every_n_rounds": 4,
-          "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 8.0,
+          "stamina_overdraft_penalty": 14.0,
           "use_stamina_guard": true,
           "max_stamina_ratio": 1.2,
           "target_bag_cells": 34,
@@ -478,327 +195,40 @@
           "max_rerolls_per_round": 1,
           "reroll_cost": 2,
           "target_trophies": 15,
-          "max_rounds": 25
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
         },
         "best_metrics": {
-          "perfect_run_rate": 0.45,
-          "match_win_rate": 1.0,
-          "r1_r5_win_rate": 0.89,
-          "avg_round_win_rate": 0.9442,
-          "avg_trophies": 15.0,
-          "avg_star_hits": 19.07,
-          "avg_crafts": 2.3,
-          "avg_stamina_starved_ticks": 175.35
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.25,
+          "r1_r5_win_rate": 0.4247,
+          "avg_round_win_rate": 0.4068,
+          "avg_trophies": 5.69,
+          "avg_star_hits": 13.02,
+          "avg_crafts": 1.06,
+          "avg_stamina_starved_ticks": 16.56
         },
         "deltas": {
           "perfect_run_rate_delta": 0.0,
           "match_win_rate_delta": 0.0,
-          "r1_r5_win_rate_delta": 0.0,
+          "r1_r5_win_rate_delta": 0.0274,
           "trophy_delta": 0.0
         },
         "pareto_front": [
           {
-            "label": "baseline",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.07,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 175.35
-            },
-            "config": {
-              "name": "enoch_silver_baseline",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "target_bag_cells=40",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.93,
-              "avg_crafts": 2.35,
-              "avg_stamina_starved_ticks": 210.45
-            },
-            "config": {
-              "name": "enoch_silver_cand_2",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 40,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "target_bag_cells=46",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 20.23,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 214.45
-            },
-            "config": {
-              "name": "enoch_silver_cand_3",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 46,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "bag_priority_until_round=7",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.01,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 196.05
-            },
-            "config": {
-              "name": "enoch_silver_cand_4",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 7,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "bag_priority_until_round=12",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.21,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 177.3
-            },
-            "config": {
-              "name": "enoch_silver_cand_5",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 12,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "bag_priority_until_round=14",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.21,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 177.3
-            },
-            "config": {
-              "name": "enoch_silver_cand_6",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 14,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "max_rerolls_per_round=0",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.07,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 175.35
-            },
-            "config": {
-              "name": "enoch_silver_cand_7",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 0,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "max_rerolls_per_round=2",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.07,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 175.35
-            },
-            "config": {
-              "name": "enoch_silver_cand_8",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 2,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "max_rerolls_per_round=3",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.07,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 175.35
-            },
-            "config": {
-              "name": "enoch_silver_cand_9",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 3,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
             "label": "stamina_overdraft_penalty=14.0",
             "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9469,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.42,
-              "avg_crafts": 2.25,
-              "avg_stamina_starved_ticks": 149.05
+              "perfect_run_rate": 0.0,
+              "match_win_rate": 0.25,
+              "r1_r5_win_rate": 0.4247,
+              "avg_round_win_rate": 0.4068,
+              "avg_trophies": 5.69,
+              "avg_star_hits": 13.02,
+              "avg_crafts": 1.06,
+              "avg_stamina_starved_ticks": 16.56
             },
             "config": {
-              "name": "enoch_silver_cand_14",
+              "name": "ronan_heroic_cand_14",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
@@ -814,23 +244,78 @@
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
-          },
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "enoch": {
+      "heroic": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0625,
+          "match_win_rate": 0.25,
+          "r1_r5_win_rate": 0.55,
+          "avg_round_win_rate": 0.6069,
+          "avg_trophies": 8.88,
+          "avg_star_hits": 24.95,
+          "avg_crafts": 1.81,
+          "avg_stamina_starved_ticks": 69.5
+        },
+        "best_label": "target_bag_cells=40",
+        "best_config": {
+          "name": "enoch_heroic_cand_2",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 40,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0625,
+          "match_win_rate": 0.375,
+          "r1_r5_win_rate": 0.55,
+          "avg_round_win_rate": 0.6224,
+          "avg_trophies": 9.5,
+          "avg_star_hits": 25.57,
+          "avg_crafts": 1.81,
+          "avg_stamina_starved_ticks": 74.31
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.125,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.62
+        },
+        "pareto_front": [
           {
-            "label": "enable_sell_weak=False",
+            "label": "target_bag_cells=40",
             "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9398,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 20.39,
-              "avg_crafts": 1.35,
-              "avg_stamina_starved_ticks": 314.8
+              "perfect_run_rate": 0.0625,
+              "match_win_rate": 0.375,
+              "r1_r5_win_rate": 0.55,
+              "avg_round_win_rate": 0.6224,
+              "avg_trophies": 9.5,
+              "avg_star_hits": 25.57,
+              "avg_crafts": 1.81,
+              "avg_stamina_starved_ticks": 74.31
             },
             "config": {
-              "name": "enoch_silver_cand_16",
+              "name": "enoch_heroic_cand_2",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
@@ -840,77 +325,47 @@
               "stamina_overdraft_penalty": 8.0,
               "use_stamina_guard": true,
               "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": false,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          },
-          {
-            "label": "cpsat_every_n_rounds=1",
-            "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.07,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 175.35
-            },
-            "config": {
-              "name": "enoch_silver_cand_17",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 1,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
+              "target_bag_cells": 40,
               "bag_priority_until_round": 10,
               "enable_sell_weak": true,
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           },
           {
-            "label": "cpsat_every_n_rounds=2",
+            "label": "target_bag_cells=46",
             "metrics": {
-              "perfect_run_rate": 0.45,
-              "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.89,
-              "avg_round_win_rate": 0.9442,
-              "avg_trophies": 15.0,
-              "avg_star_hits": 19.07,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 175.35
+              "perfect_run_rate": 0.0625,
+              "match_win_rate": 0.375,
+              "r1_r5_win_rate": 0.55,
+              "avg_round_win_rate": 0.6224,
+              "avg_trophies": 9.5,
+              "avg_star_hits": 25.72,
+              "avg_crafts": 1.81,
+              "avg_stamina_starved_ticks": 74.75
             },
             "config": {
-              "name": "enoch_silver_cand_18",
+              "name": "enoch_heroic_cand_3",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
               "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 2,
+              "cpsat_every_n_rounds": 4,
               "cpsat_max_solves_per_match": 3,
               "stamina_overdraft_penalty": 8.0,
               "use_stamina_guard": true,
               "max_stamina_ratio": 1.2,
-              "target_bag_cells": 34,
+              "target_bag_cells": 46,
               "bag_priority_until_round": 10,
               "enable_sell_weak": true,
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           }
         ],
@@ -918,14 +373,14 @@
       },
       "gold": {
         "baseline_metrics": {
-          "perfect_run_rate": 0.3,
-          "match_win_rate": 1.0,
-          "r1_r5_win_rate": 0.87,
-          "avg_round_win_rate": 0.9247,
-          "avg_trophies": 15.0,
-          "avg_star_hits": 19.28,
-          "avg_crafts": 2.3,
-          "avg_stamina_starved_ticks": 284.2
+          "perfect_run_rate": 0.1875,
+          "match_win_rate": 0.9375,
+          "r1_r5_win_rate": 0.825,
+          "avg_round_win_rate": 0.8937,
+          "avg_trophies": 14.56,
+          "avg_star_hits": 28.43,
+          "avg_crafts": 2.44,
+          "avg_stamina_starved_ticks": 83.94
         },
         "best_label": "target_bag_cells=40",
         "best_config": {
@@ -945,36 +400,37 @@
           "max_rerolls_per_round": 1,
           "reroll_cost": 2,
           "target_trophies": 15,
-          "max_rounds": 25
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
         },
         "best_metrics": {
-          "perfect_run_rate": 0.35,
+          "perfect_run_rate": 0.1875,
           "match_win_rate": 1.0,
-          "r1_r5_win_rate": 0.87,
-          "avg_round_win_rate": 0.9256,
+          "r1_r5_win_rate": 0.825,
+          "avg_round_win_rate": 0.9046,
           "avg_trophies": 15.0,
-          "avg_star_hits": 20.23,
-          "avg_crafts": 2.4,
-          "avg_stamina_starved_ticks": 306.75
+          "avg_star_hits": 29.37,
+          "avg_crafts": 2.56,
+          "avg_stamina_starved_ticks": 87.25
         },
         "deltas": {
-          "perfect_run_rate_delta": 0.05,
-          "match_win_rate_delta": 0.0,
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0625,
           "r1_r5_win_rate_delta": 0.0,
-          "trophy_delta": 0.0
+          "trophy_delta": 0.44
         },
         "pareto_front": [
           {
             "label": "target_bag_cells=40",
             "metrics": {
-              "perfect_run_rate": 0.35,
+              "perfect_run_rate": 0.1875,
               "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.87,
-              "avg_round_win_rate": 0.9256,
+              "r1_r5_win_rate": 0.825,
+              "avg_round_win_rate": 0.9046,
               "avg_trophies": 15.0,
-              "avg_star_hits": 20.23,
-              "avg_crafts": 2.4,
-              "avg_stamina_starved_ticks": 306.75
+              "avg_star_hits": 29.37,
+              "avg_crafts": 2.56,
+              "avg_stamina_starved_ticks": 87.25
             },
             "config": {
               "name": "enoch_gold_cand_2",
@@ -993,20 +449,21 @@
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           },
           {
             "label": "target_bag_cells=46",
             "metrics": {
-              "perfect_run_rate": 0.35,
+              "perfect_run_rate": 0.1875,
               "match_win_rate": 1.0,
-              "r1_r5_win_rate": 0.87,
-              "avg_round_win_rate": 0.9256,
+              "r1_r5_win_rate": 0.825,
+              "avg_round_win_rate": 0.9046,
               "avg_trophies": 15.0,
-              "avg_star_hits": 20.53,
-              "avg_crafts": 2.35,
-              "avg_stamina_starved_ticks": 305.5
+              "avg_star_hits": 29.52,
+              "avg_crafts": 2.56,
+              "avg_stamina_starved_ticks": 87.12
             },
             "config": {
               "name": "enoch_gold_cand_3",
@@ -1025,23 +482,24 @@
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           },
           {
-            "label": "max_stamina_ratio=1.35",
+            "label": "bag_priority_until_round=7",
             "metrics": {
-              "perfect_run_rate": 0.3,
-              "match_win_rate": 0.95,
-              "r1_r5_win_rate": 0.88,
-              "avg_round_win_rate": 0.9179,
-              "avg_trophies": 14.7,
-              "avg_star_hits": 19.4,
-              "avg_crafts": 2.3,
-              "avg_stamina_starved_ticks": 368.5
+              "perfect_run_rate": 0.1875,
+              "match_win_rate": 1.0,
+              "r1_r5_win_rate": 0.825,
+              "avg_round_win_rate": 0.9074,
+              "avg_trophies": 15.0,
+              "avg_star_hits": 29.01,
+              "avg_crafts": 2.5,
+              "avg_stamina_starved_ticks": 101.81
             },
             "config": {
-              "name": "enoch_gold_cand_11",
+              "name": "enoch_gold_cand_4",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
@@ -1050,40 +508,43 @@
               "cpsat_max_solves_per_match": 3,
               "stamina_overdraft_penalty": 8.0,
               "use_stamina_guard": true,
-              "max_stamina_ratio": 1.35,
+              "max_stamina_ratio": 1.2,
               "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
+              "bag_priority_until_round": 7,
               "enable_sell_weak": true,
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           }
         ],
         "evaluations": 19
-      },
-      "diamond": {
+      }
+    },
+    "chana": {
+      "gold": {
         "baseline_metrics": {
-          "perfect_run_rate": 0.0,
-          "match_win_rate": 0.3,
-          "r1_r5_win_rate": 0.57,
-          "avg_round_win_rate": 0.5726,
-          "avg_trophies": 8.85,
-          "avg_star_hits": 16.59,
-          "avg_crafts": 1.95,
-          "avg_stamina_starved_ticks": 260.2
+          "perfect_run_rate": 0.1875,
+          "match_win_rate": 0.8125,
+          "r1_r5_win_rate": 0.7468,
+          "avg_round_win_rate": 0.8286,
+          "avg_trophies": 13.56,
+          "avg_star_hits": 23.2,
+          "avg_crafts": 1.88,
+          "avg_stamina_starved_ticks": 223.5
         },
-        "best_label": "stamina_overdraft_penalty=14.0",
+        "best_label": "stamina_overdraft_penalty=20.0",
         "best_config": {
-          "name": "enoch_diamond_cand_14",
+          "name": "chana_gold_cand_15",
           "use_cpsat": true,
           "cpsat_time_limit_s": 0.025,
           "cpsat_workers": 1,
           "cpsat_max_items": 12,
           "cpsat_every_n_rounds": 4,
           "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 14.0,
+          "stamina_overdraft_penalty": 20.0,
           "use_stamina_guard": true,
           "max_stamina_ratio": 1.2,
           "target_bag_cells": 34,
@@ -1092,46 +553,47 @@
           "max_rerolls_per_round": 1,
           "reroll_cost": 2,
           "target_trophies": 15,
-          "max_rounds": 25
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
         },
         "best_metrics": {
-          "perfect_run_rate": 0.0,
-          "match_win_rate": 0.4,
-          "r1_r5_win_rate": 0.57,
-          "avg_round_win_rate": 0.5903,
-          "avg_trophies": 9.45,
-          "avg_star_hits": 17.28,
-          "avg_crafts": 2.0,
-          "avg_stamina_starved_ticks": 184.4
+          "perfect_run_rate": 0.1875,
+          "match_win_rate": 0.875,
+          "r1_r5_win_rate": 0.7215,
+          "avg_round_win_rate": 0.8239,
+          "avg_trophies": 13.44,
+          "avg_star_hits": 22.46,
+          "avg_crafts": 1.81,
+          "avg_stamina_starved_ticks": 123.81
         },
         "deltas": {
           "perfect_run_rate_delta": 0.0,
-          "match_win_rate_delta": 0.1,
-          "r1_r5_win_rate_delta": 0.0,
-          "trophy_delta": 0.6
+          "match_win_rate_delta": 0.0625,
+          "r1_r5_win_rate_delta": -0.0253,
+          "trophy_delta": -0.12
         },
         "pareto_front": [
           {
-            "label": "stamina_overdraft_penalty=14.0",
+            "label": "stamina_overdraft_penalty=20.0",
             "metrics": {
-              "perfect_run_rate": 0.0,
-              "match_win_rate": 0.4,
-              "r1_r5_win_rate": 0.57,
-              "avg_round_win_rate": 0.5903,
-              "avg_trophies": 9.45,
-              "avg_star_hits": 17.28,
-              "avg_crafts": 2.0,
-              "avg_stamina_starved_ticks": 184.4
+              "perfect_run_rate": 0.1875,
+              "match_win_rate": 0.875,
+              "r1_r5_win_rate": 0.7215,
+              "avg_round_win_rate": 0.8239,
+              "avg_trophies": 13.44,
+              "avg_star_hits": 22.46,
+              "avg_crafts": 1.81,
+              "avg_stamina_starved_ticks": 123.81
             },
             "config": {
-              "name": "enoch_diamond_cand_14",
+              "name": "chana_gold_cand_15",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
               "cpsat_max_items": 12,
               "cpsat_every_n_rounds": 4,
               "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 14.0,
+              "stamina_overdraft_penalty": 20.0,
               "use_stamina_guard": true,
               "max_stamina_ratio": 1.2,
               "target_bag_cells": 34,
@@ -1140,106 +602,24 @@
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           },
           {
-            "label": "max_stamina_ratio=1.05",
-            "metrics": {
-              "perfect_run_rate": 0.0,
-              "match_win_rate": 0.4,
-              "r1_r5_win_rate": 0.56,
-              "avg_round_win_rate": 0.6231,
-              "avg_trophies": 9.9,
-              "avg_star_hits": 17.15,
-              "avg_crafts": 1.95,
-              "avg_stamina_starved_ticks": 237.0
-            },
-            "config": {
-              "name": "enoch_diamond_cand_10",
-              "use_cpsat": true,
-              "cpsat_time_limit_s": 0.025,
-              "cpsat_workers": 1,
-              "cpsat_max_items": 12,
-              "cpsat_every_n_rounds": 4,
-              "cpsat_max_solves_per_match": 3,
-              "stamina_overdraft_penalty": 8.0,
-              "use_stamina_guard": true,
-              "max_stamina_ratio": 1.05,
-              "target_bag_cells": 34,
-              "bag_priority_until_round": 10,
-              "enable_sell_weak": true,
-              "max_rerolls_per_round": 1,
-              "reroll_cost": 2,
-              "target_trophies": 15,
-              "max_rounds": 25
-            }
-          }
-        ],
-        "evaluations": 19
-      },
-      "heroic": {
-        "baseline_metrics": {
-          "perfect_run_rate": 0.0,
-          "match_win_rate": 0.05,
-          "r1_r5_win_rate": 0.4,
-          "avg_round_win_rate": 0.417,
-          "avg_trophies": 5.1,
-          "avg_star_hits": 13.94,
-          "avg_crafts": 1.7,
-          "avg_stamina_starved_ticks": 197.8
-        },
-        "best_label": "max_stamina_ratio=1.35",
-        "best_config": {
-          "name": "enoch_heroic_cand_11",
-          "use_cpsat": true,
-          "cpsat_time_limit_s": 0.025,
-          "cpsat_workers": 1,
-          "cpsat_max_items": 12,
-          "cpsat_every_n_rounds": 4,
-          "cpsat_max_solves_per_match": 3,
-          "stamina_overdraft_penalty": 8.0,
-          "use_stamina_guard": true,
-          "max_stamina_ratio": 1.35,
-          "target_bag_cells": 34,
-          "bag_priority_until_round": 10,
-          "enable_sell_weak": true,
-          "max_rerolls_per_round": 1,
-          "reroll_cost": 2,
-          "target_trophies": 15,
-          "max_rounds": 25
-        },
-        "best_metrics": {
-          "perfect_run_rate": 0.0,
-          "match_win_rate": 0.2,
-          "r1_r5_win_rate": 0.42,
-          "avg_round_win_rate": 0.4458,
-          "avg_trophies": 5.9,
-          "avg_star_hits": 14.59,
-          "avg_crafts": 1.5,
-          "avg_stamina_starved_ticks": 276.7
-        },
-        "deltas": {
-          "perfect_run_rate_delta": 0.0,
-          "match_win_rate_delta": 0.15,
-          "r1_r5_win_rate_delta": 0.02,
-          "trophy_delta": 0.8
-        },
-        "pareto_front": [
-          {
             "label": "max_stamina_ratio=1.35",
             "metrics": {
-              "perfect_run_rate": 0.0,
-              "match_win_rate": 0.2,
-              "r1_r5_win_rate": 0.42,
-              "avg_round_win_rate": 0.4458,
-              "avg_trophies": 5.9,
-              "avg_star_hits": 14.59,
-              "avg_crafts": 1.5,
-              "avg_stamina_starved_ticks": 276.7
+              "perfect_run_rate": 0.1875,
+              "match_win_rate": 0.8125,
+              "r1_r5_win_rate": 0.7595,
+              "avg_round_win_rate": 0.8382,
+              "avg_trophies": 13.56,
+              "avg_star_hits": 23.5,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 237.06
             },
             "config": {
-              "name": "enoch_heroic_cand_11",
+              "name": "chana_gold_cand_11",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
@@ -1255,23 +635,24 @@
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           },
           {
-            "label": "max_stamina_ratio=1.05",
+            "label": "max_stamina_ratio=1.5",
             "metrics": {
-              "perfect_run_rate": 0.0,
-              "match_win_rate": 0.15,
-              "r1_r5_win_rate": 0.42,
-              "avg_round_win_rate": 0.4697,
-              "avg_trophies": 6.2,
-              "avg_star_hits": 14.82,
-              "avg_crafts": 1.65,
-              "avg_stamina_starved_ticks": 205.5
+              "perfect_run_rate": 0.1875,
+              "match_win_rate": 0.8125,
+              "r1_r5_win_rate": 0.7595,
+              "avg_round_win_rate": 0.8382,
+              "avg_trophies": 13.56,
+              "avg_star_hits": 23.21,
+              "avg_crafts": 1.81,
+              "avg_stamina_starved_ticks": 310.44
             },
             "config": {
-              "name": "enoch_heroic_cand_10",
+              "name": "chana_gold_cand_12",
               "use_cpsat": true,
               "cpsat_time_limit_s": 0.025,
               "cpsat_workers": 1,
@@ -1280,14 +661,133 @@
               "cpsat_max_solves_per_match": 3,
               "stamina_overdraft_penalty": 8.0,
               "use_stamina_guard": true,
-              "max_stamina_ratio": 1.05,
+              "max_stamina_ratio": 1.5,
               "target_bag_cells": 34,
               "bag_priority_until_round": 10,
               "enable_sell_weak": true,
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,
-              "max_rounds": 25
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      },
+      "heroic": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.1875,
+          "r1_r5_win_rate": 0.4744,
+          "avg_round_win_rate": 0.4486,
+          "avg_trophies": 5.56,
+          "avg_star_hits": 15.16,
+          "avg_crafts": 1.19,
+          "avg_stamina_starved_ticks": 113.88
+        },
+        "best_label": "stamina_overdraft_penalty=4.0",
+        "best_config": {
+          "name": "chana_heroic_cand_13",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 4.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 34,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.25,
+          "r1_r5_win_rate": 0.4744,
+          "avg_round_win_rate": 0.4579,
+          "avg_trophies": 5.81,
+          "avg_star_hits": 15.44,
+          "avg_crafts": 1.12,
+          "avg_stamina_starved_ticks": 132.75
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0625,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.25
+        },
+        "pareto_front": [
+          {
+            "label": "stamina_overdraft_penalty=4.0",
+            "metrics": {
+              "perfect_run_rate": 0.0,
+              "match_win_rate": 0.25,
+              "r1_r5_win_rate": 0.4744,
+              "avg_round_win_rate": 0.4579,
+              "avg_trophies": 5.81,
+              "avg_star_hits": 15.44,
+              "avg_crafts": 1.12,
+              "avg_stamina_starved_ticks": 132.75
+            },
+            "config": {
+              "name": "chana_heroic_cand_13",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 4.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "enable_sell_weak=False",
+            "metrics": {
+              "perfect_run_rate": 0.0,
+              "match_win_rate": 0.1875,
+              "r1_r5_win_rate": 0.4872,
+              "avg_round_win_rate": 0.4659,
+              "avg_trophies": 5.69,
+              "avg_star_hits": 16.58,
+              "avg_crafts": 0.88,
+              "avg_stamina_starved_ticks": 100.88
+            },
+            "config": {
+              "name": "chana_heroic_cand_16",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": false,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
             }
           }
         ],

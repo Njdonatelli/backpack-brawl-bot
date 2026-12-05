@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from backpack_brawl_bot.automation.controller import DeviceController
+from backpack_brawl_bot.automation.daily_revenue import _is_gem_priced_button
 from backpack_brawl_bot.automation.notifications import push_event_result
 from backpack_brawl_bot.automation.rewards import (
     _is_on_home_screen,
@@ -183,7 +184,8 @@ def _dismiss_end_overlays(
         if cont is not None:
             ctrl.click(int(cont.cx), int(cont.cy))
         else:
-            ctrl.click(int(fw * 0.50), int(fh * 0.84))
+            # Safe non-destructive fallback: bottom-left Back arrow (NEVER tap (0.50, 0.84) Continue 40 Gems!).
+            ctrl.click(int(fw * 0.082), int(fh * 0.935))
         time.sleep(delay_s)
         cur = ctrl.screencap()
     return cur
@@ -579,10 +581,14 @@ def run_merge_madness_until_all_rewards(
                 (
                     b
                     for b in boxes
-                    if re.match(r"^(play(\s+free|\s+\d+)?|continue)$", b.text.strip(), re.IGNORECASE)
+                    if re.match(r"^(play(\s+free|\s+1)?|continue)$", b.text.strip(), re.IGNORECASE)
                     and 0.25 <= (b.cx / fw) <= 0.75
                     and (b.cy / fh) >= 0.88
                     and not _CURRENCY_RE.search(b.text)
+                    and not (
+                        any(ch.isdigit() for ch in b.text)
+                        and _is_gem_priced_button(cur, b)
+                    )
                 ),
                 None,
             )

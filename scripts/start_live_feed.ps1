@@ -24,8 +24,8 @@ if ($Restart) {
 }
 
 $act = New-ScheduledTaskAction `
-    -Execute $Py `
-    -Argument "`"$Script`" --host $BindHost --port $Port" `
+    -Execute "$env:WINDIR\System32\conhost.exe" `
+    -Argument "--headless `"$Py`" `"$Script`" --host $BindHost --port $Port" `
     -WorkingDirectory $Repo
 # User-level trigger (no admin required) with 15-min watchdog repetition + IgnoreNew while already running.
 $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
@@ -45,10 +45,16 @@ Register-ScheduledTask `
     -Force | Out-Null
 
 Start-ScheduledTask -TaskName $TaskName
-Start-Sleep -Milliseconds 1200
-
+$resp = $null
 $t0 = Get-Date
-$resp = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/live" -TimeoutSec 5
+for ($i = 0; $i -lt 10; $i++) {
+    Start-Sleep -Milliseconds 600
+    try {
+        $resp = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/live" -TimeoutSec 5
+        break
+    } catch {}
+}
+if (-not $resp) { throw "BBB Live Feed did not bind port $Port within 6s" }
 $ms = [int]((Get-Date) - $t0).TotalMilliseconds
 $proc = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "run_live_feed\.py" } | Select-Object -First 1
 Write-Output "Task='$TaskName' PID=$($proc.ProcessId) PPID=$($proc.ParentProcessId) HTTP=$($resp.StatusCode) latency=${ms}ms"

@@ -338,17 +338,29 @@ def _bag_candidate_targets(
     """Return up to 4 candidate locked targets matching exact bag footprint (2x2, 1x3, 1x2, or 1x1)."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
-    # Never place a new bag over Ronan's permanent center Champion's Bag (rows 2..3, cols 4..6).
+    # Never place a new bag over the permanent center Character-Specific Hero Bag (rows 2..3, cols 4..6).
+    # Prioritize wrapping new bags DIRECTLY AROUND the Hero Bag perimeter so more individual
+    # multi-cell items can straddle and touch >=1 Hero Bag cell!
+    hero_bag_cells = {(2, 4), (2, 5), (2, 6), (3, 4), (3, 5), (3, 6)}
     safe_mask = [list(row) for row in unlocked_mask]
-    for sr in (2, 3):
-        for sc in (4, 5, 6):
-            if sr < rows and sc < cols:
-                safe_mask[sr][sc] = True
+    for sr, sc in hero_bag_cells:
+        if sr < rows and sc < cols:
+            safe_mask[sr][sc] = True
+
+    def _hero_bag_edges(cells: tuple[tuple[int, int], ...]) -> int:
+        cell_set = set(cells)
+        edges = 0
+        for rr, cc in cells:
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nb = (rr + dr, cc + dc)
+                if nb in hero_bag_cells and nb not in cell_set:
+                    edges += 1
+        return edges
 
     if max(min_w, min_h) >= 3 and min(min_w, min_h) == 1:
         return _bag_1x3_targets(cal, safe_mask, rows, cols)
 
-    scored_2x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_2x2: list[tuple[tuple[int, int, int, int], tuple[int, int]]] = []
     for r in range(min(rows - 1, 5)):
         for c in range(cols - 1):
             block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
@@ -357,10 +369,12 @@ def _bag_candidate_targets(
             shared = _shared_unlocked_edges(safe_mask, block, rows, cols)
             if shared <= 0:
                 continue
+            hb_adj = _hero_bag_edges(block)
             pts = [_cell_center(cal, Coord(row=rr, col=cc)) for rr, cc in block]
             xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
-            side_pref = 3 if c >= 7 else (2 if c <= 1 else 1)
-            scored_2x2.append(((1 if r <= 3 else 0, shared, side_pref), xy))
+            # Prefer wrapping tightly around Hero Bag perimeter (cols 2..7, rows 0..4) before far corners.
+            center_pref = 1 if (2 <= c <= 6) else 0
+            scored_2x2.append(((1 if r <= 3 else 0, hb_adj, shared, center_pref), xy))
     if scored_2x2:
         scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
         return [xy for _, xy in scored_2x2[:4]]
@@ -368,8 +382,8 @@ def _bag_candidate_targets(
     if min_w >= 2 and min_h >= 2:
         return []
 
-    scored_1x2: list[tuple[tuple[int, int], tuple[int, int]]] = []
-    scored_1x1: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    scored_1x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_1x1: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
     for r in range(rows):
         for c in range(cols):
             if safe_mask[r][c]:
@@ -380,14 +394,17 @@ def _bag_candidate_targets(
             safe_row = 1 if r <= 4 else 0
             if r + 1 < rows and not safe_mask[r + 1][c]:
                 adj_b = _shared_unlocked_edges(safe_mask, ((r + 1, c),), rows, cols)
+                hb_adj = _hero_bag_edges(((r, c), (r + 1, c)))
                 p1, p2 = _cell_center(cal, Coord(row=r, col=c)), _cell_center(cal, Coord(row=r + 1, col=c))
-                scored_1x2.append(((safe_row, adj_c + adj_b), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
+                scored_1x2.append(((safe_row, hb_adj, adj_c + adj_b), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
             elif c + 1 < cols and not safe_mask[r][c + 1]:
                 adj_r = _shared_unlocked_edges(safe_mask, ((r, c + 1),), rows, cols)
+                hb_adj = _hero_bag_edges(((r, c), (r, c + 1)))
                 p1, p2 = _cell_center(cal, Coord(row=r, col=c)), _cell_center(cal, Coord(row=r, col=c + 1))
-                scored_1x2.append(((safe_row, adj_c + adj_r), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
+                scored_1x2.append(((safe_row, hb_adj, adj_c + adj_r), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
             else:
-                scored_1x1.append(((safe_row, adj_c), _cell_center(cal, Coord(row=r, col=c))))
+                hb_adj = _hero_bag_edges(((r, c),))
+                scored_1x1.append(((safe_row, hb_adj, adj_c), _cell_center(cal, Coord(row=r, col=c))))
     scored_1x2.sort(key=lambda pair: pair[0], reverse=True)
     if min_w * min_h >= 2:
         return [xy for _, xy in scored_1x2[:4]]

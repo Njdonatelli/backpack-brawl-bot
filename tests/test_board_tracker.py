@@ -520,8 +520,9 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
     catalog = load_full_catalog()
     heroes = load_heroes()
     tracker = PersistentBoardTracker.for_hero("enoch", catalog, heroes=heroes)
-    # Fill the remaining unlocked cells with a weak Common filler ("rock") tracked on board
-    tracker.record_buy("rock", origin=Coord(row=1, col=4), cost=0, catalog=catalog)
+    # Fill unlocked cells with a 1x2 weak Common filler ("tusk") tracked on board
+    # so selling it opens the 1x2 slot needed by Ancient Soul's verified wiki geometry.
+    tracker.record_buy("tusk", origin=Coord(row=3, col=4), cost=0, catalog=catalog)
 
     all_unlocked = {
         Coord(row=r, col=c)
@@ -529,7 +530,7 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
         for c in range(9)
         if tracker.unlocked_mask[r][c]
     }
-    sold_rock = {"done": False}
+    sold_filler = {"done": False}
     bought_upgrade = {"done": False}
 
     class _FullBoardRecognizer(BoardRecognizer):
@@ -540,8 +541,8 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
             self, image: object, unlocked_mask: list[list[bool]]
         ) -> set[Coord]:
             del image, unlocked_mask
-            if sold_rock["done"] and not bought_upgrade["done"]:
-                return all_unlocked - {Coord(row=1, col=4)}
+            if sold_filler["done"] and not bought_upgrade["done"]:
+                return all_unlocked - {Coord(row=3, col=4), Coord(row=4, col=4)}
             return set(all_unlocked)
 
         def detect_unlocked_mask(self, image: object) -> list[list[bool]]:
@@ -552,8 +553,8 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
         def drag(
             self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 400
         ) -> bool:
-            if not sold_rock["done"]:
-                sold_rock["done"] = True
+            if not sold_filler["done"]:
+                sold_filler["done"] = True
             else:
                 bought_upgrade["done"] = True
             return super().drag(x1, y1, x2, y2, duration_ms=duration_ms)
@@ -605,5 +606,5 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
     summary = action.execute_turn(state, frame_shape=(1600, 720), initial_frame=frame)
     assert summary["sells"] == 1
     assert summary["buys"] == 1
-    assert all(ti.item_id != "rock" for ti in tracker.placed_items)
+    assert all(ti.item_id != "tusk" for ti in tracker.placed_items)
     assert any(ti.item_id == "ancient_soul" for ti in tracker.placed_items)

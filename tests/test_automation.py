@@ -300,3 +300,154 @@ def test_unknown_screen_exits_chests_subscreen() -> None:
     assert ctrl.gesture_log[-1]["op"] == "click"
     assert ctrl.gesture_log[-1]["x"] < 150
     assert ctrl.gesture_log[-1]["y"] > 2200
+
+
+def test_maa_adb_controller_prefers_path_adb_and_forbids_shell_input(monkeypatch) -> None:
+    from maa.define import MaaAdbInputMethodEnum
+
+    import backpack_brawl_bot.automation.controller as ctrl_mod
+
+    captured: dict[str, object] = {}
+
+    class _FakeJob:
+        succeeded = True
+
+        def wait(self) -> _FakeJob:
+            return self
+
+    class _FakeAdbController:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+        def post_connection(self) -> _FakeJob:
+            return _FakeJob()
+
+    def _fail_find() -> list[object]:
+        raise AssertionError("Toolkit.find_adb_devices should not run when PATH adb + address exist")
+
+    cleaned: list[tuple[Path, str]] = []
+    monkeypatch.setattr(ctrl_mod.shutil, "which", lambda _name: "C:/fake/bin/adb.exe")
+    monkeypatch.setattr(ctrl_mod.Toolkit, "find_adb_devices", _fail_find)
+    monkeypatch.setattr(ctrl_mod, "AdbController", _FakeAdbController)
+    monkeypatch.setattr(
+        ctrl_mod.MaaAdbController,
+        "_cleanup_stale_maa_tmp",
+        staticmethod(lambda adb_p, addr: cleaned.append((adb_p, addr))),
+    )
+
+    ctrl = ctrl_mod.MaaAdbController(address="emulator-5554")
+    assert ctrl.connect() is True
+    assert captured["adb_path"] == Path("C:/fake/bin/adb.exe")
+    assert captured["address"] == "emulator-5554"
+    input_methods = int(captured["input_methods"])  # type: ignore[arg-type]
+    assert input_methods & int(MaaAdbInputMethodEnum.Maatouch)
+    assert not (input_methods & int(MaaAdbInputMethodEnum.AdbShell))
+    assert cleaned == [(Path("C:/fake/bin/adb.exe"), "emulator-5554")]
+
+
+def test_detect_android_anr_dismiss_point_prefers_wait_and_skips_dark_frames() -> None:
+    """ANR detector skips normal dark gameplay frames without calling OCR and taps 'Wait' on ANR."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from backpack_brawl_bot.automation.runner import _detect_android_anr_dismiss_point
+
+    called = {"ocr": 0}
+
+    class _FakeOcr:
+        def detect_boxes(self, _frame: np.ndarray) -> list[SimpleNamespace]:
+            called["ocr"] += 1
+            return [
+                SimpleNamespace(text="Process system isn't responding", cx=467.0, cy=1073.0),
+                SimpleNamespace(text="Close app", cx=372.0, cy=1204.0),
+                SimpleNamespace(text="Wait", cx=322.0, cy=1327.0),
+            ]
+
+    dark_frame = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+    assert _detect_android_anr_dismiss_point(dark_frame, _FakeOcr()) is None
+    assert called["ocr"] == 0
+
+    anr_frame = dark_frame.copy()
+    anr_frame[950:1450, 80:1000] = 240
+    hit = _detect_android_anr_dismiss_point(anr_frame, _FakeOcr())
+    assert hit == (322, 1327, "wait")
+    assert called["ocr"] == 1
+
+
+def test_handle_unknown_screen_escapes_quests_weekly_rewards_subscreen() -> None:
+    """Stranded Quests / Weekly rewards sub-screen triggers subscreen_back instead of tap_neutral_top."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from backpack_brawl_bot.automation.runner import _handle_unknown_screen
+
+    class _FakeOcr:
+        def detect_boxes(self, _frame: np.ndarray) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(text="Quests", cx=360.0, cy=180.0),
+                SimpleNamespace(text="Weekly rewards", cx=360.0, cy=250.0),
+                SimpleNamespace(text="2d 2h", cx=500.0, cy=250.0),
+            ]
+
+    clicks: list[tuple[int, int]] = []
+
+    class _FakeCtrl:
+        def click(self, x: int, y: int) -> None:
+            clicks.append((x, y))
+
+    rec = SimpleNamespace(ocr_fn=_FakeOcr())
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    act0, is_end0, _ = _handle_unknown_screen(frame, rec, _FakeCtrl(), idle_polls=1)  # type: ignore[arg-type]
+    act1, is_end1, _ = _handle_unknown_screen(frame, rec, _FakeCtrl(), idle_polls=3)  # type: ignore[arg-type]
+    act2, is_end2, _ = _handle_unknown_screen(frame, rec, _FakeCtrl(), idle_polls=4)  # type: ignore[arg-type]
+    assert (act0, act1, act2) == ("subscreen_back", "subscreen_back", "subscreen_back")
+    assert not any((is_end0, is_end1, is_end2))
+    assert len(set(clicks)) == 3
+
+
+def test_sell_untracked_weak_board_cell_respects_deadline_ts() -> None:
+    """Pre-shop board tooltip sweep stops immediately when deadline_ts has already elapsed."""
+    import time
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import Coord, load_catalog
+    from backpack_brawl_bot.vision import load_calibration
+
+    cal = load_calibration().scale_to(1600, 720)
+    cat = load_catalog(include_unlocked=True)
+    clicks: list[tuple[int, int]] = []
+
+    class _FakeCtrl:
+        def click(self, x: int, y: int) -> None:
+            clicks.append((x, y))
+
+        def screencap(self) -> np.ndarray:
+            return np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    rec = SimpleNamespace(ocr_fn=SimpleNamespace(detect_boxes=lambda _img: []))
+    act = BackpackShopTurnAction(
+        controller=_FakeCtrl(),  # type: ignore[arg-type]
+        recognizer=rec,  # type: ignore[arg-type]
+        catalog=cat,
+        calibration=cal,
+        hero="enoch",
+        settle_delay_s=0.01,
+    )
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+    sold, _ = act._sell_untracked_weak_board_cell(
+        frame,
+        cal,
+        {Coord(row=2, col=4), Coord(row=2, col=5)},
+        round_num=7,
+        offer_rarity="epic",
+        executed_ops=[],
+        reason_label="late_rich_board_purge",
+        deadline_ts=time.monotonic() - 1.0,
+    )
+    assert sold is False
+    assert clicks == []

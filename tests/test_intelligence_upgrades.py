@@ -121,6 +121,12 @@ def test_improvement_2_board_matcher_self_learning_and_safe_cpsat_slice(tmp_path
         "move_from_storage",
     ]
 
+    # Live physics-tray mode disables storage swaps entirely to prevent stranding carry gear.
+    live_direct_only = _safe_live_cpsat_slice(
+        paired_plan, max_ops=4, allow_storage_swaps=False
+    )
+    assert [op.kind for op in live_direct_only] == ["move_on_board"]
+
 
 def test_improvement_3_build_arc_stamina_curve_and_391_recipe_craft_path() -> None:
     """Build-arc detection, dynamic stamina curve, and 1-step/2-step craft paths score cleanly."""

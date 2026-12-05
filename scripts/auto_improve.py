@@ -7,7 +7,9 @@ and never touches ADB or emulator processes.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -100,8 +102,50 @@ def should_promote_strategy(
     return cand_wr >= prev_wr, prev_wr, cand_wr
 
 
-def _run_step(cmd: list[str], cwd: Path) -> None:
-    subprocess.run(cmd, cwd=cwd, check=True)
+def compute_runs_fingerprint(
+    runs_dir: Path,
+    *,
+    min_age_s: float = 15.0,
+    min_bytes: int = 1500,
+    strat_path: Path | None = None,
+) -> str:
+    """Return SHA-256 over sorted (name, size, mtime_ns) of substantial completed runs and strat_path."""
+    h = hashlib.sha256()
+    records: list[tuple[str, int, int]] = []
+    for p in list_completed_runs(runs_dir, min_age_s=min_age_s):
+        st = p.stat()
+        if st.st_size < min_bytes:
+            continue
+        records.append((p.name, st.st_size, st.st_mtime_ns))
+    records.sort(key=lambda r: r[0])
+    for name, size, mtime_ns in records:
+        h.update(f"{name}:{size}:{mtime_ns}\n".encode("utf-8"))
+    if strat_path is not None and strat_path.is_file():
+        st = strat_path.stat()
+        h.update(f"strat:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _load_last_fingerprint(fp_path: Path) -> dict[str, Any] | None:
+    if not fp_path.is_file():
+        return None
+    try:
+        data = json.loads(fp_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _save_last_fingerprint(fp_path: Path, *, fingerprint: str, hero: str, rank: str) -> None:
+    fp_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = fp_path.with_suffix(".json.tmp")
+    payload = {"fingerprint": fingerprint, "hero": hero, "rank": rank}
+    tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, fp_path)
+
+
+def _run_step(cmd: list[str], cwd: Path, *, timeout_s: int = 1800) -> None:
+    subprocess.run(cmd, cwd=cwd, check=True, timeout=timeout_s)
 
 
 def _run_gated_sweep(
@@ -135,7 +179,10 @@ def _run_gated_sweep(
             strat_path, cand_path, hero=hero, rank=rank
         )
         if promote:
-            strat_path.write_text(cand_path.read_text(encoding="utf-8"), encoding="utf-8")
+            strat_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = strat_path.with_suffix(".json.tmp")
+            tmp_path.write_text(cand_path.read_text(encoding="utf-8"), encoding="utf-8")
+            os.replace(tmp_path, strat_path)
     return {"promoted": promote, "prev_win_rate": prev_wr, "cand_win_rate": cand_wr}
 
 
@@ -148,10 +195,31 @@ def run_pipeline(
     dry_run: bool = False,
     skip_sweep: bool = False,
     workers: int | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Execute the closed-loop calibration pipeline and return the trend digest."""
     py = sys.executable
     runs_dir = repo_root / "runs"
+    strat_path = repo_root / "data" / "optimized_strategies.json"
+    fp_path = runs_dir / "auto_improve" / "last_fingerprint.json"
+
+    if not dry_run and not force:
+        fp = compute_runs_fingerprint(runs_dir, strat_path=strat_path)
+        prev = _load_last_fingerprint(fp_path)
+        if (
+            prev is not None
+            and prev.get("fingerprint") == fp
+            and prev.get("hero") == hero
+            and prev.get("rank") == rank
+        ):
+            return {
+                "skipped": True,
+                "reason": "no_new_substantial_runs",
+                "fingerprint": fp,
+                "hero": hero,
+                "rank": rank,
+            }
+
     digest = build_trend_digest(runs_dir)
     if dry_run:
         return digest
@@ -212,6 +280,12 @@ def run_pipeline(
     # ponytail: flat JSON artifact instead of a DB — upgrade path: SQLite if >1k runs need querying.
     digest_path = runs_dir / "latest_digest.json"
     digest_path.write_text(json.dumps(digest, indent=2) + "\n", encoding="utf-8")
+    _save_last_fingerprint(
+        fp_path,
+        fingerprint=compute_runs_fingerprint(runs_dir, strat_path=strat_path),
+        hero=hero,
+        rank=rank,
+    )
     return digest
 
 
@@ -223,6 +297,7 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Compute trend digest without writing data/.")
     parser.add_argument("--skip-sweep", action="store_true", help="Skip offline strategy sweep.")
     parser.add_argument("--workers", type=int, default=None, help="Sweep worker processes (default: all cores).")
+    parser.add_argument("--force", action="store_true", help="Bypass fingerprint short-circuit and run full pipeline.")
     args = parser.parse_args()
 
     digest = run_pipeline(
@@ -232,6 +307,7 @@ def main() -> None:
         dry_run=args.dry_run,
         skip_sweep=args.skip_sweep,
         workers=args.workers,
+        force=args.force,
     )
     print(json.dumps(digest, indent=2))
 

@@ -6,8 +6,10 @@ import functools
 import json
 import socket
 import struct
+import threading
 import time
 import zlib
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -122,7 +124,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v7";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v9";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -315,6 +317,21 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .toast{display:none;flex:0 0 auto;margin-top:4px;padding:5px 7px;border:2px solid var(--lcd-3);background:var(--lcd-3);color:var(--lcd-0);font:600 11.5px/1.3 var(--mono);cursor:pointer;word-break:break-word}
 .toast.show{display:block}
 .hw-btn.on{background:var(--lcd-3);color:var(--lcd-0)}
+.screen-pane{display:none;flex:0 0 auto;flex-direction:column;gap:4px;margin-top:6px;padding:5px;border:2px solid var(--lcd-3);background:var(--lcd-1)}
+.screen-pane.show{display:flex}
+.screen-bar{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.screen-status{font:600 10px/1.2 var(--mono);color:var(--lcd-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.screen-btns{display:flex;gap:3px;flex-shrink:0}
+.screen-btns .px-btn{min-height:24px;padding:3px 6px;font-size:7px}
+.screen-stage{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:42vh;min-height:200px;max-height:420px;background:#0B0E0B;border:2px solid var(--lcd-3);overflow:hidden;cursor:pointer}
+.screen-img{display:block;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+.screen-placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:10px;text-align:center;font:400 8px/1.6 var(--pixel);color:var(--lcd-0);background:rgba(15,56,15,.85)}
+.screen-placeholder.hidden{display:none}
+body.view-open .kpis{margin-top:4px}
+body.view-open .kpi{padding:2px 4px}
+body.view-big .kpis,body.view-big .controls,body.view-big .feed,body.view-big .teach{display:none}
+body.view-big .screen-pane{flex:1;min-height:0}
+body.view-big .screen-stage{flex:1;height:auto;max-height:none;min-height:0}
 /* Compact spacing when TEACH is open or on-screen keyboard is active */
 body.teach-open .kpis{margin-top:4px}
 body.teach-open .kpi{padding:2px 4px}
@@ -344,6 +361,8 @@ body.kbd-open .row{padding:4px 6px}
   .bat-txt{writing-mode:horizontal-tb;transform:none}
   .lcd{padding:6px}
   .src-line{max-width:130px;font-size:9px}
+  .head-actions{gap:3px}
+  .hw-btn{font-size:7px;padding:4px 5px;min-height:26px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
@@ -357,6 +376,7 @@ body.kbd-open .row{padding:4px 6px}
     </div>
     <div class="head-actions">
       <button class="hw-btn ab hidden" id="install-btn" type="button">APP</button>
+      <button class="hw-btn" id="view-btn" type="button" title="Live emulator screen feed">VIEW</button>
       <button class="hw-btn" id="bell-btn" type="button" title="Minigame & event push alerts">BELL</button>
       <button class="hw-btn" id="teach-btn" type="button">TEACH</button>
       <button class="hw-btn" id="theme-btn" type="button">NIGHT</button>
@@ -406,6 +426,21 @@ body.kbd-open .row{padding:4px 6px}
 
         <div class="install-tip" id="install-tip"></div>
         <div class="toast" id="toast" role="status" aria-live="assertive"></div>
+
+        <div class="screen-pane" id="screen-pane" aria-label="Live emulator screen">
+          <div class="screen-bar">
+            <span class="screen-status" id="screen-status">SCREEN OFF</span>
+            <div class="screen-btns">
+              <button class="px-btn" id="screen-rate" type="button" title="Cycle refresh rate">3S</button>
+              <button class="px-btn" id="screen-big" type="button" title="Expand screen to full LCD">BIG</button>
+              <button class="px-btn" id="screen-now" type="button" title="Capture frame now">NOW</button>
+            </div>
+          </div>
+          <div class="screen-stage" id="screen-stage" title="Tap to toggle full screen">
+            <img class="screen-img" id="screen-img" alt="Live emulator screen">
+            <div class="screen-placeholder" id="screen-placeholder">LOADING EMULATOR FRAME...</div>
+          </div>
+        </div>
 
         <div class="teach" id="teach" aria-label="Teach the bot">
           <div class="teach-target" id="teach-target">
@@ -677,29 +712,101 @@ function maybeNotifyEvent(ev){
   }
 }
 
+const seenEventKeys=new Set();
+function pushUniqueEvent(ev,allowNotify){
+  const key=ev&&ev.seq!=null?`s:${ev.seq}`:`${ev&&ev.ts||""}|${ev&&ev.tag||""}|${ev&&ev.msg||""}`;
+  if(seenEventKeys.has(key))return;
+  seenEventKeys.add(key);
+  if(seenEventKeys.size>600){
+    const first=seenEventKeys.values().next().value;
+    if(first!==undefined)seenEventKeys.delete(first);
+  }
+  pushEvent(ev,allowNotify);
+}
+
 function connect(){
-  const es=new EventSource("/events?tail=80");
-  es.addEventListener("open",()=>{
-    state.connectedAt=Date.now();
-    ledEl.classList.add("on");
-    connBadge.classList.remove("off");
-    connBadge.textContent="LIVE";
-  });
-  es.addEventListener("source",e=>{
+  let sseLive=false;
+  let pollTimer=null;
+  let es=null;
+  let initialLoaded=false;
+
+  async function pollThoughts(){
+    if(document.visibilityState==="hidden"&&initialLoaded)return;
     try{
-      const d=JSON.parse(e.data);
-      const name=(d.path||"waiting").split(/[\\/]/).pop();
+      const r=await fetch("/api/thoughts?tail=80",{cache:"no-store"});
+      if(r.status===401){location.reload();return;}
+      if(!r.ok)throw new Error(`HTTP ${r.status}`);
+      const d=await r.json();
+      const name=(d.source||"waiting").split(/[\\/]/).pop();
       srcLine.textContent=`${name} · v${d.version||"?"}`;
       document.getElementById("foot-ver").textContent=`BBB v${d.version||"?"} · PWA`;
-    }catch(_){}
-  });
-  es.addEventListener("thought",e=>{
-    try{pushEvent(JSON.parse(e.data),true);}catch(_){}
-  });
-  es.addEventListener("error",()=>{
-    ledEl.classList.remove("on");
-    connBadge.classList.add("off");
-    connBadge.textContent="LINKING";
+      const allowNotify=initialLoaded;
+      (d.thoughts||[]).forEach(ev=>pushUniqueEvent(ev,allowNotify));
+      if(!state.connectedAt)state.connectedAt=Date.now();
+      initialLoaded=true;
+      ledEl.classList.add("on");
+      connBadge.classList.remove("off");
+      connBadge.textContent="LIVE";
+    }catch(_){
+      if(!sseLive){
+        ledEl.classList.remove("on");
+        connBadge.classList.add("off");
+        connBadge.textContent="LINKING";
+      }
+    }
+  }
+
+  function startPollFallback(){
+    if(pollTimer)return;
+    if(es){try{es.close();}catch(_){} es=null;}
+    pollThoughts();
+    pollTimer=setInterval(pollThoughts,2500);
+  }
+
+  // Instant first paint over both LAN and Cloudflare HTTPS.
+  pollThoughts();
+
+  if(typeof EventSource!=="undefined"){
+    es=new EventSource("/events?tail=80");
+    const sseWatchdog=setTimeout(()=>{if(!sseLive)startPollFallback();},3000);
+    es.addEventListener("open",()=>{
+      if(!state.connectedAt)state.connectedAt=Date.now();
+      ledEl.classList.add("on");
+      connBadge.classList.remove("off");
+      connBadge.textContent="LIVE";
+    });
+    es.addEventListener("source",e=>{
+      sseLive=true;
+      clearTimeout(sseWatchdog);
+      if(pollTimer){clearInterval(pollTimer);pollTimer=null;}
+      try{
+        const d=JSON.parse(e.data);
+        const name=(d.path||"waiting").split(/[\\/]/).pop();
+        srcLine.textContent=`${name} · v${d.version||"?"}`;
+        document.getElementById("foot-ver").textContent=`BBB v${d.version||"?"} · PWA`;
+      }catch(_){}
+    });
+    es.addEventListener("thought",e=>{
+      sseLive=true;
+      clearTimeout(sseWatchdog);
+      try{pushUniqueEvent(JSON.parse(e.data),true);}catch(_){}
+    });
+    es.addEventListener("error",()=>{
+      if(!sseLive){
+        clearTimeout(sseWatchdog);
+        startPollFallback();
+      }else{
+        ledEl.classList.remove("on");
+        connBadge.classList.add("off");
+        connBadge.textContent="LINKING";
+      }
+    });
+  }else{
+    startPollFallback();
+  }
+
+  document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible"&&!sseLive)pollThoughts();
   });
 }
 
@@ -892,11 +999,341 @@ async function sendTeach(){
 }
 teachSend.addEventListener("click",sendTeach);
 teachText.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();sendTeach();}});
+
+const viewBtn=document.getElementById("view-btn");
+const screenPane=document.getElementById("screen-pane");
+const screenStage=document.getElementById("screen-stage");
+const screenImg=document.getElementById("screen-img");
+const screenPlaceholder=document.getElementById("screen-placeholder");
+const screenStatus=document.getElementById("screen-status");
+const screenRateBtn=document.getElementById("screen-rate");
+const screenBigBtn=document.getElementById("screen-big");
+const screenNowBtn=document.getElementById("screen-now");
+const SCREEN_RATES=[3,5,2,0];
+let viewOn=false;
+let viewBig=false;
+let viewRateSec=3;
+let screenTimer=null;
+let screenFetching=false;
+let screenObjUrl=null;
+
+function syncViewUi(){
+  viewBtn.classList.toggle("on",viewOn);
+  viewBtn.textContent=viewOn?"VIEW*":"VIEW";
+  screenPane.classList.toggle("show",viewOn);
+  document.body.classList.toggle("view-open",viewOn);
+  document.body.classList.toggle("view-big",viewOn&&viewBig);
+  screenBigBtn.classList.toggle("active",viewBig);
+  screenBigBtn.textContent=viewBig?"SPLIT":"BIG";
+  screenRateBtn.textContent=viewRateSec>0?`${viewRateSec}S`:"MAN";
+}
+function stopScreenPoll(){
+  if(screenTimer){clearTimeout(screenTimer);screenTimer=null;}
+}
+function scheduleNextFrame(){
+  stopScreenPoll();
+  if(!viewOn||viewRateSec<=0||document.visibilityState==="hidden")return;
+  screenTimer=setTimeout(()=>fetchScreenFrame(false),viewRateSec*1000);
+}
+async function fetchScreenFrame(force){
+  if(!viewOn||screenFetching)return;
+  if(!force&&document.visibilityState==="hidden")return;
+  screenFetching=true;
+  if(force)screenNowBtn.disabled=true;
+  try{
+    const url=`/api/screen.jpg?t=${Date.now()}${force?"&force=1":""}`;
+    const r=await fetch(url,{cache:"no-store"});
+    if(!r.ok){
+      let detail=`HTTP ${r.status}`;
+      try{const j=await r.json();if(j.detail)detail=j.detail;}catch(_){}
+      screenStatus.textContent=`OFFLINE · ${detail}`;
+      if(!screenObjUrl){
+        screenPlaceholder.textContent=`SCREEN UNAVAILABLE (${detail})`;
+        screenPlaceholder.classList.remove("hidden");
+      }
+      return;
+    }
+    const blob=await r.blob();
+    const nextUrl=URL.createObjectURL(blob);
+    screenImg.src=nextUrl;
+    if(screenObjUrl)URL.revokeObjectURL(screenObjUrl);
+    screenObjUrl=nextUrl;
+    screenPlaceholder.classList.add("hidden");
+    const capAt=r.headers.get("X-Captured-At")||new Date().toTimeString().slice(0,8);
+    const capMs=r.headers.get("X-Capture-Ms");
+    const dev=r.headers.get("X-Device")||"emulator";
+    screenStatus.textContent=`${dev} · ${capAt}${capMs?` (${capMs}ms)`:""}`;
+  }catch(err){
+    screenStatus.textContent=`ERR · ${err.message||"network"}`;
+  }finally{
+    screenFetching=false;
+    screenNowBtn.disabled=false;
+    scheduleNextFrame();
+  }
+}
+try{
+  const savedRate=parseInt(localStorage.getItem("bbb_gb_view_sec")||"3",10);
+  if(SCREEN_RATES.includes(savedRate))viewRateSec=savedRate;
+  viewBig=localStorage.getItem("bbb_gb_view_big")==="1";
+  viewOn=localStorage.getItem("bbb_gb_view")==="1";
+}catch(_){}
+syncViewUi();
+if(viewOn&&document.visibilityState!=="hidden")fetchScreenFrame(false);
+
+viewBtn.addEventListener("click",()=>{
+  viewOn=!viewOn;
+  try{localStorage.setItem("bbb_gb_view",viewOn?"1":"0");}catch(_){}
+  syncViewUi();
+  if(viewOn){
+    if(!screenObjUrl){
+      screenPlaceholder.textContent="LOADING EMULATOR FRAME...";
+      screenPlaceholder.classList.remove("hidden");
+    }
+    fetchScreenFrame(true);
+  }else{
+    stopScreenPoll();
+  }
+});
+screenRateBtn.addEventListener("click",()=>{
+  const idx=SCREEN_RATES.indexOf(viewRateSec);
+  viewRateSec=SCREEN_RATES[(idx+1)%SCREEN_RATES.length];
+  try{localStorage.setItem("bbb_gb_view_sec",String(viewRateSec));}catch(_){}
+  syncViewUi();
+  scheduleNextFrame();
+});
+function toggleViewBig(){
+  viewBig=!viewBig;
+  try{localStorage.setItem("bbb_gb_view_big",viewBig?"1":"0");}catch(_){}
+  syncViewUi();
+}
+screenBigBtn.addEventListener("click",toggleViewBig);
+screenStage.addEventListener("click",toggleViewBig);
+screenNowBtn.addEventListener("click",()=>fetchScreenFrame(true));
+document.addEventListener("visibilitychange",()=>{
+  if(!viewOn)return;
+  if(document.visibilityState==="hidden"){
+    stopScreenPoll();
+    screenStatus.textContent="PAUSED (TAB HIDDEN)";
+  }else{
+    fetchScreenFrame(false);
+  }
+});
+
 connect();
 </script>
 </body>
 </html>
 """
+
+
+def _adb_socket_exec(
+    device_serial: str,
+    service: str,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 5037,
+    timeout_s: float = 10.0,
+) -> tuple[bytes | None, str]:
+    """Execute an ADB service over the running adb daemon's tcp:5037 protocol (zero subprocesses,
+    zero adb.exe binary version-mismatch risk)."""
+
+    def _send_cmd(sock: socket.socket, cmd: str) -> tuple[bool, str]:
+        payload = f"{len(cmd):04x}{cmd}".encode("ascii")
+        sock.sendall(payload)
+        status = sock.recv(4)
+        if status == b"OKAY":
+            return True, ""
+        if status == b"FAIL":
+            len_hex = sock.recv(4).decode("ascii", errors="ignore")
+            try:
+                err_len = int(len_hex, 16)
+                msg = sock.recv(min(256, max(0, err_len))).decode("utf-8", errors="ignore")
+            except ValueError:
+                msg = "adb_fail"
+            return False, msg.strip() or "adb_fail"
+        return False, "adb_protocol_error"
+
+    try:
+        with socket.create_connection((host, port), timeout=timeout_s) as sock:
+            sock.settimeout(timeout_s)
+            ok, err = _send_cmd(sock, f"host:transport:{device_serial}")
+            if not ok:
+                return None, err
+            ok, err = _send_cmd(sock, service)
+            if not ok:
+                return None, err
+            chunks: list[bytes] = []
+            while True:
+                buf = sock.recv(65536)
+                if not buf:
+                    break
+                chunks.append(buf)
+            return b"".join(chunks), ""
+    except OSError as exc:
+        return None, type(exc).__name__
+
+
+def _encode_bgr_to_jpeg(bgr: Any, *, max_width: int, quality: int) -> bytes | None:
+    """Downscale BGR ndarray to max_width and JPEG-encode for lightweight phone viewing."""
+    import cv2
+
+    h, w = bgr.shape[:2]
+    if h <= 0 or w <= 0:
+        return None
+    if max_width > 0 and w > max_width:
+        new_h = max(1, round(h * (max_width / w)))
+        bgr = cv2.resize(bgr, (max_width, new_h), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+    return bytes(buf) if ok else None
+
+
+def _decode_raw_screencap_to_jpeg(raw: bytes, *, max_width: int, quality: int) -> bytes | None:
+    """Decode Android raw RGBA screencap buffer (12- or 16-byte header) directly to JPEG."""
+    if len(raw) < 16:
+        return None
+    w, h, _fmt = struct.unpack("<III", raw[:12])
+    if not (64 <= w <= 4096 and 64 <= h <= 4096):
+        return None
+    expected = w * h * 4
+    header_len = len(raw) - expected
+    if header_len not in (12, 16):
+        return None
+    import numpy as np
+
+    rgba = np.frombuffer(raw, dtype=np.uint8, offset=header_len, count=expected).reshape((h, w, 4))
+    bgr = rgba[:, :, 2::-1]
+    return _encode_bgr_to_jpeg(bgr, max_width=max_width, quality=quality)
+
+
+def capture_emulator_jpeg(
+    device_serial: str = "emulator-5554",
+    *,
+    max_width: int = 540,
+    quality: int = 72,
+    timeout_s: float = 10.0,
+) -> tuple[bytes | None, str]:
+    """Capture a single downscaled JPEG frame directly via ADB tcp:5037 raw screencap."""
+    raw, err = _adb_socket_exec(device_serial, "exec:screencap", timeout_s=timeout_s)
+    if raw:
+        jpg = _decode_raw_screencap_to_jpeg(raw, max_width=max_width, quality=quality)
+        if jpg is not None:
+            return jpg, ""
+
+    # Fallback: PNG screencap -p if device uses a non-RGBA framebuffer format.
+    png, err_p = _adb_socket_exec(device_serial, "exec:screencap -p", timeout_s=timeout_s)
+    if not png:
+        return None, (err_p or err or "adb_screencap_failed")[:64]
+
+    import cv2
+    import numpy as np
+
+    arr = np.frombuffer(png, dtype=np.uint8)
+    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if bgr is None:
+        return None, "decode_failed"
+    jpg = _encode_bgr_to_jpeg(bgr, max_width=max_width, quality=quality)
+    return (jpg, "") if jpg is not None else (None, "encode_failed")
+
+
+class _EmulatorScreenCache:
+    """Thread-safe TTL frame cache preventing concurrent or rapid ADB screencap storms."""
+
+    def __init__(
+        self,
+        *,
+        device_serial: str = "emulator-5554",
+        ttl_s: float = 2.0,
+        max_width: int = 540,
+        quality: int = 72,
+        provider: Callable[[], bytes | None] | None = None,
+        shared_frame_path: Path | None = None,
+        shared_frame_max_age_s: float = 10.0,
+    ) -> None:
+        self._device_serial = device_serial
+        self._ttl_s = max(0.25, float(ttl_s))
+        self._max_width = max_width
+        self._quality = quality
+        self._provider = provider
+        self._shared_frame_path = shared_frame_path
+        self._shared_frame_max_age_s = max(1.0, float(shared_frame_max_age_s))
+        self._lock = threading.Lock()
+        self._cached_jpg: bytes | None = None
+        self._cached_mono: float = 0.0
+        self._cached_at_str: str = ""
+        self._last_capture_ms: int = 0
+
+    def _try_read_shared_frame(self) -> tuple[bytes, str] | None:
+        if self._provider is not None or self._shared_frame_path is None:
+            return None
+        try:
+            st = self._shared_frame_path.stat()
+            if (time.time() - st.st_mtime) > self._shared_frame_max_age_s:
+                return None
+            data = self._shared_frame_path.read_bytes()
+            if len(data) < 128:
+                return None
+            return data, time.strftime("%H:%M:%S", time.localtime(st.st_mtime))
+        except OSError:
+            return None
+
+    def get_jpeg(self, *, force: bool = False) -> tuple[bytes | None, dict[str, str], str]:
+        with self._lock:
+            shared = self._try_read_shared_frame()
+            if shared is not None:
+                jpg, at_str = shared
+                return (
+                    jpg,
+                    {
+                        "X-Device": self._device_serial,
+                        "X-Captured-At": at_str,
+                        "X-Capture-Ms": "2",
+                        "X-Cache": "BOT-FRAME",
+                    },
+                    "",
+                )
+            now = time.monotonic()
+            if (
+                not force
+                and self._cached_jpg is not None
+                and (now - self._cached_mono) < self._ttl_s
+            ):
+                return (
+                    self._cached_jpg,
+                    {
+                        "X-Device": self._device_serial,
+                        "X-Captured-At": self._cached_at_str,
+                        "X-Capture-Ms": str(self._last_capture_ms),
+                        "X-Cache": "HIT",
+                    },
+                    "",
+                )
+            t0 = time.monotonic()
+            if self._provider is not None:
+                jpg = self._provider()
+                err = "" if jpg is not None else "provider_empty"
+            else:
+                jpg, err = capture_emulator_jpeg(
+                    self._device_serial,
+                    max_width=self._max_width,
+                    quality=self._quality,
+                )
+            dur_ms = round((time.monotonic() - t0) * 1000)
+            if jpg is None:
+                return None, {"X-Device": self._device_serial}, err or "capture_failed"
+            self._cached_jpg = jpg
+            self._cached_mono = time.monotonic()
+            self._cached_at_str = time.strftime("%H:%M:%S")
+            self._last_capture_ms = dur_ms
+            return (
+                jpg,
+                {
+                    "X-Device": self._device_serial,
+                    "X-Captured-At": self._cached_at_str,
+                    "X-Capture-Ms": str(dur_ms),
+                    "X-Cache": "MISS",
+                },
+                "",
+            )
 
 
 def get_lan_ip() -> str | None:
@@ -919,8 +1356,21 @@ def create_live_feed_server(
     explicit_file: Path | None = None,
     poll_interval_s: float = 0.25,
     feedback_path: Path = DEFAULT_FEEDBACK_PATH,
+    device_serial: str = "emulator-5554",
+    screen_cache_ttl_s: float = 2.0,
+    screen_max_width: int = 540,
+    screen_jpeg_quality: int = 72,
+    screen_provider: Callable[[], bytes | None] | None = None,
 ) -> ThreadingHTTPServer:
     """Create a stdlib ThreadingHTTPServer serving the Game Boy PWA + SSE live thought feed."""
+    screen_cache = _EmulatorScreenCache(
+        device_serial=device_serial,
+        ttl_s=screen_cache_ttl_s,
+        max_width=screen_max_width,
+        quality=screen_jpeg_quality,
+        provider=screen_provider,
+        shared_frame_path=runs_dir / "live_screen.jpg",
+    )
 
     class LiveFeedHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -950,14 +1400,19 @@ def create_live_feed_server(
             self.end_headers()
             self.wfile.write(body)
 
-        def _write_sse(self, event_name: str, payload: dict[str, Any]) -> bool:
-            chunk = f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+        def _write_chunk(self, data: bytes) -> bool:
+            """Write one RFC 9112 HTTP/1.1 chunked frame so proxies/Cloudflare stream immediately."""
+            frame = f"{len(data):x}\r\n".encode("ascii") + data + b"\r\n"
             try:
-                self.wfile.write(chunk)
+                self.wfile.write(frame)
                 self.wfile.flush()
                 return True
             except (BrokenPipeError, ConnectionResetError, OSError):
                 return False
+
+        def _write_sse(self, event_name: str, payload: dict[str, Any]) -> bool:
+            chunk = f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+            return self._write_chunk(chunk)
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
             self._send_bytes(
@@ -1103,6 +1558,24 @@ def create_live_feed_server(
                 )
                 return
 
+            if route == "/api/screen.jpg":
+                force = (qs.get("force") or ["0"])[0] == "1"
+                jpg, hdrs, err = screen_cache.get_jpeg(force=force)
+                if jpg is None:
+                    self._send_json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "screen_unavailable", "device": device_serial, "detail": err},
+                    )
+                    return
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "image/jpeg",
+                    jpg,
+                    cache_control="no-store",
+                    extra_headers=hdrs,
+                )
+                return
+
             if route == "/api/feedback":
                 try:
                     tail = max(0, min(200, int((qs.get("tail") or ["30"])[0])))
@@ -1118,10 +1591,14 @@ def create_live_feed_server(
                     tail = 80
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", "no-cache, no-transform")
+                self.send_header("Content-Encoding", "identity")
+                self.send_header("Transfer-Encoding", "chunked")
                 self.send_header("Connection", "keep-alive")
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
+                if not self._write_chunk(b": connected\n\n"):
+                    return
 
                 active_path: Path | None = None
                 offset = 0
@@ -1158,10 +1635,7 @@ def create_live_feed_server(
                     now = time.monotonic()
                     if now - last_ping >= 10.0:
                         last_ping = now
-                        try:
-                            self.wfile.write(b": keepalive\n\n")
-                            self.wfile.flush()
-                        except (BrokenPipeError, ConnectionResetError, OSError):
+                        if not self._write_chunk(b": keepalive\n\n"):
                             return
                     time.sleep(poll_interval_s)
 
@@ -1182,8 +1656,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the BBB Game Boy live thought feed server.")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--device", default="emulator-5554")
     args = parser.parse_args()
-    srv = create_live_feed_server(host=args.host, port=args.port)
+    srv = create_live_feed_server(host=args.host, port=args.port, device_serial=args.device)
     lan = get_lan_ip()
     print(f"LOCAL: http://127.0.0.1:{args.port}/live", flush=True)
     if lan:

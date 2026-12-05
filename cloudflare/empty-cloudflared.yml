@@ -1,0 +1,1 @@
+# Empty cloudflared config so BBB Quick Tunnel ignores ~/.cloudflared/config.yml.

@@ -265,7 +265,11 @@ def _is_storage_drawer_open(frame: Any) -> bool:
     roi = frame[int(fh * 0.64) : int(fh * 0.79), int(fw * 0.20) : int(fw * 0.80)]
     if roi.size == 0:
         return False
-    return 10.0 < float(roi.mean()) < 72.0 and float(roi.std()) < 15.0
+    if 10.0 < float(roi.mean()) < 72.0 and float(roi.std()) < 15.0:
+        return True
+    # Upper Storage drawer canvas (just below Storage ▼ pill; items fall to the bottom floor).
+    upper = frame[int(fh * 0.59) : int(fh * 0.68), int(fw * 0.20) : int(fw * 0.80)]
+    return upper.size > 0 and 10.0 < float(upper.mean()) < 72.0 and float(upper.std()) < 16.0
 
 
 def _is_dimmed_modal_open(frame: Any) -> bool:
@@ -302,8 +306,18 @@ def is_crafting_hammer_ready(frame: Any, cal: CalibrationConfig) -> bool:
     return float(sat.mean()) >= 112.0 and float(np.mean(warm_lit)) >= 0.14
 
 
-def _safe_live_cpsat_slice(moves: list[MoveOp], max_ops: int = 4) -> list[MoveOp]:
-    """Select up to `max_ops` live CP-SAT moves without ever stranding an item in Storage."""
+def _safe_live_cpsat_slice(
+    moves: list[MoveOp],
+    max_ops: int = 4,
+    *,
+    allow_storage_swaps: bool = True,
+) -> list[MoveOp]:
+    """Select up to `max_ops` live CP-SAT moves without ever stranding an item in Storage.
+
+    On live physics-tray runs (`allow_storage_swaps=False`), only direct `move_on_board`
+    moves are emitted because Storage has no fixed slots (`move_to_storage` bounces items
+    away from `_storage_center` so `move_from_storage` grabs empty air or wrong items).
+    """
     selected: list[MoveOp] = []
     idx = 0
     while idx < len(moves) and len(selected) < max_ops:
@@ -312,7 +326,7 @@ def _safe_live_cpsat_slice(moves: list[MoveOp], max_ops: int = 4) -> list[MoveOp
             selected.append(op)
             idx += 1
             continue
-        if op.kind == "move_to_storage" and op.src_cell is not None:
+        if allow_storage_swaps and op.kind == "move_to_storage" and op.src_cell is not None:
             match_idx = next(
                 (
                     j

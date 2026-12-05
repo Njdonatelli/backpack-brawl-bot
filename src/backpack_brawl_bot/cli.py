@@ -897,3 +897,33 @@ def watch(
             time.sleep(0.25)
     except KeyboardInterrupt:
         typer.echo("Stopped watching.")
+
+
+@app.command("build-catalog")
+def build_catalog(
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Optional output path for compiled catalog JSON."),
+    ] = None,
+) -> None:
+    """Compile catalog JSON sources and synergy mechanics into data/catalog_compiled.json."""
+    import time
+
+    from backpack_brawl_bot.models.catalog_compiler import (
+        DEFAULT_COMPILED_CATALOG_PATH,
+        compile_catalog_artifact,
+    )
+
+    t0 = time.perf_counter()
+    artifact = compile_catalog_artifact(output_path=output)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    counts = artifact["counts"]
+    out_path = output or DEFAULT_COMPILED_CATALOG_PATH
+    typer.echo(
+        f"Compiled catalog -> {out_path} | "
+        f"items={counts['items']} recipes={counts['recipes']} "
+        f"multi_recipes={counts['multi_recipes']} "
+        f"synergy_enriched={counts['synergy_enriched_items']} "
+        f"schema=v{artifact['schema_version']} "
+        f"elapsed={elapsed_ms:.1f}ms"
+    )

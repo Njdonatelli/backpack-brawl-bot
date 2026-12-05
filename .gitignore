@@ -12,7 +12,11 @@ assets/templates/items_catalog/
 assets/templates/items_wikigg/
 datasets/
 runs_obb/
-models/
+/models/
 yolo*.pt
 data/training_rewards/
 data/mm_tier_templates/
+.local_apk/
+assets/templates/items_apk/
+data/dinov2_sprite_index*
+.wrangler/

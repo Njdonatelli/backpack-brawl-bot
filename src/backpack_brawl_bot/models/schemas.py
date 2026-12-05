@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from functools import lru_cache
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,6 +47,7 @@ def _normalization_shift(cells: tuple[Coord, ...], steps: int) -> tuple[int, int
     return min(r for r, _ in rotated), min(c for _, c in rotated)
 
 
+@lru_cache(maxsize=4096)
 def rotate_cells(cells: tuple[Coord, ...], rotation: Rotation) -> tuple[Coord, ...]:
     """Rotate item cells 90 deg CW per step, normalized so min row=0 and min col=0."""
     if not cells:
@@ -58,6 +60,7 @@ def rotate_cells(cells: tuple[Coord, ...], rotation: Rotation) -> tuple[Coord, .
     )
 
 
+@lru_cache(maxsize=4096)
 def rotate_stars(
     cells: tuple[Coord, ...],
     stars: tuple[StarOffset, ...],
@@ -82,11 +85,11 @@ def rotate_stars(
     return tuple(result)
 
 
-def unique_rotations(
+@lru_cache(maxsize=2048)
+def _unique_rotations_cached(
     cells: tuple[Coord, ...],
     stars: tuple[StarOffset, ...],
-) -> list[Rotation]:
-    """Return the distinct rotations (subset of [0, 90, 180, 270]) for an item."""
+) -> tuple[Rotation, ...]:
     seen: set[tuple[frozenset[Coord], frozenset[StarOffset]]] = set()
     unique: list[Rotation] = []
     rotations: tuple[Rotation, ...] = (0, 90, 180, 270)
@@ -97,7 +100,15 @@ def unique_rotations(
         if sig not in seen:
             seen.add(sig)
             unique.append(rot)
-    return unique
+    return tuple(unique)
+
+
+def unique_rotations(
+    cells: tuple[Coord, ...],
+    stars: tuple[StarOffset, ...],
+) -> list[Rotation]:
+    """Return the distinct rotations (subset of [0, 90, 180, 270]) for an item."""
+    return list(_unique_rotations_cached(cells, stars))
 
 
 class ItemDef(BaseModel):

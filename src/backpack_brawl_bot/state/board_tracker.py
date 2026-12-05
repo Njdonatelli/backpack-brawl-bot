@@ -22,6 +22,7 @@ from backpack_brawl_bot.models.schemas import (
     Rotation,
     ScreenState,
     ShopOffer,
+    rotate_cells,
 )
 
 DEFAULT_ROWS: int = 7
@@ -60,8 +61,14 @@ class TrackedItem(BaseModel):
 
     def occupied_cells(self, catalog: Catalog | None = None) -> tuple[Coord, ...]:
         """Return absolute board cells occupied by this tracked item."""
-        if catalog is not None and self.item_id in catalog.items:
-            return self.to_placed_item().occupied_cells(catalog.get_item(self.item_id))
+        if catalog is not None:
+            item_def = catalog.items.get(self.item_id)
+            if item_def is not None:
+                orow, ocol = self.origin.row, self.origin.col
+                return tuple(
+                    Coord(row=orow + c.row, col=ocol + c.col)
+                    for c in rotate_cells(item_def.cells, self.rotation)
+                )
         if self.cells_override:
             return self.cells_override
         return (self.origin,)
@@ -580,10 +587,13 @@ class PersistentBoardTracker:
         changed = True
         while changed:
             changed = False
+            placed_ids = {ti.item_id for ti in self.placed_items}
             for recipe in catalog.recipes.values():
+                ing_a, ing_b = recipe.ingredients
+                if ing_a not in placed_ids or ing_b not in placed_ids:
+                    continue
                 if recipe.result_id not in catalog.items:
                     continue
-                ing_a, ing_b = recipe.ingredients
                 pair: tuple[TrackedItem, TrackedItem] | None = None
                 for i, ti_a in enumerate(self.placed_items):
                     if ti_a.item_id != ing_a:
@@ -637,6 +647,75 @@ class PersistentBoardTracker:
                 crafted.append((ing_a, ing_b, recipe.result_id))
                 changed = True
                 break
+
+            if changed:
+                continue
+
+            # Also execute 3+-ingredient multi_recipes when all ingredients form a connected adjacent group.
+            for ing_tuple, result_id in getattr(catalog, "multi_recipes", ()):
+                if len(ing_tuple) < 3 or result_id not in catalog.items:
+                    continue
+                used_ids: set[str] = set()
+                matched_items: list[TrackedItem] = []
+                # Greedily select distinct placed items matching each required ingredient (preferring adjacent ones).
+                ok = True
+                for req_id in ing_tuple:
+                    cands = [
+                        ti
+                        for ti in self.placed_items
+                        if ti.item_id == req_id and ti.instance_id not in used_ids
+                    ]
+                    if not cands:
+                        ok = False
+                        break
+                    if matched_items:
+                        group_cells: set[Coord] = set()
+                        for m in matched_items:
+                            group_cells.update(m.occupied_cells(catalog))
+                        adj_cands = [
+                            c for c in cands if _cells_are_adjacent(group_cells, c.occupied_cells(catalog))
+                        ]
+                        if not adj_cands:
+                            ok = False
+                            break
+                        chosen = adj_cands[0]
+                    else:
+                        chosen = cands[0]
+                    used_ids.add(chosen.instance_id)
+                    matched_items.append(chosen)
+                if not ok:
+                    continue
+
+                self.placed_items = [ti for ti in self.placed_items if ti.instance_id not in used_ids]
+                result_def = catalog.get_item(result_id)
+                occupied_m: set[Coord] = set()
+                for ti in self.placed_items:
+                    occupied_m.update(ti.occupied_cells(catalog))
+                fit = _find_fit_origin(
+                    self.unlocked_mask,
+                    occupied_m,
+                    result_def,
+                    preferred=tuple(m.origin for m in matched_items),
+                )
+                if fit is not None:
+                    origin, rot = fit
+                    self.placed_items.append(
+                        TrackedItem(
+                            instance_id=self._alloc_instance_id(result_id),
+                            item_id=result_id,
+                            origin=origin,
+                            rotation=rot,
+                            acquired_round=self.round_num,
+                            source="craft",
+                            display_name=result_def.name,
+                        )
+                    )
+                else:
+                    self.storage_items.append(result_id)
+
+                crafted.append((ing_tuple[0], ing_tuple[1], result_id))
+                changed = True
+                break
         return crafted
 
     def advance_round(
@@ -678,6 +757,8 @@ class PersistentBoardTracker:
         trophies: int | None = None,
         catalog: Catalog | None = None,
         trust_live_mask: bool = False,
+        visual_authoritative: bool = False,
+        storage_scanned: bool = False,
     ) -> dict[str, int]:
         """Reconcile a live vision observation with persistent multi-turn board state.
 
@@ -802,7 +883,19 @@ class PersistentBoardTracker:
             overlapping = [
                 ti for ti in self.placed_items if set(ti.occupied_cells(catalog)) & obs_cells
             ]
-            if any(ti.item_id == obs_p.item_id for ti in overlapping):
+            same_id_hits = [ti for ti in overlapping if ti.item_id == obs_p.item_id]
+            if same_id_hits:
+                if visual_authoritative:
+                    # Update origin/rotation on the primary match and drop duplicate/shifted ghosts in these cells.
+                    primary = same_id_hits[0]
+                    primary.origin = obs_p.origin
+                    primary.rotation = obs_p.rotation
+                    stale_ids = {ti.instance_id for ti in overlapping if ti.instance_id != primary.instance_id}
+                    if stale_ids:
+                        self.placed_items = [
+                            ti for ti in self.placed_items if ti.instance_id not in stale_ids
+                        ]
+                        replaced += 1
                 continue
 
             if overlapping:
@@ -826,7 +919,7 @@ class PersistentBoardTracker:
                 )
             )
 
-        if observed_grid.storage_items:
+        if observed_grid.storage_items or (visual_authoritative and storage_scanned):
             self.storage_items = list(observed_grid.storage_items)
 
         return {

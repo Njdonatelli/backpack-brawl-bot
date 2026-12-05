@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,7 @@ import numpy as np
 from backpack_brawl_bot.models.schemas import Coord
 from backpack_brawl_bot.vision.calibration import CalibrationConfig
 
+_LOGGER = logging.getLogger(__name__)
 ROI_Y0_FRAC = 0.495
 ROI_Y1_FRAC = 1.000
 
@@ -141,9 +143,26 @@ class ObbDetector:
         try:
             import onnxruntime as ort
 
+            if hasattr(ort, "preload_dlls"):
+                try:
+                    ort.preload_dlls()
+                except (OSError, RuntimeError, ValueError) as exc:
+                    _LOGGER.debug("ORT preload_dlls skipped: %s", exc)
+            so = ort.SessionOptions()
+            so.log_severity_level = 3
+            avail = ort.get_available_providers()
+            providers: list[Any] = (
+                [
+                    ("CUDAExecutionProvider", {"cudnn_conv_algo_search": "HEURISTIC"}),
+                    "CPUExecutionProvider",
+                ]
+                if "CUDAExecutionProvider" in avail
+                else ["CPUExecutionProvider"]
+            )
             sess = ort.InferenceSession(
                 str(self._model_path),
-                providers=["CPUExecutionProvider"],
+                sess_options=so,
+                providers=providers,
             )
             self._session = sess
             self._input_name = sess.get_inputs()[0].name

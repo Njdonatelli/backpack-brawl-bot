@@ -1167,9 +1167,7 @@ def _is_ocr_junk_unlocked_entry(entry: dict[str, Any]) -> bool:
     hero_slug = slugify_name(str(entry.get("hero") or ""))
     if hero_slug and slug == hero_slug:
         return True
-    if slug.startswith(("locked", "undiscovered", "ndiscovered")):
-        return True
-    return False
+    return slug.startswith(("locked", "undiscovered", "ndiscovered"))
 
 
 def load_full_catalog(
@@ -1180,13 +1178,35 @@ def load_full_catalog(
     wikigg_items_path: Path | None = None,
     wikigg_recipes_path: Path | None = None,
     ingame_shapes_path: Path | None = None,
+    *,
+    use_compiled: bool = True,
 ) -> Catalog:
     """Build canonical catalog from wiki.gg, enrichment, in-game shapes, and clean unlocked OCR.
 
     Synthetic starter seeds (`items_starter.json` / `recipes_starter.json`) are excluded by
     default so placeholder crafts (`honed_sword`, etc.) cannot pollute live gameplay; pass
     explicit `items_path` / `recipes_path` only for isolated unit fixtures.
+
+    When called with all default paths and `use_compiled=True`, loads the pre-compiled
+    `data/catalog_compiled.json` artifact if present and fresh, falling back transparently
+    to a live multi-source merge when missing or stale.
     """
+    if (
+        use_compiled
+        and items_path is None
+        and recipes_path is None
+        and unlocked_path is None
+        and enrichment_path is None
+        and wikigg_items_path is None
+        and wikigg_recipes_path is None
+        and ingame_shapes_path is None
+    ):
+        from backpack_brawl_bot.models.catalog_compiler import load_compiled_catalog
+
+        compiled = load_compiled_catalog()
+        if compiled is not None:
+            return compiled
+
     repo_root = Path(__file__).resolve().parents[3]
     resolved_unlocked = unlocked_path or (repo_root / "data" / "unlocked_catalog.json")
     resolved_enrichment = enrichment_path or (repo_root / "data" / "wiki_catalog_enrichment.json")
@@ -1420,10 +1440,16 @@ def load_full_catalog(
             continue
         existing_item = items[override_id]
         update_payload: dict[str, Any] = dict(override_fields)
+        # Never clobber verified wiki.gg or in-game scraped geometry/stars with legacy hand guesses.
+        if override_id in verified_geometry_ids:
+            update_payload.pop("cells", None)
+        if override_id in verified_star_ids:
+            update_payload.pop("stars", None)
         if "tags" in update_payload:
             curated_tags = tuple(update_payload["tags"])
             update_payload["tags"] = tuple(dict.fromkeys((*curated_tags, *existing_item.tags)))
-        items[override_id] = existing_item.model_copy(update=update_payload)
+        if update_payload:
+            items[override_id] = existing_item.model_copy(update=update_payload)
 
     recipes: dict[str, RecipeDef] = {}
     if recipes_path is not None and recipes_path.exists():

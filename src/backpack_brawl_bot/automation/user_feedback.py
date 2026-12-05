@@ -109,15 +109,32 @@ class ItemDirectives:
     avoid: frozenset[str]
     prefer: frozenset[str]
 
-    def delta_for(self, label: str) -> tuple[float, str | None]:
-        """Return `(score_delta, reason)` for a shop label; AVOID beats PREFER."""
+    def delta_for(self, label: str, *, hero: str | None = None) -> tuple[float, str | None]:
+        """Return `(score_delta, reason)` for a shop label; AVOID beats PREFER.
+
+        Respects hero-scoped directives (e.g. 'enoch does not need bananas' only applies to Enoch,
+        never blocking Ronan's Bananas).
+        """
         low = _norm(label)
         if not low:
             return 0.0, None
+        hero_low = (hero or "").strip().lower()
+        _known_heroes = ("ronan", "enoch", "chana", "nymphedora", "buzz", "harkon", "sage", "tink", "celeste", "morrow", "skara")
+
+        def _hero_matches(key: str) -> bool:
+            if not hero_low:
+                return True
+            mentioned = [h for h in _known_heroes if h in key]
+            return (not mentioned) or (hero_low in mentioned)
+
         for key in self.avoid:
+            if not _hero_matches(key):
+                continue
             if key in low or low in key:
                 return AVOID_SCORE, f"nick_avoid({key},{AVOID_SCORE:+.0f})"
         for key in self.prefer:
+            if not _hero_matches(key):
+                continue
             if key in low or low in key:
                 return PREFER_BONUS, f"nick_prefer({key},{PREFER_BONUS:+.0f})"
         return 0.0, None
@@ -165,9 +182,9 @@ class DirectiveCache:
 _DEFAULT_CACHE = DirectiveCache()
 
 
-def item_directive_delta(label: str) -> tuple[float, str | None]:
+def item_directive_delta(label: str, *, hero: str | None = None) -> tuple[float, str | None]:
     """Score delta Nick's active AVOID/PREFER directives assign to a shop item label."""
-    return _DEFAULT_CACHE.get().delta_for(label)
+    return _DEFAULT_CACHE.get().delta_for(label, hero=hero)
 
 
 def summarize_feedback_for_report(

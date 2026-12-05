@@ -374,7 +374,7 @@ def inspect_shop_offer_tooltip(
     """Tap a shop offer to read its tooltip OCR (cached by sprite hash), then dismiss."""
     fh, fw = frame.shape[:2]
     cx, cy = int(drag_xy[0]), int(drag_xy[1])
-    if cy < int(fh * 0.14) or cy > int(fh * 0.48):
+    if cy < int(fh * 0.14) or cy > int(fh * 0.50):
         return None
     win = max(36, int(76 * fw / 1080))
     x1 = max(0, cx - win // 2)
@@ -394,18 +394,29 @@ def inspect_shop_offer_tooltip(
     if detect_boxes is None:
         return None
 
-    ctrl.click(cx, cy)
-    time.sleep(0.14)
-    tip_frame = ctrl.screencap()
-    th, tw = tip_frame.shape[:2]
-    # Keep y>=7% so top-row/tall item titles and rarity lines are never clipped.
-    overlay = tip_frame[int(th * 0.07) : int(th * 0.82), int(tw * 0.04) : int(tw * 0.96)]
-    boxes = detect_boxes(overlay)
-    tooltip = parse_tooltip_texts([b.text for b in boxes])
+    def _tap_and_read(tx: int, ty: int) -> ItemTooltip:
+        ctrl.click(tx, ty)
+        time.sleep(0.28)
+        tip_frame = ctrl.screencap()
+        th, tw = tip_frame.shape[:2]
+        # Keep y>=7% so top-row/tall item titles and rarity lines are never clipped.
+        overlay = tip_frame[int(th * 0.07) : int(th * 0.82), int(tw * 0.04) : int(tw * 0.96)]
+        boxes = detect_boxes(overlay)
+        parsed = parse_tooltip_texts([b.text for b in boxes])
+        # Dismiss tooltip by tapping the blank dark top area (never hit "Shop ▲" at y=12%).
+        ctrl.click(int(fw * 0.50), int(fh * 0.04))
+        time.sleep(0.18)
+        return parsed
 
-    # Dismiss tooltip by tapping the blank dark top area (never hit "Shop ▲" at y=12%).
-    ctrl.click(int(fw * 0.50), int(fh * 0.04))
-    time.sleep(0.08)
+    tooltip = _tap_and_read(cx, cy)
+    if tooltip.name.strip().lower() in ("", "unknown"):
+        # Retry once shifted deeper onto the sprite body (coin badge sits top-left of small/SALE items).
+        rx = min(fw - 10, cx + max(16, int(32 * fw / 1080)))
+        ry = min(int(fh * 0.50), cy + max(16, int(32 * fh / 2400)))
+        if (rx, ry) != (cx, cy):
+            retry_tip = _tap_and_read(rx, ry)
+            if retry_tip.name.strip().lower() not in ("", "unknown"):
+                tooltip = retry_tip
 
     sanitized = sanitize_tooltip(tooltip, catalog=catalog)
     if sanitized is not None:

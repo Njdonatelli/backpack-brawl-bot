@@ -589,19 +589,26 @@ class VirtualMatchEngine:
             placed_one = False
             for rot in unique_rotations(item_def.cells, item_def.stars):
                 rcells = rotate_cells(item_def.cells, rot)
-                max_r = max(c.row for c in rcells)
-                max_c = max(c.col for c in rcells)
+                rcells_rc = tuple((dc.row, dc.col) for dc in rcells)
+                max_r = max(dr for dr, _ in rcells_rc)
+                max_c = max(dc for _, dc in rcells_rc)
                 for r in range(rows - max_r):
                     for c in range(cols - max_c):
-                        abs_rc = [(r + dc.row, c + dc.col) for dc in rcells]
-                        if all(mask[rr][cc] and (rr, cc) not in occupied for rr, cc in abs_rc):
+                        ok = True
+                        for dr, dc in rcells_rc:
+                            rr, cc = r + dr, c + dc
+                            if not mask[rr][cc] or (rr, cc) in occupied:
+                                ok = False
+                                break
+                        if ok:
                             tracker.record_storage_remove(
                                 item_id,
                                 dst_origin=Coord(row=r, col=c),
                                 dst_rotation=rot,
                                 catalog=self.catalog,
                             )
-                            occupied.update(abs_rc)
+                            for dr, dc in rcells_rc:
+                                occupied.add((r + dr, c + dc))
                             placed_one = True
                             break
                     if placed_one:

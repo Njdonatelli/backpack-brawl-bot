@@ -178,6 +178,25 @@ def test_periodic_architecture_audit_passes_cleanly() -> None:
     assert rep.healthy is True, f"Blocking issues: {rep.blocking_issues}"
     assert rep.synthetic_seed_leaks == []
     assert rep.ocr_junk_catalog_ids == []
+    assert rep.clobbered_wiki_shapes == []
     assert rep.tooltip_cache_corrupt_count == 0
     assert rep.policy_contradictions == []
     assert rep.calibration_round_normalized is True
+
+
+def test_catalog_for_hero_isolates_pool_and_preserves_verified_shapes() -> None:
+    full = load_full_catalog()
+    enoch_cat = full.for_hero("enoch")
+    assert "simple_sickle" in enoch_cat.items
+    assert "harvest_pumpkin" in enoch_cat.items
+    assert "wooden_buckler" in enoch_cat.items  # Shared
+    assert "jagged_blade" not in enoch_cat.items  # Ronan-exclusive excluded
+    assert len(enoch_cat.items) < len(full.items) // 2
+    for rec in enoch_cat.recipes.values():
+        assert rec.ingredients[0] in enoch_cat.items
+        assert rec.ingredients[1] in enoch_cat.items
+    # Verified wiki footprints are intact (not clobbered by legacy overrides)
+    assert len(enoch_cat.get_item("harvest_pumpkin").cells) == 2
+    assert len(enoch_cat.get_item("simple_sickle").cells) == 3
+    assert len(enoch_cat.get_item("black_cat").cells) == 3
+    assert len(full.get_item("banana").cells) == 3

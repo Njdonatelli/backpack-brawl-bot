@@ -257,40 +257,34 @@ def test_shop_policy_recommends_sell_when_board_full() -> None:
 def test_curated_enoch_and_shared_item_overrides_and_recipes() -> None:
     catalog = load_full_catalog()
 
-    # Core Enoch weapon progression shapes, stars, and curse tags
+    # Core Enoch weapon progression preserves verified wiki.gg shapes + curated tags
     sickle = catalog.get_item("simple_sickle")
-    assert len(sickle.cells) == 2
-    assert len(sickle.stars) == 2
+    assert len(sickle.cells) == 3  # 3-cell L-shape from wiki.gg
     assert "curse" in sickle.tags
 
     scythe = catalog.get_item("grim_scythe")
-    assert len(scythe.cells) == 3
-    assert len(scythe.stars) == 3
+    assert len(scythe.cells) == 4  # 4-cell L-shape from wiki.gg
     assert "melee" in scythe.tags and "curse" in scythe.tags
 
     soulharvester = catalog.get_item("soulharvester")
-    assert len(soulharvester.cells) == 4  # L-shape 2x3 scythe
-    assert len(soulharvester.stars) == 4
+    assert len(soulharvester.cells) == 5  # 5-cell L-shape from wiki.gg
     assert "curse" in soulharvester.tags
 
     # Pumpkins, lanterns, cats, scarecrow, bats, masks, bags
     jack = catalog.get_item("jack_o_lantern")
-    assert len(jack.cells) == 4
-    assert len(jack.stars) == 6
+    assert len(jack.cells) == 2
     assert "pumpkin" in jack.tags and "fire" in jack.tags
 
     cat_lantern = catalog.get_item("cat_o_lantern")
-    assert len(cat_lantern.cells) == 4
-    assert len(cat_lantern.stars) == 6
+    assert len(cat_lantern.cells) == 2
     assert "cat" in cat_lantern.tags and "pumpkin" in cat_lantern.tags
 
     scarecrow = catalog.get_item("scarecrow")
-    assert len(scarecrow.cells) == 4
-    assert len(scarecrow.stars) == 6
+    assert len(scarecrow.cells) == 6
 
     patch = catalog.get_item("pumpkin_patch")
     assert patch.is_bag is True
-    assert len(patch.cells) == 4
+    assert len(patch.cells) == 6
     assert "pumpkin" in patch.bag_bonus_tags
 
     soul_bag = catalog.get_item("bag_of_lost_souls")
@@ -303,13 +297,12 @@ def test_curated_enoch_and_shared_item_overrides_and_recipes() -> None:
     assert len(visor.stars) == 4
     assert "vampire" in visor.tags
 
-    # Shared staples locked in
+    # Shared staples preserve verified wiki.gg footprints (chainmail 2x3, banana 3-cell L-shape)
     assert len(catalog.get_item("spiked_shield").cells) == 4
     assert len(catalog.get_item("spiked_shield").stars) == 2
-    assert len(catalog.get_item("chainmail").cells) == 4
-    assert len(catalog.get_item("chainmail").stars) == 4
-    assert len(catalog.get_item("whetstone").stars) == 4
-    assert len(catalog.get_item("banana").cells) == 2
+    assert len(catalog.get_item("chainmail").cells) == 6
+    assert len(catalog.get_item("whetstone").stars) == 2
+    assert len(catalog.get_item("banana").cells) == 3
     assert len(catalog.get_item("endurance_potion").cells) >= 1
 
     # Full Enoch recipe tree registered

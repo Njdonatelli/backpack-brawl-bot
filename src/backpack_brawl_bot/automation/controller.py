@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -66,7 +68,9 @@ class MaaAdbController:
         address: str | None = None,
         adb_path: str | Path | None = None,
         screencap_methods: int = MaaAdbScreencapMethodEnum.Default,
-        input_methods: int = MaaAdbInputMethodEnum.Default,
+        input_methods: int = (
+            MaaAdbInputMethodEnum.Maatouch | MaaAdbInputMethodEnum.MinitouchAndAdbKey
+        ),
         config: dict[str, Any] | None = None,
     ) -> None:
         self._address = address
@@ -75,6 +79,8 @@ class MaaAdbController:
         self._input_methods = input_methods
         self._config = config or {}
         self._controller: AdbController | None = None
+        self._live_screen_path = Path("runs") / "live_screen.jpg"
+        self._last_live_screen_ts: float = 0.0
 
     @property
     def raw_controller(self) -> AdbController:
@@ -83,10 +89,33 @@ class MaaAdbController:
             raise RuntimeError("MaaAdbController is not connected; call connect() first.")
         return self._controller
 
+    @staticmethod
+    def _cleanup_stale_maa_tmp(adb_path: Path, address: str) -> None:
+        """Prune leaked MaaFramework temp screencap/touch files in /data/local/tmp."""
+        try:
+            subprocess.run(
+                [
+                    str(adb_path),
+                    "-s",
+                    address,
+                    "shell",
+                    "rm -f /data/local/tmp/20[0-9][0-9].*",
+                ],
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     def connect(self) -> bool:
         """Discover ADB device if needed and establish MaaFramework connection."""
         adb_path = self._adb_path
         address = self._address
+        if adb_path is None:
+            which_adb = shutil.which("adb")
+            if which_adb:
+                adb_path = Path(which_adb)
         if adb_path is None or address is None:
             devices = Toolkit.find_adb_devices()
             if not devices:
@@ -102,6 +131,8 @@ class MaaAdbController:
             adb_path = adb_path or selected.adb_path
             address = address or selected.address
 
+        self._cleanup_stale_maa_tmp(Path(adb_path), str(address))
+
         self._controller = AdbController(
             adb_path=adb_path,
             address=address,
@@ -112,10 +143,45 @@ class MaaAdbController:
         job = self._controller.post_connection().wait()
         return bool(job.succeeded)
 
+    def _mirror_live_screen(self, frame: np.ndarray) -> None:
+        """Atomically save a downscaled JPEG of the latest bot frame for BBB Live Feed VIEW.
+
+        Avoids concurrent ADB screencap contention against SwiftShader SurfaceFlinger.
+        """
+        now = time.monotonic()
+        if now - self._last_live_screen_ts < 1.5:
+            return
+        self._last_live_screen_ts = now
+        try:
+            import cv2
+
+            h, w = frame.shape[:2]
+            if h <= 0 or w <= 0:
+                return
+            img = frame
+            if w > 540:
+                img = cv2.resize(
+                    frame,
+                    (540, max(1, round(h * (540.0 / w)))),
+                    interpolation=cv2.INTER_AREA,
+                )
+            ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+            if not ok:
+                return
+            self._live_screen_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._live_screen_path.with_suffix(".tmp.jpg")
+            tmp.write_bytes(bytes(buf))
+            tmp.replace(self._live_screen_path)
+        except (OSError, ImportError, ValueError):
+            pass
+
     def screencap(self) -> np.ndarray:
         """Capture a BGR screenshot from the connected device."""
         job = self.raw_controller.post_screencap().wait()
-        return job.get()
+        frame = job.get()
+        if frame is not None and isinstance(frame, np.ndarray) and frame.size > 0:
+            self._mirror_live_screen(frame)
+        return frame
 
     def click(self, x: int, y: int) -> bool:
         """Tap at (x, y)."""

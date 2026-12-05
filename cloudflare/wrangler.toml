@@ -1,0 +1,8 @@
+name = "bbb-gameboy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "BBB_TUNNEL_KV"
+id = "adb5724083674491b23d0a4a8df518b2"

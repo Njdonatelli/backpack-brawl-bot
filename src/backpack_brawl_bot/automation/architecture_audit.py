@@ -24,7 +24,12 @@ from backpack_brawl_bot.models.catalog_builder import (
     load_full_catalog,
     slugify_name,
 )
-from backpack_brawl_bot.solver.hero_policy import DEFAULT_POLICY, RONAN_POLICY, validate_hero_policy
+from backpack_brawl_bot.solver.hero_policy import (
+    DEFAULT_POLICY,
+    ENOCH_POLICY,
+    RONAN_POLICY,
+    validate_hero_policy,
+)
 from backpack_brawl_bot.vision.tooltip import (
     _BAD_NAME_EXACT,
     _BAD_NAME_SUBSTRINGS,
@@ -54,6 +59,7 @@ class ArchitectureAuditReport:
     verified_shape_count: int = 0
     missing_shape_count: int = 0
     missing_shapes_by_hero: dict[str, int] = field(default_factory=dict)
+    clobbered_wiki_shapes: list[str] = field(default_factory=list)
     missing_star_mentions: list[str] = field(default_factory=list)
     tooltip_cache_total: int = 0
     tooltip_cache_corrupt_count: int = 0
@@ -136,6 +142,7 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
 
     verified_shapes = 0
     missing_by_hero: Counter[str] = Counter()
+    clobbered_wiki_shapes: list[str] = []
     missing_star_mentions: list[str] = []
 
     for item_id, item in sorted(cat.items.items()):
@@ -146,6 +153,11 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
             verified_shapes += 1
         else:
             missing_by_hero[item.hero] += 1
+        if w.get("cells") and not ig.get("cells"):
+            wiki_cells = {(int(r), int(c)) for r, c in w["cells"]}
+            cat_cells = {(c.row, c.col) for c in item.cells}
+            if wiki_cells != cat_cells:
+                clobbered_wiki_shapes.append(item_id)
 
         ab_txt = " ".join(
             f"{a.get('trigger', '')} {' '.join(a.get('effects', []))}"
@@ -209,7 +221,7 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
             cal_deltas_cnt = len(deltas) if isinstance(deltas, dict) else 0
 
     policy_issues: list[str] = []
-    for pol in (RONAN_POLICY, DEFAULT_POLICY):
+    for pol in (RONAN_POLICY, ENOCH_POLICY, DEFAULT_POLICY):
         policy_issues.extend(validate_hero_policy(pol))
 
     blocking: list[str] = []
@@ -218,6 +230,11 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
         blocking.append(f"Synthetic starter recipes leaked into full catalog: {synthetic_leaks}")
     if ocr_junk_ids:
         blocking.append(f"OCR-junk IDs present in full catalog: {ocr_junk_ids[:10]}")
+    if clobbered_wiki_shapes:
+        blocking.append(
+            f"{len(clobbered_wiki_shapes)} verified wiki shapes clobbered by overrides: "
+            f"{clobbered_wiki_shapes[:10]}"
+        )
     if tc_corrupt:
         blocking.append(f"tooltip_cache.json has {len(tc_corrupt)} corrupt/mismatched entries")
     if not cal_round_norm and cal_deltas_cnt > 0:
@@ -248,6 +265,7 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
         verified_shape_count=verified_shapes,
         missing_shape_count=missing_total,
         missing_shapes_by_hero=dict(missing_by_hero.most_common()),
+        clobbered_wiki_shapes=clobbered_wiki_shapes,
         missing_star_mentions=missing_star_mentions,
         tooltip_cache_total=tc_total,
         tooltip_cache_corrupt_count=len(tc_corrupt),

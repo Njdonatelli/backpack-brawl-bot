@@ -177,8 +177,11 @@ class StorageOpsMixin:
 
             before_occ = len(occ_now)
             placed_this = False
+            # When Storage holds >=3 blobs, cap per-blob attempts to 2 (preferring distinct orientations
+            # for non-square items) so one overlapping/rotated blob can never burn the whole rescue budget.
+            per_blob_limit = 2 if len(item_blobs) >= 3 else 3
             exact_targets = (
-                _exact_pocket_targets(cal, empty_now, est_w, est_h, limit=3)
+                _exact_pocket_targets(cal, empty_now, est_w, est_h, limit=per_blob_limit)
                 if not is_square_1x1
                 else []
             )
@@ -186,7 +189,13 @@ class StorageOpsMixin:
             # first so 1x3 swords / 2x2 shields land cleanly on the right orientation; fall back to generic targets.
             trial_targets: list[tuple[tuple[int, int], int, int]] = []
             if exact_targets:
-                for xy, rot_steps, row_span in exact_targets:
+                if per_blob_limit == 2 and est_w != est_h and len(exact_targets) >= 2:
+                    all_exact = _exact_pocket_targets(cal, empty_now, est_w, est_h, limit=4)
+                    alt_ori = next((t for t in all_exact[1:] if t[1] != all_exact[0][1]), None)
+                    chosen_exact = [all_exact[0], alt_ori] if alt_ori is not None else exact_targets[:2]
+                else:
+                    chosen_exact = exact_targets[:per_blob_limit]
+                for xy, rot_steps, row_span in chosen_exact:
                     trial_targets.append(
                         (xy, rot_steps, _drag_offset_y(cal, row_span) if dy_off > 0 else 0)
                     )
@@ -581,13 +590,13 @@ class StorageOpsMixin:
                     attempts += 1
                     continue
                 self._controller.click(sx, sy)
-                time.sleep(0.14)
+                time.sleep(0.28)
                 tip_frame = self._controller.screencap()
                 th, tw = tip_frame.shape[:2]
                 overlay = tip_frame[int(th * 0.14) : int(th * 0.84), int(tw * 0.04) : int(tw * 0.96)]
                 tip = parse_tooltip_texts([b.text for b in detect_boxes(overlay)])
                 self._controller.click(*dismiss_xy)
-                time.sleep(0.08)
+                time.sleep(0.18)
                 low_name = tip.name.lower()
                 low_rar = tip.rarity.lower()
                 unlocked_cnt_s = sum(sum(r) for r in current_state.grid.unlocked_mask)
@@ -607,7 +616,27 @@ class StorageOpsMixin:
                 else:
                     is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique", "special")
                     is_protected_gear = policy.is_protected_storage(low_name)
-                    is_known_storage_junk = policy.is_junk_storage(low_name)
+                    is_excess_enoch_storage_pumpkin = (
+                        getattr(self, "_hero", "ronan") == "enoch"
+                        and "harvest pumpkin" in low_name
+                        and self._tracker is not None
+                        and sum(
+                            1 for ti in self._tracker.placed_items if ti.item_id == "harvest_pumpkin"
+                        )
+                        >= 2
+                    )
+                    is_excess_generated_overflow = (
+                        len(blobs) >= 5
+                        and (
+                            "water potion" in low_name
+                            or ("starbloom" in low_name and len(blobs) >= 7)
+                        )
+                    )
+                    is_known_storage_junk = (
+                        policy.is_junk_storage(low_name)
+                        or is_excess_enoch_storage_pumpkin
+                        or is_excess_generated_overflow
+                    )
                     # Strict allowlist: ONLY sell explicitly verified junk/clutter names so a partial
                     # OCR read (e.g. "Unknown" or "Damage" on Knight's Aegis / Jagged Blade / Hooked Blade)
                     # can NEVER sell real carry gear out of Storage!
@@ -749,7 +778,7 @@ class StorageOpsMixin:
             self._controller.click(*fight_btn)
             executed_ops.append({"kind": "fight"})
             if self._settle_delay_s > 0:
-                time.sleep(1.2)
+                time.sleep(1.5)
                 post_fight = self._controller.screencap()
                 p_screen, _ = self._recognizer.classify_screen(post_fight)
                 if (
@@ -761,6 +790,16 @@ class StorageOpsMixin:
                     )
                 ):
                     self._handle_post_fight_popup(post_fight, executed_ops)
+                elif p_screen == ScreenState.SHOP:
+                    # Slow SwiftShader frame or unconsumed Fight! tap — close any drawer/tooltip and retry once.
+                    self._close_storage_drawer_if_open(post_fight, cal, executed_ops)
+                    self._controller.click(*fight_btn)
+                    executed_ops.append({"kind": "fight_retry"})
+                    time.sleep(1.2)
+                    post_fight2 = self._controller.screencap()
+                    p_screen2, _ = self._recognizer.classify_screen(post_fight2)
+                    if p_screen2 == ScreenState.POPUP or _is_dimmed_modal_open(post_fight2):
+                        self._handle_post_fight_popup(post_fight2, executed_ops)
         return last_frame, current_state, prefight_storage_blobs
 
     def _handle_post_fight_popup(

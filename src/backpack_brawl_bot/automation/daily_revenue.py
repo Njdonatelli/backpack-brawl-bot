@@ -82,7 +82,7 @@ _HOME_BADGE_ROIS_BASE: dict[str, tuple[float, float, float, float]] = {
 }
 
 _PRICE_INT_RE = re.compile(r"^\s*(\d{2,5})\s*$")
-_CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\beur\b|\bgbp\b", re.IGNORECASE)
+_CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\beur\b|\bgbp\b|\bgems?\b", re.IGNORECASE)
 _X_QTY_RE = re.compile(r"^[x×]\s*(\d+)$", re.IGNORECASE)
 _MINE_BTN_RE = re.compile(r"^mine\s+(\d+)$", re.IGNORECASE)
 _OPEN_CHEST_RE = re.compile(r"^open(?:\s*[x×]\s*(\d+))?$", re.IGNORECASE)
@@ -207,6 +207,23 @@ def _is_bright_green_button(frame: np.ndarray | None, box: OcrBox) -> bool:
     return float(green_mask.mean()) >= 0.22
 
 
+def _is_gem_priced_button(frame: np.ndarray | None, box: OcrBox) -> bool:
+    """Return True when a blue/cyan/purple Gem icon sits immediately left of `box`."""
+    if frame is None or frame.size == 0:
+        return False
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    x0 = max(0, box.x - int(fw * 0.055))
+    x1 = max(x0 + 1, min(fw, box.x + 4))
+    y0 = max(0, box.y - 6)
+    y1 = min(fh, box.y + box.h + 6)
+    crop = frame[y0:y1, x0:x1]
+    if crop.size == 0:
+        return False
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    gem_mask = (hsv[:, :, 0] >= 95) & (hsv[:, :, 0] <= 155) & (hsv[:, :, 1] >= 85) & (hsv[:, :, 2] >= 85)
+    return float(gem_mask.mean()) >= 0.04
+
+
 def _extract_shortest_cooldown(boxes: list[OcrBox]) -> float | None:
     """Find the shortest non-zero cooldown timer visible on screen (e.g. '2h 59m')."""
     best: float | None = None
@@ -305,6 +322,7 @@ def find_safe_daily_deal_coin_buttons(
 
     daily_y: float | None = None
     lower_bound_y: float = 0.88
+    found_lower_banner = False
     refresh_box: OcrBox | None = None
 
     for b in boxes:
@@ -314,9 +332,13 @@ def find_safe_daily_deal_coin_buttons(
             daily_y = yf
         elif low in ("free gift", "chests", "gems") and (daily_y is None or yf > daily_y):
             lower_bound_y = min(lower_bound_y, yf)
+            found_lower_banner = True
 
     if daily_y is None:
-        return [], None, is_ad_free
+        return [], None, False
+
+    if not found_lower_banner:
+        lower_bound_y = min(lower_bound_y, daily_y + 0.34)
 
     # Look for Ad-Free refresh button ("3/3", "2/3", "1/3") on the right of the Daily Deals header.
     for b in boxes:
@@ -327,6 +349,8 @@ def find_safe_daily_deal_coin_buttons(
             if m:
                 refresh_box = b
                 break
+
+    is_ad_free = refresh_box is not None
 
     deals: list[tuple[OcrBox, int]] = []
     for b in boxes:
@@ -342,8 +366,8 @@ def find_safe_daily_deal_coin_buttons(
         cost = int(m.group(1))
         if not (50 <= cost <= max_coin_cost):
             continue
-        # Must sit on a bright green coin buy button (excludes blue card progress counts like "14/4" or "Level 10").
-        if frame is not None and not _is_bright_green_button(frame, b):
+        # Must sit on a bright green coin buy button (excludes blue card progress counts and Gem icons).
+        if frame is not None and (not _is_bright_green_button(frame, b) or _is_gem_priced_button(frame, b)):
             continue
         deals.append((b, cost))
 
@@ -1041,7 +1065,10 @@ def _sweep_events(
             report.gestures += 1
             already_on_board = True
         if already_on_board:
-            reader = MergeMadnessBoardReader(board_roi=(0.06, 0.30, 0.94, 0.70))
+            reader = MergeMadnessBoardReader(
+                board_roi=(0.068, 0.305, 0.932, 0.692),
+                templates_dir=Path("data/mm_tier_templates"),
+            )
             swipe_vecs = {
                 "up": (0.50, 0.62, 0.50, 0.38),
                 "down": (0.50, 0.38, 0.50, 0.62),
@@ -1052,6 +1079,10 @@ def _sweep_events(
             for _ in range(cfg.max_merge_moves):
                 if time.monotonic() >= deadline - 5.0:
                     break
+                cur_boxes = detect_boxes(cur)
+                cur_joined = " ".join(b.text.lower() for b in cur_boxes)
+                if any(k in cur_joined for k in ("empty tiles", "well played", "retry")):
+                    break
                 board = reader.read_board(cur)
                 direction = choose_best_swipe(board, depth=3)
                 if direction is None:
@@ -1060,6 +1091,8 @@ def _sweep_events(
                 ctrl.drag(int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=160)
                 report.gestures += 1
                 moves_done += 1
+                if hasattr(reader, "update_after_swipe"):
+                    reader.update_after_swipe(direction)
                 if cfg.settle_delay_s > 0:
                     time.sleep(0.28)
                 cur = ctrl.screencap()
@@ -1083,6 +1116,29 @@ def _sweep_events(
         default_cooldown_s=10800.0,
     )
     return cur
+
+
+_SURFACE_EXPECTED_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "chests": ("chest", "open"),
+    "quests": ("quest",),
+    "endless_riches": ("endless", "riches"),
+    "yule_event": ("yule", "advent", "day"),
+    "wild_garden": ("garden", "harvest", "plant"),
+}
+
+
+def _is_unexpected_paid_offer_screen(boxes: list[OcrBox], expected_surface: str) -> bool:
+    """Return True when a Home tap landed on an IAP/paid offer instead of the expected modal."""
+    expected = _SURFACE_EXPECTED_KEYWORDS.get(expected_surface)
+    if not expected:
+        return False
+    joined = " ".join(b.text.lower() for b in boxes)
+    if any(k in joined for k in expected):
+        return False
+    has_paid = bool(_CURRENCY_RE.search(joined)) or any(
+        k in joined for k in ("limited offer", "special offer", "bundle")
+    )
+    return has_paid
 
 
 def collect_daily_revenue(
@@ -1174,6 +1230,22 @@ def collect_daily_revenue(
         report.surfaces_run.append(surface)
 
         surf_deadline = min(deadline - 4.0 * dr_scale, time.monotonic() + 22.0 * dr_scale)
+        post_tap_boxes = detect_boxes(cur)
+        if _is_unexpected_paid_offer_screen(post_tap_boxes, surface):
+            report.actions.append({"surface": surface, "action": "aborted_unexpected_paid_screen"})
+            returned, cur, exit_g = _return_to_home_screen(
+                ctrl,
+                detect_boxes,
+                cur,
+                nav_kind=nav_kind,
+                settle_delay_s=cfg.settle_delay_s,
+                recognizer=recognizer,
+            )
+            report.gestures += exit_g
+            report.returned_home = returned
+            if not returned:
+                break
+            continue
         if surface == "chests":
             cur = _sweep_chests(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
         elif surface == "quests":
