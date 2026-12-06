@@ -451,3 +451,128 @@ def test_sell_untracked_weak_board_cell_respects_deadline_ts() -> None:
     )
     assert sold is False
     assert clicks == []
+
+
+def test_maa_adb_controller_drag_uses_smoothstep_and_generous_timings(
+    monkeypatch: object,
+) -> None:
+    """drag() enforces SwiftShader-safe pickup/slide/settle floors and S-curve easing."""
+    from types import SimpleNamespace
+
+    from backpack_brawl_bot.automation import controller as ctrl_mod
+
+    events: list[tuple[str, object]] = []
+    sleeps: list[float] = []
+
+    class _Job:
+        def __init__(self, succeeded: bool = True) -> None:
+            self.succeeded = succeeded
+
+        def wait(self) -> _Job:
+            return self
+
+    class _FakeRaw:
+        def post_touch_down(self, x: int, y: int, contact: int = 0) -> _Job:
+            events.append(("down", (x, y, contact)))
+            return _Job(True)
+
+        def post_touch_move(self, x: int, y: int, contact: int = 0) -> _Job:
+            events.append(("move", (x, y, contact)))
+            return _Job(True)
+
+        def post_touch_up(self, contact: int = 0) -> _Job:
+            events.append(("up", contact))
+            return _Job(True)
+
+    monkeypatch.setattr(ctrl_mod.time, "sleep", lambda s: sleeps.append(float(s)))  # type: ignore[attr-defined]
+    ctrl = ctrl_mod.MaaAdbController(address="emulator-5554")
+    ctrl._controller = _FakeRaw()  # type: ignore[assignment]
+
+    assert ctrl.drag(100, 1400, 500, 400, duration_ms=260) is True
+
+    moves = [payload for kind, payload in events if kind == "move"]
+    assert len(moves) == ctrl_mod.DRAG_MOVE_STEPS
+    assert events[0] == ("down", (100, 1400, 0))
+    assert moves[-1] == (500, 400, 0)
+    assert events[-1] == ("up", 0)
+
+    # S-curve check: first and last steps are smaller than the middle cruise step.
+    ys = [1400] + [int(m[1]) for m in moves]  # type: ignore[index]
+    deltas = [abs(ys[i] - ys[i - 1]) for i in range(1, len(ys))]
+    mid_delta = deltas[len(deltas) // 2]
+    assert deltas[0] < mid_delta
+    assert deltas[-1] < mid_delta
+
+    # Timing floors: pickup, 12 move steps summing >=560ms, pre-release, post-release.
+    assert sleeps[0] == ctrl_mod.DRAG_PICKUP_HOLD_S
+    slide_sleeps = sleeps[1 : 1 + ctrl_mod.DRAG_MOVE_STEPS]
+    assert sum(slide_sleeps) >= ctrl_mod.DRAG_MIN_SLIDE_MS / 1000.0 - 1e-6
+    assert sleeps[1 + ctrl_mod.DRAG_MOVE_STEPS] == ctrl_mod.DRAG_PRE_RELEASE_HOLD_S
+    assert sleeps[-1] == ctrl_mod.DRAG_POST_RELEASE_HOLD_S
+    assert SimpleNamespace(total=sum(sleeps)).total >= 1.25
+
+
+def test_maa_adb_controller_drag_and_rotate_timings_and_taps(
+    monkeypatch: object,
+) -> None:
+    """drag_and_rotate() applies smoothstep slide, pre-rotate settle, and generous contact=1 taps."""
+    from backpack_brawl_bot.automation import controller as ctrl_mod
+
+    events: list[tuple[str, object]] = []
+    sleeps: list[float] = []
+
+    class _Job:
+        def __init__(self, succeeded: bool = True) -> None:
+            self.succeeded = succeeded
+
+        def wait(self) -> _Job:
+            return self
+
+    class _FakeRaw:
+        def post_touch_down(self, x: int, y: int, contact: int = 0) -> _Job:
+            events.append(("down", (x, y, contact)))
+            return _Job(True)
+
+        def post_touch_move(self, x: int, y: int, contact: int = 0) -> _Job:
+            events.append(("move", (x, y, contact)))
+            return _Job(True)
+
+        def post_touch_up(self, contact: int = 0) -> _Job:
+            events.append(("up", contact))
+            return _Job(True)
+
+    monkeypatch.setattr(ctrl_mod.time, "sleep", lambda s: sleeps.append(float(s)))  # type: ignore[attr-defined]
+    ctrl = ctrl_mod.MaaAdbController(address="emulator-5554")
+    ctrl._controller = _FakeRaw()  # type: ignore[assignment]
+
+    assert (
+        ctrl.drag_and_rotate(
+            200,
+            1500,
+            600,
+            500,
+            rotation_steps=2,
+            tap_x=820,
+            tap_y=1210,
+            duration_ms=280,
+        )
+        is True
+    )
+
+    rot_downs = [p for k, p in events if k == "down" and p[2] == 1]  # type: ignore[index]
+    rot_ups = [p for k, p in events if k == "up" and p == 1]
+    assert rot_downs == [(820, 1210, 1), (820, 1210, 1)]
+    assert len(rot_ups) == 2
+    assert events[-1] == ("up", 0)
+
+    assert sleeps[0] == ctrl_mod.DRAG_PICKUP_HOLD_S
+    idx = 1 + ctrl_mod.DRAG_MOVE_STEPS
+    assert sleeps[idx] == ctrl_mod.DRAG_PRE_ROTATE_HOLD_S
+    assert sleeps[idx + 1 : idx + 5] == [
+        ctrl_mod.DRAG_ROTATE_TAP_HOLD_S,
+        ctrl_mod.DRAG_ROTATE_TAP_GAP_S,
+        ctrl_mod.DRAG_ROTATE_TAP_HOLD_S,
+        ctrl_mod.DRAG_ROTATE_TAP_GAP_S,
+    ]
+    assert sleeps[idx + 5] == ctrl_mod.DRAG_ROTATE_PRE_RELEASE_HOLD_S
+    assert sleeps[idx + 6] == ctrl_mod.DRAG_POST_RELEASE_HOLD_S

@@ -13,6 +13,25 @@ from maa.controller import AdbController
 from maa.define import MaaAdbInputMethodEnum, MaaAdbScreencapMethodEnum
 from maa.toolkit import Toolkit
 
+# Generous SwiftShader-safe drag/rotate timings (emulator runs ~6-12 FPS = 83-167ms/frame).
+# Enforced as floors inside MaaAdbController so every placement, repack, rescue, and sell
+# caller benefits uniformly even when passing shorter legacy duration_ms hints.
+DRAG_PICKUP_HOLD_S: float = 0.24
+DRAG_MIN_SLIDE_MS: int = 560
+DRAG_MOVE_STEPS: int = 12
+DRAG_PRE_RELEASE_HOLD_S: float = 0.36
+DRAG_POST_RELEASE_HOLD_S: float = 0.12
+DRAG_PRE_ROTATE_HOLD_S: float = 0.28
+DRAG_ROTATE_TAP_HOLD_S: float = 0.22
+DRAG_ROTATE_TAP_GAP_S: float = 0.26
+DRAG_ROTATE_PRE_RELEASE_HOLD_S: float = 0.38
+
+
+def _smoothstep(t: float) -> float:
+    """Cubic S-curve (3t^2 - 2t^3): gentle pickup lift-off and decelerating snap landing."""
+    c = max(0.0, min(1.0, t))
+    return c * c * (3.0 - 2.0 * c)
+
 
 @runtime_checkable
 class DeviceController(Protocol):
@@ -194,23 +213,33 @@ class MaaAdbController:
         y1: int,
         x2: int,
         y2: int,
-        duration_ms: int = 450,
+        duration_ms: int = DRAG_MIN_SLIDE_MS,
     ) -> bool:
-        """Smooth hold-drag-hold gesture from (x1, y1) to (x2, y2) for Unity snapping."""
+        """Smooth S-curve hold-drag-hold gesture from (x1, y1) to (x2, y2) for Unity snapping."""
         ctrl = self.raw_controller
-        if not ctrl.post_touch_down(int(x1), int(y1), contact=0).wait().succeeded:
-            job = ctrl.post_swipe(int(x1), int(y1), int(x2), int(y2), int(duration_ms)).wait()
+        ix1, iy1, ix2, iy2 = int(x1), int(y1), int(x2), int(y2)
+        eff_dur_ms = max(DRAG_MIN_SLIDE_MS, int(duration_ms))
+        if not ctrl.post_touch_down(ix1, iy1, contact=0).wait().succeeded:
+            job = ctrl.post_swipe(ix1, iy1, ix2, iy2, eff_dur_ms).wait()
             return bool(job.succeeded)
-        time.sleep(0.08)
-        steps = 8
-        step_sleep = max(0.02, duration_ms / 1000.0 / steps)
+        # Hold pickup for >=1.5-2.5 SwiftShader frames so Unity registers item grab before moving.
+        time.sleep(DRAG_PICKUP_HOLD_S)
+        steps = DRAG_MOVE_STEPS
+        step_sleep = max(0.03, eff_dur_ms / 1000.0 / steps)
         for i in range(1, steps + 1):
-            nx = int(x1 + (x2 - x1) * i / steps)
-            ny = int(y1 + (y2 - y1) * i / steps)
-            ctrl.post_touch_move(nx, ny, contact=0).wait()
+            frac = _smoothstep(i / steps)
+            nx = ix2 if i == steps else round(ix1 + (ix2 - ix1) * frac)
+            ny = iy2 if i == steps else round(iy1 + (iy2 - iy1) * frac)
+            if not ctrl.post_touch_move(nx, ny, contact=0).wait().succeeded:
+                ctrl.post_touch_up(contact=0).wait()
+                return False
             time.sleep(step_sleep)
-        time.sleep(0.15)
-        return bool(ctrl.post_touch_up(contact=0).wait().succeeded)
+        # Hold at destination so Unity's spring-follow sprite and green snap highlight lock in.
+        time.sleep(DRAG_PRE_RELEASE_HOLD_S)
+        ok = bool(ctrl.post_touch_up(contact=0).wait().succeeded)
+        if ok:
+            time.sleep(DRAG_POST_RELEASE_HOLD_S)
+        return ok
 
     def drag_and_rotate(
         self,
@@ -221,39 +250,46 @@ class MaaAdbController:
         rotation_steps: int,
         tap_x: int = 800,
         tap_y: int = 1200,
-        duration_ms: int = 350,
+        duration_ms: int = DRAG_MIN_SLIDE_MS,
     ) -> bool:
         """Smoothly drag with contact=0, tap with contact=1 to rotate, settle, then release."""
-        steps = rotation_steps % 4
-        if steps == 0:
+        rot_steps = rotation_steps % 4
+        if rot_steps == 0:
             return self.drag(x1, y1, x2, y2, duration_ms=duration_ms)
 
         ctrl = self.raw_controller
-        if not ctrl.post_touch_down(int(x1), int(y1), contact=0).wait().succeeded:
+        ix1, iy1, ix2, iy2 = int(x1), int(y1), int(x2), int(y2)
+        eff_dur_ms = max(DRAG_MIN_SLIDE_MS, int(duration_ms))
+        if not ctrl.post_touch_down(ix1, iy1, contact=0).wait().succeeded:
             return False
-        # Hold pickup for >=1-2 SwiftShader frames (~100ms/frame) so Unity registers item grab.
-        time.sleep(0.16)
-        move_steps = 8
-        step_sleep = max(0.025, duration_ms / 1000.0 / move_steps)
+        # Hold pickup for >=1.5-2.5 SwiftShader frames so Unity registers item grab before moving.
+        time.sleep(DRAG_PICKUP_HOLD_S)
+        move_steps = DRAG_MOVE_STEPS
+        step_sleep = max(0.03, eff_dur_ms / 1000.0 / move_steps)
         for i in range(1, move_steps + 1):
-            nx = int(x1 + (x2 - x1) * i / move_steps)
-            ny = int(y1 + (y2 - y1) * i / move_steps)
+            frac = _smoothstep(i / move_steps)
+            nx = ix2 if i == move_steps else round(ix1 + (ix2 - ix1) * frac)
+            ny = iy2 if i == move_steps else round(iy1 + (iy2 - iy1) * frac)
             if not ctrl.post_touch_move(nx, ny, contact=0).wait().succeeded:
                 ctrl.post_touch_up(contact=0).wait()
                 return False
             time.sleep(step_sleep)
 
-        # Settle at destination before second-finger rotate tap; hold contact=1 for 160ms
-        # (previous 60ms fell between ~100ms SwiftShader frames so Unity never saw contact=1).
-        time.sleep(0.16)
-        for _ in range(steps):
-            ctrl.post_touch_down(int(tap_x), int(tap_y), contact=1).wait()
-            time.sleep(0.16)
+        # Let sprite finish arriving at destination before second-finger rotate taps.
+        time.sleep(DRAG_PRE_ROTATE_HOLD_S)
+        itx, ity = int(tap_x), int(tap_y)
+        for _ in range(rot_steps):
+            ctrl.post_touch_down(itx, ity, contact=1).wait()
+            time.sleep(DRAG_ROTATE_TAP_HOLD_S)
             ctrl.post_touch_up(contact=1).wait()
-            time.sleep(0.18)
+            time.sleep(DRAG_ROTATE_TAP_GAP_S)
 
-        time.sleep(0.22)
-        return bool(ctrl.post_touch_up(contact=0).wait().succeeded)
+        # Hold rotated item at target so Unity locks the rotated snap footprint before release.
+        time.sleep(DRAG_ROTATE_PRE_RELEASE_HOLD_S)
+        ok = bool(ctrl.post_touch_up(contact=0).wait().succeeded)
+        if ok:
+            time.sleep(DRAG_POST_RELEASE_HOLD_S)
+        return ok
 
     def start_app(self, intent: str) -> bool:
         """Start an Android application intent."""
