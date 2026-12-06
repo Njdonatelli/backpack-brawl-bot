@@ -85,6 +85,11 @@ if ($WaitForBoot -and (Test-Path $AdbExe)) {
         }
         Start-Sleep -Seconds 2
     }
+    if ($booted) {
+        # Post-boot SwiftShader hygiene: disable window/transition animations and stop idle launcher
+        # so surfaceflinger & projengmenu do not thrash CPU behind Unity.
+        & $AdbExe -s $Serial shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global stay_on_while_plugged_in 3; am force-stop com.spocky.projengmenu" 2>$null | Out-Null
+    }
     $ErrorActionPreference = $prevEap
 }
 

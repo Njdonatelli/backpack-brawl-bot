@@ -12,11 +12,25 @@ from typing import Any, Protocol, runtime_checkable
 
 from backpack_brawl_bot.automation.controller import DeviceController, DryRunController
 
+DEFAULT_APP_PACKAGE = "com.rapidfiregames.backpackbrawl"
 DEFAULT_APP_INTENT = "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
 DEFAULT_ADB_TASK_NAME = "BBB ADB Server"
 DEFAULT_EMULATOR_SCRIPT = (
     Path(__file__).resolve().parents[3] / "scripts" / "start_emulator.ps1"
 )
+
+
+@dataclass(frozen=True)
+class GuestHealthStatus:
+    """Snapshot of Android guest OS load, uptime, and memory/swap pressure."""
+
+    healthy: bool
+    uptime_s: float
+    load_1m: float
+    load_5m: float
+    mem_available_mb: float
+    swap_used_mb: float
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -39,6 +53,7 @@ class DeviceHealthAdapter(Protocol):
         *,
         serial: str = "emulator-5554",
         poll_delay_s: float | None = None,
+        force_emulator_restart: bool = False,
     ) -> RecoveryResult:
         """Attempt bounded device recovery and return a structured result."""
         ...
@@ -191,14 +206,107 @@ class DeviceSupervisor:
         except (RuntimeError, OSError) as exc:
             return False, str(exc)
 
+    def check_guest_health(
+        self,
+        serial: str = "emulator-5554",
+        *,
+        min_uptime_s: float = 420.0,
+        max_load_5m: float = 12.0,
+        max_swap_used_mb: float = 1650.0,
+        min_mem_available_mb: float = 350.0,
+    ) -> GuestHealthStatus:
+        """Inspect Android guest uptime, 5m loadavg, and swap pressure via ADB.
+
+        Ignores the initial boot burst (`uptime_s < min_uptime_s`) so fresh cold boots
+        never false-trigger a restart, while catching sustained SwiftShader/system_server
+        thrashing (`load_5m >= 12.0`) or heavy swap exhaustion (`swap_used_mb >= 1650`).
+        """
+        shell_cmd = (
+            "cat /proc/uptime; echo ---; cat /proc/loadavg; echo ---; "
+            "grep -E 'MemAvailable|SwapTotal|SwapFree' /proc/meminfo"
+        )
+        cmd = ["adb", "-s", serial, "shell", shell_cmd]
+        rc, out = self._exec(cmd)
+        if rc != 0 or not out:
+            return GuestHealthStatus(
+                healthy=True,
+                uptime_s=0.0,
+                load_1m=0.0,
+                load_5m=0.0,
+                mem_available_mb=0.0,
+                swap_used_mb=0.0,
+                reason="probe_unavailable",
+            )
+        sections = [s.strip() for s in out.split("---")]
+        uptime_s = 0.0
+        load_1m = 0.0
+        load_5m = 0.0
+        mem_avail_kb = 0.0
+        swap_total_kb = 0.0
+        swap_free_kb = 0.0
+        if sections:
+            toks = sections[0].split()
+            if toks:
+                try:
+                    uptime_s = float(toks[0])
+                except ValueError:
+                    uptime_s = 0.0
+        if len(sections) >= 2:
+            ltoks = sections[1].split()
+            if len(ltoks) >= 2:
+                try:
+                    load_1m = float(ltoks[0])
+                    load_5m = float(ltoks[1])
+                except ValueError:
+                    load_1m = load_5m = 0.0
+        if len(sections) >= 3:
+            for line in sections[2].splitlines():
+                m = re.match(r"^(MemAvailable|SwapTotal|SwapFree):\s+(\d+)", line.strip())
+                if not m:
+                    continue
+                key, val_kb = m.group(1), float(m.group(2))
+                if key == "MemAvailable":
+                    mem_avail_kb = val_kb
+                elif key == "SwapTotal":
+                    swap_total_kb = val_kb
+                elif key == "SwapFree":
+                    swap_free_kb = val_kb
+        mem_available_mb = round(mem_avail_kb / 1024.0, 1)
+        swap_used_mb = round(max(0.0, swap_total_kb - swap_free_kb) / 1024.0, 1)
+
+        reasons: list[str] = []
+        if uptime_s >= min_uptime_s:
+            if load_5m >= max_load_5m:
+                reasons.append(f"load_5m={load_5m:.1f}>={max_load_5m:.1f}")
+            if swap_used_mb >= max_swap_used_mb:
+                reasons.append(f"swap_used={swap_used_mb:.0f}MB>={max_swap_used_mb:.0f}MB")
+            if 0.0 < mem_available_mb < min_mem_available_mb:
+                reasons.append(f"mem_avail={mem_available_mb:.0f}MB<{min_mem_available_mb:.0f}MB")
+
+        return GuestHealthStatus(
+            healthy=not reasons,
+            uptime_s=round(uptime_s, 1),
+            load_1m=round(load_1m, 2),
+            load_5m=round(load_5m, 2),
+            mem_available_mb=mem_available_mb,
+            swap_used_mb=swap_used_mb,
+            reason=", ".join(reasons),
+        )
+
     def attempt_recovery(
         self,
         ctrl: DeviceController,
         *,
         serial: str = "emulator-5554",
         poll_delay_s: float | None = None,
+        force_emulator_restart: bool = False,
     ) -> RecoveryResult:
-        """Attempt bounded ADB restart then emulator cold boot within rolling hourly cap."""
+        """Attempt bounded ADB restart then emulator cold boot within rolling hourly cap.
+
+        Pass ``force_emulator_restart=True`` when the guest Android OS is wedged
+        (e.g., ANR storm or 299% sys-CPU thrash) so Step 1 (ADB-only reconnect) is
+        bypassed and the emulator cold-reboots immediately.
+        """
         if isinstance(ctrl, DryRunController):
             return RecoveryResult(
                 recovered=False,
@@ -231,24 +339,31 @@ class DeviceSupervisor:
         self._attempt_timestamps.append(now)
         attempts = len(self._attempt_timestamps)
 
-        # Step 1: Lightweight ADB scheduled-task restart + reconnect.
-        adb_rc, _adb_out = self._exec(self._build_adb_restart_cmd())
-        ok_step1, err_step1 = self._try_reconnect(ctrl)
-        if ok_step1:
-            return RecoveryResult(
-                recovered=True,
-                action="adb_restart",
-                detail=(
-                    f"Restarted '{self._adb_task_name}' (rc={adb_rc}) "
-                    f"and reconnected to {serial}."
-                ),
-                attempts_in_window=attempts,
-            )
+        # Step 1: Lightweight ADB scheduled-task restart + reconnect (skipped when guest OS itself is wedged).
+        adb_rc = 0
+        err_step1 = ""
+        if not force_emulator_restart:
+            adb_rc, _adb_out = self._exec(self._build_adb_restart_cmd())
+            ok_step1, err_step1 = self._try_reconnect(ctrl)
+            if ok_step1:
+                return RecoveryResult(
+                    recovered=True,
+                    action="adb_restart",
+                    detail=(
+                        f"Restarted '{self._adb_task_name}' (rc={adb_rc}) "
+                        f"and reconnected to {serial}."
+                    ),
+                    attempts_in_window=attempts,
+                )
 
         # Step 2: Cold-restart emulator via scripts/start_emulator.ps1 + reconnect + relaunch.
         emu_rc, emu_out = self._exec(self._build_emulator_restart_cmd(serial))
         if emu_rc != 0:
-            step1_note = err_step1 or f"adb_rc={adb_rc}"
+            step1_note = (
+                "forced_cold_restart"
+                if force_emulator_restart
+                else (err_step1 or f"adb_rc={adb_rc}")
+            )
             emu_note = f": {emu_out}" if emu_out else ""
             return RecoveryResult(
                 recovered=False,

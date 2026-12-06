@@ -540,3 +540,111 @@ def test_default_emulator_script_is_repo_anchored_and_headless_creationflags(
     _default_run_cmd(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", "exit 0"])
     expected_flags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
     assert captured_kwargs["creationflags"] == expected_flags
+
+
+def test_check_guest_health_flags_sustained_load_or_swap_and_ignores_boot_burst() -> None:
+    samples = [
+        # Fresh boot (65s uptime): high load_1m=32.6 must NOT trigger false restart!
+        "65.2 12.1\n---\n32.67 8.02 2.68 10/1000 999\n---\nMemAvailable: 1500000 kB\nSwapTotal: 2285944 kB\nSwapFree: 2177272 kB",
+        # 9.4h uptime with load_5m=28.05 (thrashing guest): UNHEALTHY!
+        "33840.0 900.0\n---\n28.75 28.05 21.24 10/1000 999\n---\nMemAvailable: 1359056 kB\nSwapTotal: 2285944 kB\nSwapFree: 1631556 kB",
+        # 4h uptime with 1.8 GB swap used: UNHEALTHY!
+        "14400.0 900.0\n---\n2.10 1.90 1.80 2/1000 999\n---\nMemAvailable: 900000 kB\nSwapTotal: 2285944 kB\nSwapFree: 400000 kB",
+    ]
+    idx = 0
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        nonlocal idx
+        out = samples[idx]
+        idx += 1
+        return _ok_proc(cmd, stdout=out)
+
+    sup = DeviceSupervisor(run_cmd=fake_run)
+    h_boot = sup.check_guest_health("emulator-5554")
+    assert h_boot.healthy is True
+    assert h_boot.uptime_s == 65.2
+
+    h_thrash = sup.check_guest_health("emulator-5554")
+    assert h_thrash.healthy is False
+    assert "load_5m=28.0" in h_thrash.reason or "load_5m=28.1" in h_thrash.reason
+
+    h_swap = sup.check_guest_health("emulator-5554")
+    assert h_swap.healthy is False
+    assert "swap_used=" in h_swap.reason
+
+
+def test_force_emulator_restart_skips_adb_quick_heal_and_cold_reboots() -> None:
+    clock = _FakeClock(100.0)
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        cmds.append(cmd)
+        return _ok_proc(cmd)
+
+    ctrl = _FakeController(connect_results=[True], start_app_results=[True])
+    sup = DeviceSupervisor(clock=clock, run_cmd=fake_run)
+    res = sup.attempt_recovery(ctrl, serial="emulator-5554", force_emulator_restart=True)
+
+    assert res.recovered is True
+    assert res.action == "emulator_cold_restart"
+    assert len(cmds) == 1
+    assert "-Restart" in cmds[0] and "-WaitForBoot" in cmds[0]
+    assert ctrl.start_app_intents == [DEFAULT_APP_INTENT]
+
+
+def test_runner_anr_storm_relaunches_app_at_3_and_cold_reboots_emulator_at_6(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cal = load_calibration()
+    catalog = load_catalog()
+    blank = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _AnrController(_FakeController):
+        def __init__(self) -> None:
+            super().__init__(screencap_plan=[blank.copy() for _ in range(10)])
+            self.stopped_pkgs: list[str] = []
+
+        def stop_app(self, package: str) -> bool:
+            self.stopped_pkgs.append(package)
+            return True
+
+    ctrl = _AnrController()
+    recovery_calls: list[bool] = []
+
+    class _MockSupervisor:
+        def attempt_recovery(
+            self,
+            c: Any,
+            *,
+            serial: str = "emulator-5554",
+            poll_delay_s: float | None = None,
+            force_emulator_restart: bool = False,
+        ) -> RecoveryResult:
+            del c, serial, poll_delay_s
+            recovery_calls.append(force_emulator_restart)
+            return RecoveryResult(False, "budget_exhausted", "test cap", 2)
+
+    monkeypatch.setattr(
+        runner_mod,
+        "_detect_android_anr_dismiss_point",
+        lambda frame, ocr_fn: (214, 885, "wait"),
+    )
+    runner = BotRunner(
+        recognizer=BoardRecognizer(cal=cal, templates=TemplateLibrary(), catalog=catalog),
+        catalog=catalog,
+        calibration=cal,
+        runs_dir=tmp_path,
+    )
+    rep = runner.run_live(
+        controller=ctrl,
+        poll_delay_s=0.0,
+        collect_rewards=False,
+        daily_revenue=False,
+        device_supervisor=_MockSupervisor(),
+    )
+    assert rep.stop_reason == "anr_loop_unrecoverable"
+    assert ctrl.stopped_pkgs == ["com.rapidfiregames.backpackbrawl"]
+    assert ctrl.start_app_intents == [DEFAULT_APP_INTENT, DEFAULT_APP_INTENT]
+    assert recovery_calls == [True]
+

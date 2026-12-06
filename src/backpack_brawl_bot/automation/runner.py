@@ -776,6 +776,40 @@ class BotRunner:
         last_unknown_act: str = ""
         same_unknown_act_streak = 0
         consecutive_screencap_fails = 0
+        consecutive_anr = 0
+
+        # Proactive pre-run guest health guard: cold-reboot a wedged/thrashing emulator
+        # BEFORE starting a match instead of discovering a 30-ANR storm 20 minutes later.
+        if (
+            poll_delay_s > 0
+            and supervisor is not None
+            and not isinstance(ctrl, DryRunController)
+            and hasattr(supervisor, "check_guest_health")
+        ):
+            pre_health = supervisor.check_guest_health(device_address)
+            if not pre_health.healthy:
+                feed.emit(
+                    "ALERT",
+                    f"Guest unhealthy before run ({pre_health.reason}, uptime={int(pre_health.uptime_s)}s); "
+                    "cold-restarting emulator proactively",
+                    level="warn",
+                )
+                pre_rec = supervisor.attempt_recovery(
+                    ctrl,
+                    serial=device_address,
+                    poll_delay_s=poll_delay_s,
+                    force_emulator_restart=True,
+                )
+                self._append_jsonl(
+                    log_path,
+                    {
+                        "event": "proactive_guest_health_recovery",
+                        "reason": pre_health.reason,
+                        "recovered": pre_rec.recovered,
+                        "action": pre_rec.action,
+                        "detail": pre_rec.detail,
+                    },
+                )
 
         try:
             while matches < max_matches and turns < max_turns and idle_polls < max_idle_polls:
@@ -849,23 +883,114 @@ class BotRunner:
                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                 anr_hit = _detect_android_anr_dismiss_point(frame, self._recognizer.ocr_fn)
                 if anr_hit is not None:
+                    consecutive_anr += 1
                     ax, ay, alabel = anr_hit
                     ctrl.click(ax, ay)
                     gestures += 1
                     self._append_jsonl(
                         log_path,
-                        {"event": "android_anr_dismissed", "button": alabel, "x": ax, "y": ay},
+                        {
+                            "event": "android_anr_dismissed",
+                            "button": alabel,
+                            "x": ax,
+                            "y": ay,
+                            "consecutive_anr": consecutive_anr,
+                        },
                     )
                     feed.emit(
                         "ALERT",
-                        f"Dismissed Android ANR modal via '{alabel}' ({ax},{ay})",
+                        f"Dismissed Android ANR modal #{consecutive_anr} via '{alabel}' ({ax},{ay})",
                         level="warn",
                     )
+                    # Stage 1 escalation (ANR #3): force-stop & relaunch Backpack Brawl to clear a hung Unity activity.
+                    if consecutive_anr == 3 and hasattr(ctrl, "stop_app") and hasattr(ctrl, "start_app"):
+                        ctrl.stop_app("com.rapidfiregames.backpackbrawl")
+                        if poll_delay_s > 0:
+                            time.sleep(1.5)
+                        ctrl.start_app(
+                            "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
+                        )
+                        self._append_jsonl(
+                            log_path,
+                            {"event": "android_anr_app_relaunch", "consecutive_anr": consecutive_anr},
+                        )
+                        feed.emit(
+                            "ALERT",
+                            "3 consecutive ANRs — force-stopped and relaunched Backpack Brawl",
+                            level="warn",
+                        )
+                        if poll_delay_s > 0:
+                            time.sleep(6.0)
+                        continue
+                    # Stage 2 escalation (ANR #6+): Android guest OS itself is thrashing/wedged — cold-reboot emulator!
+                    if consecutive_anr >= 6:
+                        if supervisor is not None:
+                            try:
+                                rec_res = supervisor.attempt_recovery(
+                                    ctrl,
+                                    serial=device_address,
+                                    poll_delay_s=(
+                                        None if configured_supervisor is not None else poll_delay_s
+                                    ),
+                                    force_emulator_restart=True,
+                                )
+                            except TypeError:
+                                rec_res = supervisor.attempt_recovery(
+                                    ctrl,
+                                    serial=device_address,
+                                    poll_delay_s=(
+                                        None if configured_supervisor is not None else poll_delay_s
+                                    ),
+                                )
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "anr_storm_device_recovery",
+                                    "consecutive_anr": consecutive_anr,
+                                    "recovered": rec_res.recovered,
+                                    "action": rec_res.action,
+                                    "detail": rec_res.detail,
+                                    "attempts_in_window": rec_res.attempts_in_window,
+                                },
+                            )
+                            if rec_res.recovered:
+                                consecutive_anr = 0
+                                idle_polls = 0
+                                round_start_ts = time.monotonic()
+                                feed.emit(
+                                    "ALERT",
+                                    f"Recovered from ANR storm via {rec_res.action}: {rec_res.detail}",
+                                    level="warn",
+                                )
+                                continue
+                            stop_reason = "anr_loop_unrecoverable"
+                            feed.emit(
+                                "ALERT",
+                                f"Stopped: {consecutive_anr} consecutive ANRs "
+                                f"(recovery {rec_res.action}: {rec_res.detail})",
+                                level="error",
+                            )
+                            break
+                        stop_reason = "anr_loop_unrecoverable"
+                        feed.emit(
+                            "ALERT",
+                            f"Stopped: {consecutive_anr} consecutive ANRs with no supervisor available",
+                            level="error",
+                        )
+                        break
                     if poll_delay_s > 0:
                         time.sleep(0.8)
                     continue
                 cal = self._calibration.scale_to(fh, fw)
                 screen, conf = self._recognizer.classify_screen(frame)
+                if screen in (
+                    ScreenState.HOME,
+                    ScreenState.SHOP,
+                    ScreenState.BATTLE,
+                    ScreenState.POST_BATTLE,
+                    ScreenState.MATCH_END,
+                ):
+                    consecutive_anr = 0
                 if screen.value != last_emitted_screen:
                     last_emitted_screen = screen.value
                     feed.emit(
