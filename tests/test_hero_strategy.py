@@ -37,11 +37,12 @@ def test_hero_profiles_cover_all_18_heroes_from_wikigg_and_unlocked() -> None:
     raw = json.loads(_WIKIGG_HEROES_PATH.read_text(encoding="utf-8"))
     wikigg_hero_ids = {normalize_hero_id(k) for k in raw["heroes"]}
 
-    # All 17 wiki.gg heroes plus Skara (unlocked_heroes.json) => 18 playable heroes.
+    # All 17 wiki.gg heroes plus Skara & Maximus (official_encyclopedia.json) => 19 playable heroes.
     assert len(wikigg_hero_ids) == 17
     assert wikigg_hero_ids.issubset(set(HERO_PROFILES.keys()))
     assert "skara" in HERO_PROFILES
-    assert len(HERO_PROFILES) == 18
+    assert "maximus" in HERO_PROFILES
+    assert len(HERO_PROFILES) == 19
 
     for hid, prof in HERO_PROFILES.items():
         assert isinstance(prof, HeroProfile)

@@ -35,6 +35,7 @@ from backpack_brawl_bot.automation.board_geometry import (
     _sell_drop_xy,
     _shop_center,
     _storage_center,
+    _verified_occupied_cells,
 )
 from backpack_brawl_bot.automation.controller import DeviceController
 from backpack_brawl_bot.automation.shop_ops import ShopOpsMixin
@@ -1046,6 +1047,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 drop_unknown_cnt = 0
                 drop_unlisted_cnt = 0
                 drop_capped_cnt = 0
+                unknown_samples: list[list[str]] = []
                 board_ids_ctx: list[str] = (
                     [ti.item_id for ti in self._tracker.placed_items]
                     if self._tracker is not None
@@ -1153,6 +1155,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         t_low = t_name.lower()
                         if t_low in ("", "unknown"):
                             drop_unknown_cnt += 1
+                            if len(unknown_samples) < 2:
+                                unknown_samples.append(list(tip.raw_texts[:4]))
                             continue
                         _ui_noise = (
                             "inventory",
@@ -1465,10 +1469,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
 
                 total_silent_drops = drop_unknown_cnt + drop_unlisted_cnt + drop_capped_cnt
                 if self._settle_delay_s > 0 and total_silent_drops >= 2 and not planned_scored_offers:
+                    sample_note = f" sample={unknown_samples}" if unknown_samples else ""
                     self._think(
                         "THINK",
                         f"Shop scan dropped {total_silent_drops}/{len(current_state.shop_offers)} slots "
-                        f"(unknown={drop_unknown_cnt}, unlisted={drop_unlisted_cnt}, capped={drop_capped_cnt})",
+                        f"(unknown={drop_unknown_cnt}, unlisted={drop_unlisted_cnt}, capped={drop_capped_cnt}){sample_note}",
                         level="warn",
                     )
                 ranked_buy_offers = self._shop_planner.rank_buy_candidates(
@@ -1498,6 +1503,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     )
 
                     fit_targets: list[tuple[tuple[int, int], Rotation]] | None = None
+                    fit_target_cells: list[tuple[Coord, ...]] = []
                     p_cells: set[Coord] = set()
                     if not is_bag_offer:
                         partner_ids: set[str] = set(_RONAN_CRAFT_PARTNERS.get(resolved_id, ()))
@@ -1507,16 +1513,27 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 if ti.item_id in partner_ids:
                                     p_cells.update(ti.occupied_cells(self._catalog))
                         if place_item is not None:
-                            fit_targets = self._find_fitting_targets_for_item(
+                            verified_occ = _verified_occupied_cells(
+                                occupied,
+                                current_state.grid.placed_items,
+                                self._catalog,
+                                current_state.grid.unlocked_mask,
+                            )
+                            empty_cells = _find_empty_unlocked_cells(
+                                current_state.grid.unlocked_mask, verified_occ
+                            )
+                            fit_plans = self._find_fitting_target_plans_for_item(
                                 cal,
                                 current_state.grid.unlocked_mask,
                                 empty_cells,
                                 place_item,
                                 partner_cells=p_cells or None,
                                 placed_items=current_state.grid.placed_items,
-                                occupied_cells=occupied,
+                                occupied_cells=verified_occ,
                                 bag_bonuses=current_state.grid.bag_bonuses,
                             )
+                            fit_targets = [(xy, rot) for xy, rot, _ in fit_plans]
+                            fit_target_cells = [cells for _, _, cells in fit_plans]
                             # If a high-value item cannot fit in current pockets, check if moving an
                             # empty bag via Storage -> Backpack Layer toggle opens space for it!
                             if (
@@ -1529,7 +1546,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             ):
                                 reconfig_mv = plan_bag_reconfiguration(
                                     current_state.grid.unlocked_mask,
-                                    occupied,
+                                    verified_occ,
                                     target_shape=place_item.cells,
                                 )
                                 if reconfig_mv is not None:
@@ -1538,13 +1555,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     )
                                     if ok_rc:
                                         if hasattr(self._recognizer, "detect_occupied_cells"):
-                                            occupied = self._recognizer.detect_occupied_cells(
-                                                last_frame, current_state.grid.unlocked_mask
+                                            occupied = _verified_occupied_cells(
+                                                self._recognizer.detect_occupied_cells(
+                                                    last_frame, current_state.grid.unlocked_mask
+                                                ),
+                                                current_state.grid.placed_items,
+                                                self._catalog,
+                                                current_state.grid.unlocked_mask,
                                             )
                                         empty_cells = _find_empty_unlocked_cells(
                                             current_state.grid.unlocked_mask, occupied
                                         )
-                                        fit_targets = self._find_fitting_targets_for_item(
+                                        fit_plans = self._find_fitting_target_plans_for_item(
                                             cal,
                                             current_state.grid.unlocked_mask,
                                             empty_cells,
@@ -1554,6 +1576,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                             occupied_cells=occupied,
                                             bag_bonuses=current_state.grid.bag_bonuses,
                                         )
+                                        fit_targets = [(xy, rot) for xy, rot, _ in fit_plans]
+                                        fit_target_cells = [cells for _, _, cells in fit_plans]
                             # On live runs, when scattered empty cells exist (e.g. 12 empty cells, 0 2x2
                             # pockets), run OR-Tools CP-SAT minimum-move repacker to carve the exact pocket!
                             if (
@@ -1587,13 +1611,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     self._think("REPACK", f"Opened {item_w}x{item_h} pocket for {label}", level="ok")
                                     repacks_this_turn += 1
                                     if hasattr(self._recognizer, "detect_occupied_cells"):
-                                        occupied = self._recognizer.detect_occupied_cells(
-                                            last_frame, current_state.grid.unlocked_mask
+                                        occupied = _verified_occupied_cells(
+                                            self._recognizer.detect_occupied_cells(
+                                                last_frame, current_state.grid.unlocked_mask
+                                            ),
+                                            current_state.grid.placed_items,
+                                            self._catalog,
+                                            current_state.grid.unlocked_mask,
                                         )
                                     empty_cells = _find_empty_unlocked_cells(
                                         current_state.grid.unlocked_mask, occupied
                                     )
-                                    fit_targets = self._find_fitting_targets_for_item(
+                                    fit_plans = self._find_fitting_target_plans_for_item(
                                         cal,
                                         current_state.grid.unlocked_mask,
                                         empty_cells,
@@ -1603,9 +1632,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         occupied_cells=occupied,
                                         bag_bonuses=current_state.grid.bag_bonuses,
                                     )
+                                    fit_targets = [(xy, rot) for xy, rot, _ in fit_plans]
+                                    fit_target_cells = [cells for _, _, cells in fit_plans]
                                     if not fit_targets and rp_xy is not None:
                                         rp_deg: Rotation = ((rp_rot * 90) % 360)  # type: ignore[assignment]
                                         fit_targets = [(rp_xy, rp_deg)]
+                                        fit_target_cells = []
 
                     # Live sell-weak-item when item cannot fit (or board is full) and a high-value upgrade is offered.
                     sell_weak_cap = 6 if gold >= 30 else (4 if gold >= 20 else (3 if gold >= 10 else 2))
@@ -1765,9 +1797,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     current_state.grid.unlocked_mask, occupied
                                 )
                                 if place_item is not None:
-                                    fit_targets = self._find_fitting_targets_for_item(
-                                        cal, current_state.grid.unlocked_mask, empty_cells, place_item
+                                    fit_plans = self._find_fitting_target_plans_for_item(
+                                        cal,
+                                        current_state.grid.unlocked_mask,
+                                        empty_cells,
+                                        place_item,
+                                        partner_cells=p_cells or None,
+                                        placed_items=current_state.grid.placed_items,
+                                        occupied_cells=occupied,
+                                        bag_bonuses=current_state.grid.bag_bonuses,
                                     )
+                                    fit_targets = [(xy, rot) for xy, rot, _ in fit_plans]
+                                    fit_target_cells = [cells for _, _, cells in fit_plans]
                                     if (
                                         not fit_targets
                                         and self._settle_delay_s > 0
@@ -1803,13 +1844,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                             )
                                             repacks_this_turn += 1
                                             if hasattr(self._recognizer, "detect_occupied_cells"):
-                                                occupied = self._recognizer.detect_occupied_cells(
-                                                    last_frame, current_state.grid.unlocked_mask
+                                                occupied = _verified_occupied_cells(
+                                                    self._recognizer.detect_occupied_cells(
+                                                        last_frame, current_state.grid.unlocked_mask
+                                                    ),
+                                                    current_state.grid.placed_items,
+                                                    self._catalog,
+                                                    current_state.grid.unlocked_mask,
                                                 )
                                             empty_cells = _find_empty_unlocked_cells(
                                                 current_state.grid.unlocked_mask, occupied
                                             )
-                                            fit_targets = self._find_fitting_targets_for_item(
+                                            fit_plans = self._find_fitting_target_plans_for_item(
                                                 cal,
                                                 current_state.grid.unlocked_mask,
                                                 empty_cells,
@@ -1819,9 +1865,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                                 occupied_cells=occupied,
                                                 bag_bonuses=current_state.grid.bag_bonuses,
                                             )
+                                            fit_targets = [(xy, rot) for xy, rot, _ in fit_plans]
+                                            fit_target_cells = [cells for _, _, cells in fit_plans]
                                             if not fit_targets and rp_xy is not None:
                                                 rp_deg: Rotation = ((rp_rot * 90) % 360)  # type: ignore[assignment]
                                                 fit_targets = [(rp_xy, rp_deg)]
+                                                fit_target_cells = []
 
                     landed_origin: Coord | None = None
                     if is_bag_offer:
@@ -1941,14 +1990,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             partner_cells=p_cells or None,
                             item_def=place_item,
                             before_gold=gold,
+                            target_cells_list=fit_target_cells or None,
+                            placed_items=current_state.grid.placed_items,
                         )
-                        # Immediate displacement recovery (Nick rule #15/#16): if placing the bought item
-                        # knocked existing board items out into Storage, re-insert them right away!
+                        # Immediate displacement recovery (Nick rule #15/#16): whether ok is True or False,
+                        # if placing the bought item knocked existing board items out into Storage (or displaced
+                        # any occupied cell), re-insert immediately!
                         if (
-                            ok
-                            and self._settle_delay_s > 0
+                            self._settle_delay_s > 0
                             and after_frame is not None
-                            and len(_find_storage_item_blobs(after_frame, cal)) > pre_place_st_cnt
+                            and (
+                                len(_find_storage_item_blobs(after_frame, cal)) > pre_place_st_cnt
+                                or getattr(self, "_last_placement_knocked_out", False)
+                            )
                             and time.monotonic() < turn_deadline - 6.0 * lat_scale
                         ):
                             self._think(
@@ -1956,7 +2010,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 f"Placing {label} displaced board item(s) into Storage — re-inserting immediately",
                                 level="warn",
                             )
-                            disp_dl = min(turn_deadline - 4.0 * lat_scale, time.monotonic() + 8.0 * lat_scale)
+                            disp_dl = min(turn_deadline - 4.0 * lat_scale, time.monotonic() + 10.0 * lat_scale)
                             after_frame, current_state = self._rescue_storage_sweep(
                                 after_frame, current_state, cal, dy_off, executed_ops, deadline_ts=disp_dl
                             )
@@ -2317,6 +2371,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     tried_slots.clear()
                     bought_slots.clear()
                     slot_tooltips.clear()
+                elif self._settle_delay_s > 0 and refreshed.screen != ScreenState.SHOP:
+                    # Screen left SHOP (e.g. Android ANR modal or app crash); exit shop loop
+                    # immediately so runner.py can dismiss the modal or recover cleanly.
+                    break
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.
         solve_grid = current_state.grid
@@ -2448,7 +2506,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             applied_any = False
             aborted_repack = False
             for op in live_moves:
-                live_occ_before: set[Coord] | None = (
+                raw_live_occ_before: set[Coord] | None = (
                     self._recognizer.detect_occupied_cells(
                         last_frame, current_state.grid.unlocked_mask
                     )
@@ -2457,12 +2515,24 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     and hasattr(self._recognizer, "detect_occupied_cells")
                     else None
                 )
-                pre_occ = len(live_occ_before) if live_occ_before is not None else None
+                live_occ_before: set[Coord] | None = (
+                    _verified_occupied_cells(
+                        raw_live_occ_before,
+                        current_state.grid.placed_items,
+                        self._catalog,
+                        current_state.grid.unlocked_mask,
+                    )
+                    if raw_live_occ_before is not None
+                    else None
+                )
+                pre_occ = len(raw_live_occ_before) if raw_live_occ_before is not None else None
                 src_rot: Rotation = (
                     src_rot_by_cell.get((op.item_id, op.src_cell), 0)
                     if op.src_cell is not None
                     else 0
                 )
+                src_fp: set[Coord] = set()
+                dst_fp: set[Coord] = set()
                 # Visual collision guard on live frames: never drag onto visually occupied or locked cells.
                 if (
                     initial_frame is not None
@@ -2516,14 +2586,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         time.sleep(0.32)
                     post_mv = self._controller.screencap()
                     last_frame = post_mv
-                    if pre_occ is not None and hasattr(self._recognizer, "detect_occupied_cells"):
-                        post_occ = len(
-                            self._recognizer.detect_occupied_cells(
-                                post_mv, current_state.grid.unlocked_mask
-                            )
+                    if (
+                        pre_occ is not None
+                        and raw_live_occ_before is not None
+                        and hasattr(self._recognizer, "detect_occupied_cells")
+                    ):
+                        post_occ_set = self._recognizer.detect_occupied_cells(
+                            post_mv, current_state.grid.unlocked_mask
                         )
-                        # Guard: abort repacking immediately if any move displaced items off-board.
-                        if post_occ < pre_occ:
+                        post_occ = len(post_occ_set)
+                        unintended_displaced = (raw_live_occ_before - src_fp) - post_occ_set
+                        dst_landed = (not dst_fp) or bool(post_occ_set & dst_fp)
+                        # Guard: abort repacking immediately if move missed target or knocked out any bystander.
+                        if post_occ < pre_occ or len(unintended_displaced) >= 1 or not dst_landed:
                             aborted_repack = True
                             break
             if self._tracker is not None and applied_any and not aborted_repack:

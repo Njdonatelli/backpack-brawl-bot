@@ -108,7 +108,7 @@ def unique_rotations(
     stars: tuple[StarOffset, ...],
 ) -> list[Rotation]:
     """Return the distinct rotations (subset of [0, 90, 180, 270]) for an item."""
-    return list(_unique_rotations_cached(cells, stars))
+    return list(_unique_rotations_cached(tuple(cells), tuple(stars)))
 
 
 class ItemDef(BaseModel):

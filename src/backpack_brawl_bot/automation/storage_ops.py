@@ -10,14 +10,15 @@ from backpack_brawl_bot.automation.board_geometry import (
     _bag_min_dims,
     _board_candidate_targets,
     _button_center,
-    _cell_center,
+    _cells_bbox_center,
     _diff_newly_unlocked,
     _drag_offset_y,
-    _exact_pocket_targets,
+    _exact_pocket_plans,
     _find_empty_unlocked_cells,
     _has_contiguous_pocket,
     _rotate_tap_xy,
     _sell_drop_xy,
+    _verified_occupied_cells,
 )
 from backpack_brawl_bot.automation.storage_vision import (
     _find_storage_item_blobs,
@@ -119,16 +120,24 @@ class StorageOpsMixin:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
                 break
             if hasattr(self._recognizer, "detect_occupied_cells"):
-                occ_now = self._recognizer.detect_occupied_cells(
+                raw_occ_now = self._recognizer.detect_occupied_cells(
                     last_frame, current_state.grid.unlocked_mask
                 )
+                occ_now = _verified_occupied_cells(
+                    raw_occ_now,
+                    current_state.grid.placed_items,
+                    getattr(self, "_catalog", None),
+                    current_state.grid.unlocked_mask,
+                )
             else:
+                raw_occ_now = set()
                 occ_now = set()
             empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
             if not empty_now:
                 break
 
             blobs = _find_storage_item_blobs(last_frame, cal)
+            before_st_cnt = len(blobs)
             item_blobs = [
                 b
                 for b in blobs
@@ -175,29 +184,29 @@ class StorageOpsMixin:
             est_h = int(blob.get("est_height_cells", 1))
             is_square_1x1 = est_w == 1 and est_h == 1
 
-            before_occ = len(occ_now)
+            before_occ = len(raw_occ_now)
             placed_this = False
             # When Storage holds >=3 blobs, cap per-blob attempts to 2 (preferring distinct orientations
             # for non-square items) so one overlapping/rotated blob can never burn the whole rescue budget.
             per_blob_limit = 2 if len(item_blobs) >= 3 else 3
-            exact_targets = (
-                _exact_pocket_targets(cal, empty_now, est_w, est_h, limit=per_blob_limit)
+            exact_plans = (
+                _exact_pocket_plans(cal, empty_now, est_w, est_h, limit=per_blob_limit)
                 if not is_square_1x1
                 else []
             )
-            # Every multi-cell Storage item (>= 2 cells) gets exact pocket centers (upright + 90° rotated)
-            # first so 1x3 swords / 2x2 shields land cleanly on the right orientation; fall back to generic targets.
-            trial_targets: list[tuple[tuple[int, int], int, int]] = []
-            if exact_targets:
-                if per_blob_limit == 2 and est_w != est_h and len(exact_targets) >= 2:
-                    all_exact = _exact_pocket_targets(cal, empty_now, est_w, est_h, limit=4)
+            # Every multi-cell Storage item (>= 2 cells) gets exact pocket centers + target cells
+            # (upright + 90° rotated) first so 1x3 swords / 2x2 shields land cleanly on the right orientation.
+            trial_targets: list[tuple[tuple[int, int], int, int, tuple[Coord, ...] | None]] = []
+            if exact_plans:
+                if per_blob_limit == 2 and est_w != est_h and len(exact_plans) >= 2:
+                    all_exact = _exact_pocket_plans(cal, empty_now, est_w, est_h, limit=4)
                     alt_ori = next((t for t in all_exact[1:] if t[1] != all_exact[0][1]), None)
-                    chosen_exact = [all_exact[0], alt_ori] if alt_ori is not None else exact_targets[:2]
+                    chosen_exact = [all_exact[0], alt_ori] if alt_ori is not None else exact_plans[:2]
                 else:
-                    chosen_exact = exact_targets[:per_blob_limit]
-                for xy, rot_steps, row_span in chosen_exact:
+                    chosen_exact = exact_plans[:per_blob_limit]
+                for xy, rot_steps, row_span, rect_cells in chosen_exact:
                     trial_targets.append(
-                        (xy, rot_steps, _drag_offset_y(cal, row_span) if dy_off > 0 else 0)
+                        (xy, rot_steps, _drag_offset_y(cal, row_span) if dy_off > 0 else 0, rect_cells)
                     )
             else:
                 cands = _board_candidate_targets(
@@ -211,21 +220,21 @@ class StorageOpsMixin:
                     break
                 if is_square_1x1:
                     for xy in cands[:2]:
-                        trial_targets.append((xy, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0))
+                        trial_targets.append((xy, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0, None))
                 else:
                     trial_targets.append(
-                        (cands[0], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0)
+                        (cands[0], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0, None)
                     )
                     if est_w != est_h:
                         trial_targets.append(
-                            (cands[0], 1, _drag_offset_y(cal, est_w) if dy_off > 0 else 0)
+                            (cands[0], 1, _drag_offset_y(cal, est_w) if dy_off > 0 else 0, None)
                         )
                     elif len(cands) >= 2:
                         trial_targets.append(
-                            (cands[1], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0)
+                            (cands[1], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0, None)
                         )
 
-            for (dx, dy), rot_steps, eff_dy in trial_targets:
+            for (dx, dy), rot_steps, eff_dy, target_cells in trial_targets:
                 if attempts >= max_attempts or (
                     deadline_ts is not None and time.monotonic() >= deadline_ts
                 ):
@@ -251,27 +260,44 @@ class StorageOpsMixin:
                     executed_ops.append({"kind": "rescue_storage", "slot_index": attempts - 1})
 
                 if self._settle_delay_s > 0:
-                    time.sleep(0.20)
+                    time.sleep(0.30)
                 after_frame = self._controller.screencap()
                 if hasattr(self._recognizer, "detect_occupied_cells"):
-                    after_occ = len(
-                        self._recognizer.detect_occupied_cells(
-                            after_frame, current_state.grid.unlocked_mask
+                    after_occ_set = self._recognizer.detect_occupied_cells(
+                        after_frame, current_state.grid.unlocked_mask
+                    )
+                    after_occ = len(after_occ_set)
+                    displaced_board = raw_occ_now - after_occ_set
+                    after_st_cnt = (
+                        len(_find_storage_item_blobs(after_frame, cal))
+                        if self._settle_delay_s > 0 and after_frame is not None
+                        else 0
+                    )
+                    knocked_out = after_occ < before_occ or (
+                        self._settle_delay_s > 0
+                        and (
+                            len(displaced_board) >= 1
+                            or (before_st_cnt >= 1 and after_st_cnt > before_st_cnt)
                         )
                     )
-                    if after_occ < before_occ:
-                        # Guard: an undetected Storage bag unseated board items. Pull it back to
-                        # Storage (or locked stone), skip this blob, and continue rescuing others.
+                    if knocked_out:
+                        # Guard: misplaced Storage drop (wrong orientation or undetected bag)
+                        # knocked existing board item(s) out. Revert it from (dx, dy) to Storage and skip.
                         self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
                         executed_ops.append({"kind": "revert_storage_bag", "slot_index": attempts - 1})
                         if self._settle_delay_s > 0:
-                            time.sleep(0.22)
+                            time.sleep(0.28)
                         last_frame = self._controller.screencap()
                         skipped_items.append((sx, sy))
                         placed_this = True  # Handled; advance to next distinct blob.
                         break
                     last_frame = after_frame
-                    if after_occ > before_occ:
+                    target_ok = (
+                        target_cells is None
+                        or bool(after_occ_set & set(target_cells))
+                        or (after_occ > before_occ and not displaced_board)
+                    )
+                    if after_occ > before_occ and not displaced_board and target_ok:
                         moved += 1
                         placed_this = True
                         break
@@ -359,9 +385,10 @@ class StorageOpsMixin:
                 for seat_rot in seat_rots:
                     seat_span_h = tw if (seat_rot != tgt_rot and tgt_h == th) else tgt_h
                     ty = min(fh - 110, ty_raw + (_drag_offset_y(cal, seat_span_h) if dy_off > 0 else 0))
-                    occ_pre_seat = len(
-                        self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                    occ_pre_seat_set = self._recognizer.detect_occupied_cells(
+                        last_frame, current_state.grid.unlocked_mask
                     )
+                    occ_pre_seat = len(occ_pre_seat_set)
                     if seat_rot > 0 and hasattr(self._controller, "drag_and_rotate"):
                         self._controller.drag_and_rotate(
                             sx_r,
@@ -382,17 +409,19 @@ class StorageOpsMixin:
                             "rot": seat_rot,
                         }
                     )
-                    time.sleep(0.22)
+                    time.sleep(0.28)
                     last_frame = self._controller.screencap()
-                    occ_post_seat = len(
-                        self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                    occ_post_seat_set = self._recognizer.detect_occupied_cells(
+                        last_frame, current_state.grid.unlocked_mask
                     )
-                    if occ_post_seat < occ_pre_seat:
+                    occ_post_seat = len(occ_post_seat_set)
+                    seat_displaced_cells = occ_pre_seat_set - occ_post_seat_set
+                    if occ_post_seat < occ_pre_seat or len(seat_displaced_cells) >= 1:
                         # Guard: seating unseated existing board items (e.g. bag or mis-sized blob) —
-                        # pull it back to Storage and abort Phase 2b immediately so no cascade dump occurs!
-                        self._controller.drag(tx, ty, int(fw * 0.50), y_bot, duration_ms=260)
+                        # pull it back from actual item center (tx, ty_raw) (NOT drag-offset ty!) to Storage!
+                        self._controller.drag(tx, ty_raw, int(fw * 0.50), y_bot, duration_ms=260)
                         executed_ops.append({"kind": "revert_cpsat_seat", "dims": (tw, th)})
-                        time.sleep(0.22)
+                        time.sleep(0.28)
                         last_frame = self._controller.screencap()
                         seat_displaced = True
                         break
@@ -438,8 +467,14 @@ class StorageOpsMixin:
 
         fh = int(last_frame.shape[0])
         tap_x, tap_y = _rotate_tap_xy(cal)
-        occ_now = self._recognizer.detect_occupied_cells(
+        raw_occ_now = self._recognizer.detect_occupied_cells(
             last_frame, current_state.grid.unlocked_mask
+        )
+        occ_now = _verified_occupied_cells(
+            raw_occ_now,
+            current_state.grid.placed_items,
+            getattr(self, "_catalog", None),
+            current_state.grid.unlocked_mask,
         )
         board_objs = obb_det.detect_board_objects(
             last_frame,
@@ -462,14 +497,13 @@ class StorageOpsMixin:
         for mv in plan.moves:
             if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.0:
                 return False, last_frame, None, 0, target_h
-            dst_pts = [_cell_center(cal, c) for c in mv.dst_cells]
-            dst_x = round(sum(p[0] for p in dst_pts) / len(dst_pts))
-            dst_y_raw = round(sum(p[1] for p in dst_pts) / len(dst_pts))
+            dst_x, dst_y_raw = _cells_bbox_center(cal, mv.dst_cells)
             dst_h = max(c.row for c in mv.dst_cells) - min(c.row for c in mv.dst_cells) + 1
             dst_y = min(fh - 110, dst_y_raw + (_drag_offset_y(cal, dst_h) if dy_off > 0 else 0))
-            occ_before_mv = len(
-                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+            occ_before_set = self._recognizer.detect_occupied_cells(
+                last_frame, current_state.grid.unlocked_mask
             )
+            occ_before_mv = len(occ_before_set)
             if mv.rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                 self._controller.drag_and_rotate(
                     mv.src_cx,
@@ -486,12 +520,15 @@ class StorageOpsMixin:
             executed_ops.append(
                 {"kind": "cpsat_live_repack_slide", "obj": mv.obj_id, "rot": mv.rotation_steps}
             )
-            time.sleep(0.22)
+            time.sleep(0.28)
             last_frame = self._controller.screencap()
-            occ_after_mv = len(
-                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+            occ_after_set = self._recognizer.detect_occupied_cells(
+                last_frame, current_state.grid.unlocked_mask
             )
-            if occ_after_mv < occ_before_mv:
+            occ_after_mv = len(occ_after_set)
+            unintended_displaced = (occ_before_set - set(mv.src_cells)) - occ_after_set
+            dst_landed = bool(occ_after_set & set(mv.dst_cells))
+            if occ_after_mv < occ_before_mv or len(unintended_displaced) >= 1 or not dst_landed:
                 return False, last_frame, None, 0, target_h
             # Sync PersistentBoardTracker coordinates for the slid item so next-turn reconciliation
             # never deletes carry weapons/shields/bananas whose origin moved during CP-SAT repacking!
@@ -512,9 +549,7 @@ class StorageOpsMixin:
                         ti.rotation = ((ti.rotation + mv.rotation_steps * 90) % 360)  # type: ignore[assignment]
                         break
 
-        tgt_pts = [_cell_center(cal, c) for c in plan.target_cells]
-        tx = round(sum(p[0] for p in tgt_pts) / len(tgt_pts))
-        ty_raw = round(sum(p[1] for p in tgt_pts) / len(tgt_pts))
+        tx, ty_raw = _cells_bbox_center(cal, plan.target_cells)
         tgt_h = max(c.row for c in plan.target_cells) - min(c.row for c in plan.target_cells) + 1
         return True, last_frame, (tx, ty_raw), plan.target_rotation_steps, tgt_h
 

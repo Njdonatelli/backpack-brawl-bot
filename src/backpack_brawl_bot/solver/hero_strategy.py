@@ -38,6 +38,7 @@ _DATA_DIR = Path(__file__).resolve().parents[3] / "data"
 _WIKIGG_HEROES_PATH = _DATA_DIR / "wikigg_heroes.json"
 _UNLOCKED_HEROES_PATH = _DATA_DIR / "unlocked_heroes.json"
 _WIKI_GUIDES_PATH = _DATA_DIR / "wiki_guides.json"
+_OFFICIAL_ENCYCLOPEDIA_PATH = _DATA_DIR / "official_encyclopedia.json"
 
 _DEFAULT_BAG_KEYWORDS: tuple[str, ...] = (
     "bag",
@@ -210,6 +211,8 @@ _FOCUS_BOON_KEYWORDS: dict[str, dict[str, float]] = {
     "fungus": {"fungus": 6.0, "mushroom": 5.5, "pet": 5.0, "poison": 4.5, "regen": 4.5},
     "bargains": {"gold": 5.0, "sale": 5.0, "charm": 5.0, "haste": 4.5, "burn": 4.0},
     "pit_fighter": {"empower": 5.5, "melee": 5.0, "weapon": 5.0, "bleed": 4.5, "crit": 4.5, "armor": 4.0},
+    "templar": {"armor": 5.5, "light": 5.5, "blind": 5.0, "burn": 4.5, "crit": 4.5, "resist": 4.5},
+    "light": {"light": 5.5, "seal": 5.0, "armor": 5.0, "blind": 4.5, "burn": 4.5},
 }
 
 # Supplementary focus tags for heroes missing from `wiki_guides.json` or needing extra mechanical tags.
@@ -221,6 +224,7 @@ _EXTRA_HERO_FOCUS: dict[str, tuple[str, ...]] = {
     "mycella": ("fungus", "pets", "plants", "poison", "regeneration"),
     "zahir": ("bargains", "regeneration", "haste", "burn", "poison", "chill"),
     "skara": ("pit_fighter", "empower", "bleed", "crit", "armor"),
+    "maximus": ("templar", "light", "armor", "blind", "burn", "crit"),
 }
 
 # Explicit Enoch constants & tier lists (single source of truth; re-exported by `enoch_strategy.py`).
@@ -708,15 +712,25 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
                 if hid:
                     unlocked_by_id[hid] = entry
 
+    official_raw = _load_json_safe(_OFFICIAL_ENCYCLOPEDIA_PATH)
+    official_heroes: dict[str, Any] = (
+        official_raw.get("heroes", {}) if isinstance(official_raw, dict) else {}
+    )
+    official_items: dict[str, Any] = (
+        official_raw.get("items", {}) if isinstance(official_raw, dict) else {}
+    )
+
     all_hero_ids: list[str] = sorted(
         {normalize_hero_id(k) for k in wikigg_heroes}
+        | {normalize_hero_id(k) for k in official_heroes}
         | set(unlocked_by_id)
-        | {"ronan", "enoch", "skara"}
+        | {"ronan", "enoch", "skara", "maximus"}
     )
 
     profiles: dict[str, HeroProfile] = {}
     for hid in all_hero_ids:
         w_row = wikigg_heroes.get(hid, {}) if isinstance(wikigg_heroes.get(hid), dict) else {}
+        o_row = official_heroes.get(hid, {}) if isinstance(official_heroes.get(hid), dict) else {}
         u_row = unlocked_by_id.get(hid, {})
         g_row = (
             guide_playstyles.get(hid, {})
@@ -726,6 +740,7 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
 
         display_name = str(
             w_row.get("name")
+            or o_row.get("name")
             or u_row.get("name")
             or hid.replace("_", " ").title()
         ).strip()
@@ -737,7 +752,10 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
         except (TypeError, ValueError):
             start_val = 0
 
-        archetype = str(g_row.get("archetype") or "balanced").strip().lower()
+        archetype = str(
+            g_row.get("archetype")
+            or ("tank" if hid == "maximus" else "balanced")
+        ).strip().lower()
         focus_list: list[str] = []
         for f in g_row.get("focus") or ():
             ft = normalize_hero_id(str(f))
@@ -754,6 +772,14 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
         u_stats = u_row.get("stats") if isinstance(u_row.get("stats"), dict) else {}
         stamina_regen = _parse_stamina_regen(u_stats.get("stamina_regen"), default=1.05)
         sig_items = _extract_signature_items(w_row)
+        if not sig_items and o_row:
+            off_sig: list[str] = []
+            for iid in list(o_row.get("unique_items") or []) + list(o_row.get("craftable_items") or [])[:10]:
+                it_rec = official_items.get(iid)
+                nm = str(it_rec.get("name") or iid.replace("_", " ")).strip().lower() if isinstance(it_rec, dict) else str(iid).replace("_", " ").lower()
+                if nm and nm not in off_sig:
+                    off_sig.append(nm)
+            sig_items = tuple(off_sig)
 
         if hid == "ronan":
             profiles[hid] = HeroProfile(

@@ -1150,8 +1150,45 @@ _OCR_JUNK_UNLOCKED_SLUGS: frozenset[str] = frozenset(
         "dorf",
         "harkon",
         "hob_gang",
+        "maximus",
     }
 )
+
+
+def _official_entry_to_wiki_item(item_id: str, rec: dict[str, Any]) -> WikiItem:
+    """Adapt an `official_encyclopedia.json` item dict into a `WikiItem` for canonical building."""
+    from backpack_brawl_bot.models.wikigg_loader import WikiAbility
+
+    abilities = tuple(
+        WikiAbility(
+            trigger=(str(a.get("trigger") or "").strip() or None),
+            effects=tuple(str(e).strip() for e in (a.get("effects") or []) if str(e).strip()),
+        )
+        for a in (rec.get("abilities") or [])
+        if isinstance(a, dict)
+    )
+    cells = tuple((int(r), int(c)) for r, c in (rec.get("cells") or []))
+    stars = tuple((int(r), int(c)) for r, c in (rec.get("stars") or []))
+    return WikiItem(
+        id=item_id,
+        name=str(rec.get("name") or item_id.replace("_", " ").title()),
+        page_title=str(rec.get("name") or ""),
+        hero=str(rec.get("hero") or "Shared"),
+        rarity=str(rec.get("rarity") or "Common"),
+        types=tuple(str(t) for t in (rec.get("types") or []) if t),
+        cost=int(rec.get("cost") or 0),
+        purchasable=int(rec.get("cost") or 0) > 0,
+        damage_min=rec.get("damage_min"),
+        damage_max=rec.get("damage_max"),
+        cooldown=rec.get("cooldown"),
+        accuracy=rec.get("accuracy"),
+        stamina_cost=rec.get("stamina_cost"),
+        crit_chance=rec.get("crit_chance"),
+        crit_damage=rec.get("crit_damage"),
+        cells=cells,
+        stars=stars,
+        abilities=abilities,
+    )
 
 
 def _is_ocr_junk_unlocked_entry(entry: dict[str, Any]) -> bool:
@@ -1178,10 +1215,11 @@ def load_full_catalog(
     wikigg_items_path: Path | None = None,
     wikigg_recipes_path: Path | None = None,
     ingame_shapes_path: Path | None = None,
+    official_encyclopedia_path: Path | None = None,
     *,
     use_compiled: bool = True,
 ) -> Catalog:
-    """Build canonical catalog from wiki.gg, enrichment, in-game shapes, and clean unlocked OCR.
+    """Build canonical catalog from wiki.gg, official encyclopedia, enrichment, in-game shapes, and clean unlocked OCR.
 
     Synthetic starter seeds (`items_starter.json` / `recipes_starter.json`) are excluded by
     default so placeholder crafts (`honed_sword`, etc.) cannot pollute live gameplay; pass
@@ -1200,6 +1238,7 @@ def load_full_catalog(
         and wikigg_items_path is None
         and wikigg_recipes_path is None
         and ingame_shapes_path is None
+        and official_encyclopedia_path is None
     ):
         from backpack_brawl_bot.models.catalog_compiler import load_compiled_catalog
 
@@ -1213,6 +1252,7 @@ def load_full_catalog(
     resolved_wikigg_items = wikigg_items_path or (repo_root / "data" / "wikigg_items.json")
     resolved_wikigg_recipes = wikigg_recipes_path or (repo_root / "data" / "wikigg_recipes.json")
     resolved_ingame_shapes = ingame_shapes_path or (repo_root / "data" / "ingame_catalog_shapes.json")
+    resolved_official = official_encyclopedia_path or (repo_root / "data" / "official_encyclopedia.json")
 
     starter_items: dict[str, ItemDef] = {}
     if items_path is not None and items_path.exists():
@@ -1327,6 +1367,37 @@ def load_full_catalog(
                 wiki_update["tags"] = merged_tags
             if wiki_update:
                 items[wiki_id] = existing_item.model_copy(update=wiki_update)
+
+    official_items_raw: dict[str, dict[str, Any]] = {}
+    if resolved_official.exists():
+        official_payload = json.loads(resolved_official.read_text(encoding="utf-8"))
+        official_items_raw = official_payload.get("items") or {}
+        for off_id, off_rec in official_items_raw.items():
+            if not isinstance(off_rec, dict) or not off_rec.get("cells"):
+                continue
+            off_wiki = _official_entry_to_wiki_item(off_id, off_rec)
+            if off_id not in items:
+                items[off_id] = _build_item_from_wikigg(
+                    off_wiki, apply_wiki_geometry=apply_wiki_geometry
+                )
+                if apply_wiki_geometry and off_wiki.cells:
+                    verified_geometry_ids.add(off_id)
+                if apply_wiki_geometry and off_wiki.stars:
+                    verified_star_ids.add(off_id)
+                continue
+            existing_item = items[off_id]
+            off_update: dict[str, Any] = {}
+            if apply_wiki_geometry and off_id not in verified_geometry_ids and off_wiki.cells:
+                off_update["cells"] = tuple(Coord(row=r, col=c) for r, c in off_wiki.cells)
+                verified_geometry_ids.add(off_id)
+            if apply_wiki_geometry and off_id not in verified_star_ids and off_wiki.stars:
+                off_update["stars"] = tuple(
+                    StarOffset(row=r, col=c, tag_filter=(), bonus=2.0)
+                    for r, c in off_wiki.stars
+                )
+                verified_star_ids.add(off_id)
+            if off_update:
+                items[off_id] = existing_item.model_copy(update=off_update)
 
     enrichment_recipes: list[dict[str, Any]] = []
     if resolved_enrichment.exists():
@@ -1519,6 +1590,40 @@ def load_full_catalog(
                     requires_adjacency=bool(rec.get("requires_adjacency", True)),
                 )
                 existing_pairs.add(pair)
+
+    # Register official_encyclopedia.json craft trees (Maximus, Skara, Mycella, Zahir, etc.).
+    name_to_id: dict[str, str] = {slugify_name(it.name): iid for iid, it in items.items()}
+    for off_id, off_rec in official_items_raw.items():
+        if off_id not in items or not isinstance(off_rec, dict):
+            continue
+        raw_ings = off_rec.get("craft_ingredients") or []
+        if len(raw_ings) < 2:
+            continue
+        ing_ids = [
+            slugify_name(str(raw_ing))
+            if slugify_name(str(raw_ing)) in items
+            else name_to_id.get(slugify_name(str(raw_ing)), "")
+            for raw_ing in raw_ings
+        ]
+        if not all(ing in items for ing in ing_ids):
+            continue
+        if len(ing_ids) == 2:
+            ing_a, ing_b = ing_ids[0], ing_ids[1]
+            pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
+            if pair not in existing_pairs and off_id not in recipes:
+                recipes[off_id] = RecipeDef(
+                    id=off_id,
+                    ingredients=(ing_a, ing_b),
+                    result_id=off_id,
+                    craft_bonus=12.0,
+                    requires_adjacency=True,
+                )
+                existing_pairs.add(pair)
+        elif len(ing_ids) >= 3:
+            key = (tuple(sorted(ing_ids)), off_id)
+            if key not in seen_multi:
+                seen_multi.add(key)
+                multi_recipes_list.append((tuple(ing_ids), off_id))
 
     return Catalog(
         items=items,

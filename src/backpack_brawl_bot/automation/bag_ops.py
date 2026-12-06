@@ -6,14 +6,17 @@ import time
 from typing import Any
 
 from backpack_brawl_bot.automation.board_geometry import (
-    _bag_candidate_targets,
+    _bag_candidate_plans,
     _board_candidate_targets,
     _button_center,
     _cell_center,
+    _cells_bbox_center,
     _diff_newly_unlocked,
     _drag_offset_y,
     _item_row_span,
+    _predict_knockout_items,
     _rotate_tap_xy,
+    _verified_occupied_cells,
 )
 from backpack_brawl_bot.automation.storage_vision import _find_storage_item_blobs
 from backpack_brawl_bot.models import Coord, GameState, ItemDef, MoveOp, PlacedItem, Rotation
@@ -41,29 +44,33 @@ class BagOpsMixin:
         max_attempts: int = 4,
         deadline_ts: float | None = None,
     ) -> tuple[bool, Any]:
-        """Drag a bag onto up to `max_attempts` candidate locked cells and verify unlocked count increases."""
+        """Drag a bag onto up to `max_attempts` candidate locked pockets using pocket-matched rotation."""
         before_cnt = sum(sum(r) for r in unlocked_mask)
-        cands = _bag_candidate_targets(cal, unlocked_mask, min_w=min_w, min_h=min_h)
-        if not cands:
+        plans = _bag_candidate_plans(cal, unlocked_mask, min_w=min_w, min_h=min_h)
+        if not plans:
             return False, None
         cur_sx, cur_sy = sx, sy
         can_rotate = min_w != min_h and hasattr(self._controller, "drag_and_rotate")
         tap_x, tap_y = _rotate_tap_xy(cal)
-        rot_plan = (0, 1) if can_rotate else (0,)
         attempts = 0
         left_shop = False
         last_left_frame: Any = None
-        for dx, dy in cands:
+        for (dx, dy), pref_rot, target_cells in plans:
+            rot_plan = (pref_rot, (pref_rot + 1) % 2) if can_rotate else (0,)
             for rot_steps in rot_plan:
                 if attempts >= max_attempts:
                     return False, (last_left_frame if left_shop else None)
                 if deadline_ts is not None and self._settle_delay_s > 0 and time.monotonic() >= deadline_ts - 4.0:
                     return False, (last_left_frame if left_shop else None)
                 attempts += 1
-                eff_span_h = min_w if (rot_steps % 2 == 1) else min_h
-                eff_dy_off = _drag_offset_y(cal, eff_span_h) if rot_steps > 0 else dy_off
+                eff_span_h = (
+                    max(1, len({c.row for c in target_cells}))
+                    if rot_steps == pref_rot and target_cells
+                    else (min_w if (rot_steps % 2 == 1) else min_h)
+                )
+                eff_dy_off = _drag_offset_y(cal, eff_span_h) if (rot_steps > 0 or dy_off > 0) else dy_off
                 dst_y = min(cal.resolution.height - 110, dy + eff_dy_off)
-                if rot_steps > 0:
+                if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                     self._controller.drag_and_rotate(
                         cur_sx,
                         cur_sy,
@@ -99,6 +106,41 @@ class BagOpsMixin:
                         cur_sy = int(cal.resolution.height * 2220 / 2400)
         return False, (last_left_frame if left_shop else None)
 
+    def _find_fitting_target_plans_for_item(
+        self,
+        cal: CalibrationConfig,
+        unlocked_mask: list[list[bool]],
+        empty_cells: list[Coord],
+        item_def: ItemDef,
+        partner_cells: set[Coord] | None = None,
+        placed_items: list[PlacedItem] | None = None,
+        occupied_cells: set[Coord] | None = None,
+        bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] | None = None,
+    ) -> list[tuple[tuple[int, int], Rotation, tuple[Coord, ...]]]:
+        """Return up to 3 star- & craft-optimal `((x, y), rotation, target_cells)` plans using bbox center."""
+        ranked = rank_star_optimal_targets(
+            unlocked_mask,
+            empty_cells,
+            item_def,
+            catalog=self._catalog,
+            placed_items=placed_items,
+            occupied_cells=occupied_cells,
+            bag_bonuses=bag_bonuses,
+            partner_cells=partner_cells,
+            limit=6,
+        )
+        out: list[tuple[tuple[int, int], Rotation, tuple[Coord, ...]]] = []
+        seen: set[tuple[tuple[int, int], Rotation]] = set()
+        for cand in ranked:
+            xy = _cells_bbox_center(cal, cand.cells)
+            key = (xy, cand.rotation)
+            if key not in seen:
+                seen.add(key)
+                out.append((xy, cand.rotation, cand.cells))
+                if len(out) >= 3:
+                    break
+        return out
+
     def _find_fitting_targets_for_item(
         self,
         cal: CalibrationConfig,
@@ -111,32 +153,19 @@ class BagOpsMixin:
         bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] | None = None,
     ) -> list[tuple[tuple[int, int], Rotation]]:
         """Return up to 3 star- & craft-optimal `((x, y), rotation)` footprints across 4-way rotations."""
-        ranked = rank_star_optimal_targets(
-            unlocked_mask,
-            empty_cells,
-            item_def,
-            catalog=self._catalog,
-            placed_items=placed_items,
-            occupied_cells=occupied_cells,
-            bag_bonuses=bag_bonuses,
-            partner_cells=partner_cells,
-            limit=6,
-        )
-        out: list[tuple[tuple[int, int], Rotation]] = []
-        seen: set[tuple[tuple[int, int], Rotation]] = set()
-        for cand in ranked:
-            pts = [_cell_center(cal, cell) for cell in cand.cells]
-            xy = (
-                round(sum(p[0] for p in pts) / len(pts)),
-                round(sum(p[1] for p in pts) / len(pts)),
+        return [
+            (xy, rot)
+            for xy, rot, _cells in self._find_fitting_target_plans_for_item(
+                cal,
+                unlocked_mask,
+                empty_cells,
+                item_def,
+                partner_cells=partner_cells,
+                placed_items=placed_items,
+                occupied_cells=occupied_cells,
+                bag_bonuses=bag_bonuses,
             )
-            key = (xy, cand.rotation)
-            if key not in seen:
-                seen.add(key)
-                out.append(key)
-                if len(out) >= 3:
-                    break
-        return out
+        ]
 
     def _execute_bag_reconfig(
         self,
@@ -386,49 +415,91 @@ class BagOpsMixin:
         partner_cells: set[Coord] | None = None,
         item_def: ItemDef | None = None,
         before_gold: int | None = None,
+        target_cells_list: list[tuple[Coord, ...]] | None = None,
+        placed_items: list[PlacedItem] | None = None,
     ) -> tuple[bool, Any, Coord | None]:
-        """Drag an item onto candidate board cells (with 4-way rotation), verify occupied count increases."""
-        norm_cands: list[tuple[tuple[int, int], Rotation]] = []
+        """Drag an item onto verified empty pockets (with 4-way rotation), checking exact landing & knock-outs."""
+        norm_cands: list[tuple[tuple[int, int], Rotation, tuple[Coord, ...] | None]] = []
         if preferred_targets is not None:
-            for item in preferred_targets:
+            for c_idx, item in enumerate(preferred_targets):
+                t_cells = (
+                    target_cells_list[c_idx]
+                    if target_cells_list is not None and c_idx < len(target_cells_list)
+                    else None
+                )
                 if (
                     isinstance(item, tuple)
                     and len(item) == 2
                     and isinstance(item[0], tuple)
                 ):
-                    norm_cands.append((item[0], item[1]))  # type: ignore[arg-type]
+                    norm_cands.append((item[0], item[1], t_cells))  # type: ignore[arg-type]
                 else:
-                    norm_cands.append((item, 0))  # type: ignore[arg-type]
+                    norm_cands.append((item, 0, t_cells))  # type: ignore[arg-type]
         else:
             for xy in _board_candidate_targets(
                 cal, unlocked_mask, empty_cells, is_2x2=is_2x2, partner_cells=partner_cells
             ):
-                norm_cands.append((xy, 0))
+                norm_cands.append((xy, 0, None))
         if not norm_cands:
             return False, None, None
-        # If CP-SAT/pocket search gave a single target for a non-square item (e.g. 1x4 Tournament Lance
-        # or 1x3 Jagged Blade), also queue the perpendicular orientation (rot ^ 90°) as retry #2 in case
-        # the shop sprite's default orientation differs by 90° from catalog geometry.
-        if (
-            len(norm_cands) == 1
-            and item_def is not None
-            and item_def.cells
-            and len({c.col for c in item_def.cells}) != len({c.row for c in item_def.cells})
-        ):
-            xy0, rot0 = norm_cands[0]
-            alt_rot: Rotation = (((rot0 // 90 + 1) % 2) * 90)  # type: ignore[assignment]
-            norm_cands.append((xy0, alt_rot))
-        before_occ_set: set[Coord] = (
+
+        raw_before_occ: set[Coord] = (
             self._recognizer.detect_occupied_cells(before_frame, unlocked_mask)
             if before_frame is not None and hasattr(self._recognizer, "detect_occupied_cells")
             else set()
         )
-        before_occ = len(before_occ_set)
+        before_occ_set = _verified_occupied_cells(
+            raw_before_occ,
+            placed_items,
+            getattr(self, "_catalog", None),
+            unlocked_mask,
+        )
+        before_occ = len(raw_before_occ)
+        before_st_cnt = (
+            len(_find_storage_item_blobs(before_frame, cal))
+            if self._settle_delay_s > 0 and before_frame is not None
+            else 0
+        )
+
+        # Pre-drop knock-out filter: never drop directly onto cells known to be occupied by seated items.
+        safe_cands: list[tuple[tuple[int, int], Rotation, tuple[Coord, ...] | None]] = []
+        for cand_entry in norm_cands:
+            _xy, _rot, t_cells = cand_entry
+            if t_cells is not None and before_occ_set:
+                overlap, _hit_items = _predict_knockout_items(
+                    t_cells, placed_items, getattr(self, "_catalog", None), before_occ_set
+                )
+                if overlap:
+                    continue
+            safe_cands.append(cand_entry)
+        norm_cands = safe_cands
+        if not norm_cands:
+            return False, None, None
+
+        # Only queue a perpendicular alt_rot retry when no explicit target_cells restrict the pocket
+        # (if target_cells are known, rank_star_optimal_targets already evaluated all legal rotations
+        # and forcing a perpendicular orientation at xy0 would collide with adjacent seated items!).
+        if (
+            len(norm_cands) == 1
+            and norm_cands[0][2] is None
+            and item_def is not None
+            and item_def.cells
+            and len({c.col for c in item_def.cells}) != len({c.row for c in item_def.cells})
+        ):
+            xy0, rot0, _ = norm_cands[0]
+            alt_rot: Rotation = (((rot0 // 90 + 1) % 2) * 90)  # type: ignore[assignment]
+            norm_cands.append((xy0, alt_rot, None))
+
         cur_sx, cur_sy = sx, sy
         tap_x, tap_y = _rotate_tap_xy(cal)
+        fh = int(cal.resolution.height)
+        fw = int(cal.resolution.width)
+        y_bot = int(2245 * fh / 2400)
         self._last_landed_rotation = 0
         self._last_landed_cells = set()
-        for idx, ((dx, dy), target_rot) in enumerate(norm_cands[:3]):
+        self._last_placement_knocked_out = False
+        self._last_displaced_cells = set()
+        for idx, ((dx, dy), target_rot, expected_target_cells) in enumerate(norm_cands[:3]):
             rot_steps = (target_rot // 90) % 4
             if rot_steps == 0 and idx == 1 and preferred_targets is None:
                 rot_steps = 1
@@ -438,7 +509,7 @@ class BagOpsMixin:
                 if item_def is not None
                 else dy_off
             )
-            dst_y = min(cal.resolution.height - 110, dy + eff_dy_off)
+            dst_y = min(fh - 110, dy + eff_dy_off)
             if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                 self._controller.drag_and_rotate(
                     cur_sx,
@@ -460,9 +531,58 @@ class BagOpsMixin:
                 expected_cells = (
                     len(item_def.cells) if item_def is not None and item_def.cells else 1
                 )
-                min_occ_delta = 2 if (self._settle_delay_s > 0 and expected_cells >= 3) else 1
-                if len(occ_now_set) >= before_occ + min_occ_delta:
-                    new_cells = occ_now_set - before_occ_set
+                # Strict placement verification: verify expected footprint growth, exact target-cell
+                # landing (when known), and check whether ANY seated board item (even 1x1!) was knocked out.
+                min_occ_delta = (
+                    max(1, expected_cells - 1)
+                    if (self._settle_delay_s > 0 and expected_cells >= 2)
+                    else 1
+                )
+                new_cells = occ_now_set - raw_before_occ
+                displaced_cells = raw_before_occ - occ_now_set
+                after_st_cnt = (
+                    len(_find_storage_item_blobs(frame, cal))
+                    if self._settle_delay_s > 0 and frame is not None
+                    else 0
+                )
+                knocked_out = self._settle_delay_s > 0 and (
+                    after_st_cnt > before_st_cnt or len(displaced_cells) >= 1
+                )
+                expected_tset = set(expected_target_cells) if expected_target_cells else set()
+                target_matched = (
+                    not expected_tset
+                    or len(occ_now_set & expected_tset) >= max(1, min(min_occ_delta, len(expected_tset)))
+                )
+                if (
+                    len(new_cells) >= min_occ_delta
+                    and len(occ_now_set) >= before_occ + min_occ_delta
+                    and not knocked_out
+                    and target_matched
+                ):
+                    origin = (
+                        Coord(
+                            row=min(c.row for c in expected_tset),
+                            col=min(c.col for c in expected_tset),
+                        )
+                        if expected_tset
+                        else (
+                            Coord(
+                                row=min(c.row for c in new_cells),
+                                col=min(c.col for c in new_cells),
+                            )
+                            if new_cells
+                            else (empty_cells[0] if empty_cells else None)
+                        )
+                    )
+                    self._last_landed_rotation = eff_rot
+                    self._last_landed_cells = set(expected_tset or new_cells)
+                    return True, frame, origin
+                # Cleanly seated slightly shifted (0 knock-outs, 0 Storage increase): accept and track actual cells.
+                if (
+                    len(new_cells) >= min_occ_delta
+                    and len(occ_now_set) >= before_occ + min_occ_delta
+                    and not knocked_out
+                ):
                     origin = (
                         Coord(
                             row=min(c.row for c in new_cells),
@@ -474,6 +594,30 @@ class BagOpsMixin:
                     self._last_landed_rotation = eff_rot
                     self._last_landed_cells = set(new_cells)
                     return True, frame, origin
+                # Knock-out detected!
+                if knocked_out:
+                    self._last_placement_knocked_out = True
+                    self._last_displaced_cells = set(displaced_cells)
+                    if len(occ_now_set) < before_occ:
+                        # Net board cells DROPPED (misplaced drop knocked out a larger item!).
+                        # Pull the misplaced item off (dx, dy) into Storage so immediate rescue
+                        # re-seats the higher-value displaced board item first.
+                        self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
+                        time.sleep(0.28)
+                        reverted = self._controller.screencap()
+                        return False, reverted, None
+                    if len(new_cells) >= min_occ_delta and len(occ_now_set) >= before_occ:
+                        origin = (
+                            Coord(
+                                row=min(c.row for c in new_cells),
+                                col=min(c.col for c in new_cells),
+                            )
+                            if new_cells
+                            else (empty_cells[0] if empty_cells else None)
+                        )
+                        self._last_landed_rotation = eff_rot
+                        self._last_landed_cells = set(new_cells)
+                        return True, frame, origin
             else:
                 self._last_landed_rotation = eff_rot
                 return True, frame, (empty_cells[0] if empty_cells else None)
@@ -499,14 +643,14 @@ class BagOpsMixin:
                                 reverse=True,
                             )
                             b_st = st_blobs[0]
-                            (adx, ady), alt_rot_deg = norm_cands[1]
+                            (adx, ady), alt_rot_deg, alt_tcells = norm_cands[1]
                             alt_steps = (alt_rot_deg // 90) % 4
                             alt_dy_off = (
                                 _drag_offset_y(cal, _item_row_span(item_def, alt_rot_deg))
                                 if item_def is not None
                                 else dy_off
                             )
-                            alt_dst_y = min(cal.resolution.height - 110, ady + alt_dy_off)
+                            alt_dst_y = min(fh - 110, ady + alt_dy_off)
                             if alt_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                                 self._controller.drag_and_rotate(
                                     int(b_st["x"]),
@@ -522,7 +666,7 @@ class BagOpsMixin:
                                 self._controller.drag(
                                     int(b_st["x"]), int(b_st["y"]), adx, alt_dst_y, duration_ms=260
                                 )
-                            time.sleep(0.22)
+                            time.sleep(0.28)
                             retry_frame = self._controller.screencap()
                             if hasattr(self._recognizer, "detect_occupied_cells"):
                                 occ_retry = self._recognizer.detect_occupied_cells(
@@ -534,28 +678,39 @@ class BagOpsMixin:
                                     else 1
                                 )
                                 min_occ_delta = 2 if expected_cells >= 3 else 1
-                                if len(occ_retry) >= before_occ + min_occ_delta:
-                                    new_cells = occ_retry - before_occ_set
+                                retry_displaced = raw_before_occ - occ_retry
+                                if (
+                                    len(occ_retry) >= before_occ + min_occ_delta
+                                    and not retry_displaced
+                                ):
+                                    new_cells = occ_retry - raw_before_occ
                                     origin = (
                                         Coord(
-                                            row=min(c.row for c in new_cells),
-                                            col=min(c.col for c in new_cells),
+                                            row=min(c.row for c in alt_tcells),
+                                            col=min(c.col for c in alt_tcells),
                                         )
-                                        if new_cells
-                                        else (empty_cells[0] if empty_cells else None)
+                                        if alt_tcells
+                                        else (
+                                            Coord(
+                                                row=min(c.row for c in new_cells),
+                                                col=min(c.col for c in new_cells),
+                                            )
+                                            if new_cells
+                                            else (empty_cells[0] if empty_cells else None)
+                                        )
                                     )
                                     self._last_landed_rotation = alt_rot_deg
-                                    self._last_landed_cells = set(new_cells)
+                                    self._last_landed_cells = set(alt_tcells or new_cells)
                                     return True, retry_frame, origin
                                 frame = retry_frame
                     return False, frame, None
                 elif idx == 0 and after_gold is not None and after_gold >= before_gold:
                     # Pickup likely missed a small/offset 1x1 sprite (e.g. Speed Essence, Lucky Clover);
                     # nudge attempt #2 deeper onto the sprite body away from the top-left coin badge.
-                    cur_sx = min(cal.resolution.width - 10, sx + max(14, int(26 * cal.resolution.width / 1080)))
-                    cur_sy = min(int(cal.resolution.height * 0.50), sy + max(14, int(26 * cal.resolution.height / 2400)))
+                    cur_sx = min(fw - 10, sx + max(14, int(26 * fw / 1080)))
+                    cur_sy = min(int(fh * 0.50), sy + max(14, int(26 * fh / 2400)))
             if idx == 0:
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
-                cur_sx, cur_sy = sx, sy + max(12, round(25 * cal.resolution.height / 2400))
+                cur_sx, cur_sy = sx, sy + max(12, round(25 * fh / 2400))
         return False, None, None
 

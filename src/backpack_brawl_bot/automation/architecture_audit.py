@@ -136,6 +136,13 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
         if (data_dir / "ingame_catalog_shapes.json").is_file()
         else {}
     )
+    official_items = (
+        json.loads((data_dir / "official_encyclopedia.json").read_text(encoding="utf-8")).get(
+            "items", {}
+        )
+        if (data_dir / "official_encyclopedia.json").is_file()
+        else {}
+    )
 
     synthetic_leaks = sorted(r for r in _SYNTHETIC_SEED_RECIPE_IDS if r in cat.recipes)
     ocr_junk_ids = sorted(i for i in cat.items if i in _OCR_JUNK_UNLOCKED_SLUGS)
@@ -149,7 +156,8 @@ def run_architecture_and_data_audit(repo_root: Path = REPO_ROOT) -> Architecture
         w = wiki_items.get(item_id) or {}
         e = enrich_items.get(item_id) or enrich_items.get(slugify_name(item.name)) or {}
         ig = ingame_items.get(item_id) or {}
-        if w.get("cells") or e.get("cells") or ig.get("cells"):
+        off = official_items.get(item_id) or {}
+        if w.get("cells") or e.get("cells") or ig.get("cells") or off.get("cells"):
             verified_shapes += 1
         else:
             missing_by_hero[item.hero] += 1

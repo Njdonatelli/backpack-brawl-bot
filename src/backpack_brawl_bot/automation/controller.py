@@ -231,9 +231,10 @@ class MaaAdbController:
         ctrl = self.raw_controller
         if not ctrl.post_touch_down(int(x1), int(y1), contact=0).wait().succeeded:
             return False
-        time.sleep(0.08)
+        # Hold pickup for >=1-2 SwiftShader frames (~100ms/frame) so Unity registers item grab.
+        time.sleep(0.16)
         move_steps = 8
-        step_sleep = max(0.02, duration_ms / 1000.0 / move_steps)
+        step_sleep = max(0.025, duration_ms / 1000.0 / move_steps)
         for i in range(1, move_steps + 1):
             nx = int(x1 + (x2 - x1) * i / move_steps)
             ny = int(y1 + (y2 - y1) * i / move_steps)
@@ -242,14 +243,16 @@ class MaaAdbController:
                 return False
             time.sleep(step_sleep)
 
-        time.sleep(0.08)
+        # Settle at destination before second-finger rotate tap; hold contact=1 for 160ms
+        # (previous 60ms fell between ~100ms SwiftShader frames so Unity never saw contact=1).
+        time.sleep(0.16)
         for _ in range(steps):
             ctrl.post_touch_down(int(tap_x), int(tap_y), contact=1).wait()
-            time.sleep(0.06)
+            time.sleep(0.16)
             ctrl.post_touch_up(contact=1).wait()
-            time.sleep(0.10)
+            time.sleep(0.18)
 
-        time.sleep(0.15)
+        time.sleep(0.22)
         return bool(ctrl.post_touch_up(contact=0).wait().succeeded)
 
     def start_app(self, intent: str) -> bool:

@@ -313,3 +313,149 @@ def test_live_cpsat_repack_skips_visually_occupied_destination() -> None:
     assert not drag_ops, f"Expected colliding live CP-SAT move to be skipped, got {drag_ops}"
 
 
+def test_l_shape_bbox_center_matches_unity_pivot_without_centroid_drift() -> None:
+    from backpack_brawl_bot.automation.board_geometry import _cell_center, _cells_bbox_center
+
+    cal = load_calibration().scale_to(1600, 720)
+    # 3-cell L-shape occupying (2,4), (3,4), (3,5) inside a 2x2 bbox (rows 2..3, cols 4..5)
+    l_cells = (Coord(row=2, col=4), Coord(row=3, col=4), Coord(row=3, col=5))
+    cx, cy = _cells_bbox_center(cal, l_cells)
+    p_tl = _cell_center(cal, Coord(row=2, col=4))
+    p_br = _cell_center(cal, Coord(row=3, col=5))
+    assert cx == round((p_tl[0] + p_br[0]) / 2)
+    assert cy == round((p_tl[1] + p_br[1]) / 2)
+
+
+def test_verified_occupied_cells_protects_thin_handles_without_ghost_blocking() -> None:
+    from backpack_brawl_bot.automation.board_geometry import _verified_occupied_cells
+    from backpack_brawl_bot.models import PlacedItem
+
+    catalog = load_catalog()
+    mask = [[False] * 9 for _ in range(6)]
+    for r in range(1, 5):
+        for c in range(2, 7):
+            mask[r][c] = True
+
+    # Seated wooden_sword (1x2 at rows 2..3, col 4): vision only sees top cell (2,4), misses thin handle (3,4)
+    seated = PlacedItem(instance_id="sw1", item_id="wooden_sword", origin=Coord(row=2, col=4), rotation=0)
+    # Stale ghost item at col 2: vision sees NONE of its cells -> must NOT be added
+    ghost = PlacedItem(instance_id="sw2", item_id="wooden_sword", origin=Coord(row=2, col=2), rotation=0)
+
+    merged = _verified_occupied_cells(
+        {Coord(row=2, col=4)},
+        [seated, ghost],
+        catalog,
+        mask,
+    )
+    assert Coord(row=2, col=4) in merged
+    assert Coord(row=3, col=4) in merged, "Expected thin handle of confirmed seated weapon to be protected"
+    assert Coord(row=2, col=2) not in merged, "Stale ghost item must not block empty cells"
+    assert Coord(row=3, col=2) not in merged
+
+
+def test_bag_candidate_plans_selects_exact_rotation_for_horizontal_1x3_pocket() -> None:
+    from backpack_brawl_bot.automation.board_geometry import _bag_candidate_plans
+
+    cal = load_calibration().scale_to(1600, 720)
+    mask = [[True] * 9 for _ in range(6)]
+    # Carve ONLY a horizontal 3x1 locked strip at row 1, cols 4..6 adjacent to unlocked cells
+    for c in (4, 5, 6):
+        mask[1][c] = False
+
+    plans = _bag_candidate_plans(cal, mask, min_w=1, min_h=3)
+    assert len(plans) == 1
+    _xy, rot_steps, target_cells = plans[0]
+    assert rot_steps == 1, "Vertical 1x3 bag must rotate 90° for horizontal 3x1 locked pocket"
+    assert set(target_cells) == {Coord(row=1, col=4), Coord(row=1, col=5), Coord(row=1, col=6)}
+
+
+def test_try_place_item_pre_filters_occupied_targets_and_reverts_net_knockout() -> None:
+    from backpack_brawl_bot.models import PlacedItem
+
+    cal_base = load_calibration()
+    cal = cal_base.scale_to(1600, 720)
+    catalog = load_catalog()
+    frame = np.full((1600, 720, 3), (35, 30, 26), dtype=np.uint8)
+
+    mask = [[False] * 9 for _ in range(6)]
+    for r in (2, 3):
+        for c in (2, 3, 4, 5, 6):
+            mask[r][c] = True
+    empty = [Coord(row=2, col=2), Coord(row=3, col=2)]
+
+    # 1. Pre-drop filter rejects target_cells that overlap visually occupied (2,4)
+    class _StaticRec(BoardRecognizer):
+        def detect_occupied_cells(self, image: np.ndarray, unlocked_mask: list[list[bool]]) -> set[Coord]:
+            del image, unlocked_mask
+            return {Coord(row=2, col=4), Coord(row=3, col=4)}
+
+    ctrl_pre = DryRunController(frames=[frame], resolution=(720, 1600))
+    act_pre = BackpackShopTurnAction(
+        recognizer=_StaticRec(cal=cal_base, templates=TemplateLibrary(), catalog=catalog),
+        catalog=catalog,
+        calibration=cal_base,
+        controller=ctrl_pre,
+        settle_delay_s=0.01,
+        hero="ronan",
+    )
+    ok_pre, _, _ = act_pre._try_place_item(
+        180,
+        400,
+        cal,
+        mask,
+        empty,
+        dy_off=160,
+        before_frame=frame,
+        preferred_targets=[((360, 1000), 0)],
+        target_cells_list=[(Coord(row=2, col=4),)],
+        placed_items=[PlacedItem(instance_id="sw1", item_id="wooden_sword", origin=Coord(row=2, col=4), rotation=0)],
+    )
+    assert not ok_pre
+    assert not ctrl_pre.gesture_log, "Pre-drop knock-out filter must prevent dragging onto occupied cell"
+
+    # 2. Post-drop knock-out revert: if dropping a 1x1 knocks out a 2x2 shield (net occupied drops 4 -> 1),
+    # _try_place_item must reject (False) AND pull the misplaced item back to Storage!
+    occ_seq = [
+        {Coord(row=2, col=4), Coord(row=2, col=5), Coord(row=3, col=4), Coord(row=3, col=5)},  # before (4)
+        {Coord(row=2, col=2)},  # after drop: 4-cell shield knocked out, only 1 cell left!
+    ]
+
+    class _KnockoutRec(BoardRecognizer):
+        def __init__(self) -> None:
+            super().__init__(cal=cal_base, templates=TemplateLibrary(), catalog=catalog)
+            self.idx = 0
+
+        def detect_occupied_cells(self, image: np.ndarray, unlocked_mask: list[list[bool]]) -> set[Coord]:
+            del image, unlocked_mask
+            res = occ_seq[min(self.idx, len(occ_seq) - 1)]
+            self.idx += 1
+            return set(res)
+
+    ctrl_ko = DryRunController(frames=[frame, frame], resolution=(720, 1600))
+    act_ko = BackpackShopTurnAction(
+        recognizer=_KnockoutRec(),
+        catalog=catalog,
+        calibration=cal_base,
+        controller=ctrl_ko,
+        settle_delay_s=0.01,
+        hero="ronan",
+    )
+    ok_ko, after_ko, _ = act_ko._try_place_item(
+        180,
+        400,
+        cal,
+        mask,
+        empty,
+        dy_off=160,
+        before_frame=frame,
+        preferred_targets=[((220, 1000), 0)],
+        target_cells_list=[(Coord(row=2, col=2),)],
+    )
+    assert not ok_ko
+    assert after_ko is not None
+    assert act_ko._last_placement_knocked_out is True
+    assert len(ctrl_ko.gesture_log) == 2, "Expected 1 placement drag + 1 revert-to-Storage drag"
+    assert ctrl_ko.gesture_log[1]["y2"] > 1400, "Second gesture must revert misplaced item to Storage"
+
+
+

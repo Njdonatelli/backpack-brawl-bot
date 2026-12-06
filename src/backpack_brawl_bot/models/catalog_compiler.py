@@ -26,6 +26,7 @@ DEFAULT_COMPILED_CATALOG_PATH: Path = _REPO_ROOT / "data" / "catalog_compiled.js
 
 CATALOG_SOURCE_FILES: tuple[str, ...] = (
     "data/ingame_catalog_shapes.json",
+    "data/official_encyclopedia.json",
     "data/unlocked_catalog.json",
     "data/wiki_buffs_debuffs.json",
     "data/wiki_catalog_enrichment.json",
@@ -297,6 +298,7 @@ def compile_catalog_artifact(
             wikigg_items_path=data_dir / "wikigg_items.json",
             wikigg_recipes_path=data_dir / "wikigg_recipes.json",
             ingame_shapes_path=data_dir / "ingame_catalog_shapes.json",
+            official_encyclopedia_path=data_dir / "official_encyclopedia.json",
             use_compiled=False,
         )
 

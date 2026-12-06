@@ -60,7 +60,7 @@ def _live_footprint_item_def(resolved_id: str, cat_item: ItemDef | None) -> Item
     if dims is None:
         return cat_item
     w, h = dims
-    rect_cells = [Coord(row=r, col=c) for r in range(h) for c in range(w)]
+    rect_cells = tuple(Coord(row=r, col=c) for r in range(h) for c in range(w))
     if cat_item is not None:
         return cat_item.model_copy(update={"cells": rect_cells})
     return ItemDef(
@@ -80,13 +80,82 @@ def _cell_center(calibration: CalibrationConfig, cell: Coord) -> tuple[int, int]
     return calibration.cell_center(cell.row, cell.col)
 
 
+def _cells_bbox_center(
+    calibration: CalibrationConfig,
+    cells: tuple[Coord, ...] | list[Coord] | set[Coord],
+) -> tuple[int, int]:
+    """Return the bounding-box pixel midpoint of `cells` (matches Unity RectTransform pivot 0.5,0.5).
+
+    Identical to cell-average centroid for rectangles, and exact (no 20-30px drift) for L/T/Z shapes
+    such as Fanged Axe, Steadfast Boots, Simple Sickle, and Grim Scythe.
+    """
+    pts = [_cell_center(calibration, c) for c in cells]
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return round((min(xs) + max(xs)) / 2), round((min(ys) + max(ys)) / 2)
+
+
+def _verified_occupied_cells(
+    visual_occ: set[Coord],
+    placed_items: list[PlacedItem] | None,
+    catalog: Any,
+    unlocked_mask: list[list[bool]] | None = None,
+) -> set[Coord]:
+    """Union visual occupancy with footprints of confirmed seated items (prevents thin-art knock-outs).
+
+    Only adds a tracked item's full footprint when >= 1 of its cells is already visually occupied,
+    protecting thin handles/stems (e.g. Fanged Axe, Jagged Blade, Starbloom) without ghost-blocking
+    cells from sold or crafted items.
+    """
+    merged: set[Coord] = set(visual_occ)
+    if not placed_items or catalog is None or not visual_occ:
+        return merged
+    rows = len(unlocked_mask) if unlocked_mask else 0
+    cols = len(unlocked_mask[0]) if rows else 0
+    items_map = getattr(catalog, "items", None) or {}
+    for pi in placed_items:
+        pdef = items_map.get(pi.item_id)
+        if pdef is None:
+            continue
+        fp = set(pi.occupied_cells(pdef))
+        if not (fp & visual_occ):
+            continue
+        for c in fp:
+            if unlocked_mask is None or (
+                0 <= c.row < rows and 0 <= c.col < cols and unlocked_mask[c.row][c.col]
+            ):
+                merged.add(c)
+    return merged
+
+
+def _predict_knockout_items(
+    target_cells: tuple[Coord, ...] | set[Coord],
+    placed_items: list[PlacedItem] | None,
+    catalog: Any,
+    occupied_cells: set[Coord] | None = None,
+) -> tuple[set[Coord], list[PlacedItem]]:
+    """Predict which occupied cells and tracked items would be knocked out by dropping on `target_cells`."""
+    tset = set(target_cells)
+    occ_overlap = (tset & set(occupied_cells)) if occupied_cells else set()
+    hit_items: list[PlacedItem] = []
+    if placed_items and catalog is not None:
+        items_map = getattr(catalog, "items", None) or {}
+        for pi in placed_items:
+            pdef = items_map.get(pi.item_id)
+            fp = set(pi.occupied_cells(pdef)) if pdef is not None else {pi.origin}
+            if fp & tset:
+                hit_items.append(pi)
+                occ_overlap.update(fp & tset)
+    return occ_overlap, hit_items
+
+
 def _footprint_center(
     calibration: CalibrationConfig,
     origin: Coord,
     item_def: ItemDef | None,
     rotation: Rotation = 0,
 ) -> tuple[int, int]:
-    """Return the geometric pixel center of an item's occupied cells (clamped to grid bounds)."""
+    """Return the bounding-box pixel center of an item's occupied cells (clamped to grid bounds)."""
     rows, cols = calibration.board_grid.rows, calibration.board_grid.cols
     clamped_origin = Coord(
         row=max(0, min(rows - 1, origin.row)),
@@ -100,8 +169,7 @@ def _footprint_center(
     valid = [c for c in cells if 0 <= c.row < rows and 0 <= c.col < cols]
     if not valid:
         return _cell_center(calibration, clamped_origin)
-    pts = [_cell_center(calibration, c) for c in valid]
-    return round(sum(p[0] for p in pts) / len(pts)), round(sum(p[1] for p in pts) / len(pts))
+    return _cells_bbox_center(calibration, valid)
 
 
 def _storage_center(calibration: CalibrationConfig, index: int = 0) -> tuple[int, int]:
@@ -135,8 +203,8 @@ def _item_row_span(item_def: ItemDef | None, rotation: Rotation = 0) -> int:
 
 
 def _rotate_tap_xy(calibration: CalibrationConfig) -> tuple[int, int]:
-    """Return a safe in-bounds second-finger tap point for drag_and_rotate."""
-    return int(calibration.resolution.width * 0.85), int(calibration.resolution.height * 0.55)
+    """Return a safe in-bounds second-finger tap point outside board cells & HUD buttons."""
+    return int(calibration.resolution.width * 0.10), int(calibration.resolution.height * 0.22)
 
 
 def _sell_drop_xy(calibration: CalibrationConfig) -> tuple[int, int]:
@@ -304,10 +372,15 @@ def _shared_unlocked_edges(
     )
 
 
-def _bag_1x3_targets(
-    cal: CalibrationConfig, safe_mask: list[list[bool]], rows: int, cols: int
-) -> list[tuple[int, int]]:
-    scored: list[tuple[tuple[int, int], tuple[int, int]]] = []
+def _bag_1x3_plans(
+    cal: CalibrationConfig,
+    safe_mask: list[list[bool]],
+    rows: int,
+    cols: int,
+    *,
+    default_horizontal: bool = False,
+) -> list[tuple[tuple[int, int], int, tuple[Coord, ...]]]:
+    scored: list[tuple[tuple[int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
     for r in range(rows):
         for c in range(cols - 2):
             strip = ((r, c), (r, c + 1), (r, c + 2))
@@ -315,7 +388,14 @@ def _bag_1x3_targets(
                 continue
             shared = _shared_unlocked_edges(safe_mask, strip, rows, cols)
             if shared > 0:
-                scored.append(((1 if r <= 4 else 0, shared), _cell_center(cal, Coord(row=r, col=c + 1))))
+                rot_steps = 0 if default_horizontal else 1
+                cells = tuple(Coord(row=rr, col=cc) for rr, cc in strip)
+                scored.append(
+                    (
+                        (1 if r <= 4 else 0, shared),
+                        (_cell_center(cal, Coord(row=r, col=c + 1)), rot_steps, cells),
+                    )
+                )
     for r in range(rows - 2):
         for c in range(cols):
             strip = ((r, c), (r + 1, c), (r + 2, c))
@@ -323,24 +403,34 @@ def _bag_1x3_targets(
                 continue
             shared = _shared_unlocked_edges(safe_mask, strip, rows, cols)
             if shared > 0:
-                scored.append(((1 if r <= 3 else 0, shared), _cell_center(cal, Coord(row=r + 1, col=c))))
+                rot_steps = 1 if default_horizontal else 0
+                cells = tuple(Coord(row=rr, col=cc) for rr, cc in strip)
+                scored.append(
+                    (
+                        (1 if r <= 3 else 0, shared),
+                        (_cell_center(cal, Coord(row=r + 1, col=c)), rot_steps, cells),
+                    )
+                )
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [xy for _, xy in scored[:4]]
+    return [plan for _, plan in scored[:4]]
 
 
-def _bag_candidate_targets(
+def _bag_1x3_targets(
+    cal: CalibrationConfig, safe_mask: list[list[bool]], rows: int, cols: int
+) -> list[tuple[int, int]]:
+    return [xy for xy, _rot, _cells in _bag_1x3_plans(cal, safe_mask, rows, cols)]
+
+
+def _bag_candidate_plans(
     cal: CalibrationConfig,
     unlocked_mask: list[list[bool]],
     *,
     min_w: int = 1,
     min_h: int = 1,
-) -> list[tuple[int, int]]:
-    """Return up to 4 candidate locked targets matching exact bag footprint (2x2, 1x3, 1x2, or 1x1)."""
+) -> list[tuple[tuple[int, int], int, tuple[Coord, ...]]]:
+    """Return up to 4 `((cx, cy), required_rot_steps, target_cells)` plans for placing a bag."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
-    # Never place a new bag over the permanent center Character-Specific Hero Bag (rows 2..3, cols 4..6).
-    # Prioritize wrapping new bags DIRECTLY AROUND the Hero Bag perimeter so more individual
-    # multi-cell items can straddle and touch >=1 Hero Bag cell!
     hero_bag_cells = {(2, 4), (2, 5), (2, 6), (3, 4), (3, 5), (3, 6)}
     safe_mask = [list(row) for row in unlocked_mask]
     for sr, sc in hero_bag_cells:
@@ -357,10 +447,11 @@ def _bag_candidate_targets(
                     edges += 1
         return edges
 
+    default_horiz = min_w > min_h
     if max(min_w, min_h) >= 3 and min(min_w, min_h) == 1:
-        return _bag_1x3_targets(cal, safe_mask, rows, cols)
+        return _bag_1x3_plans(cal, safe_mask, rows, cols, default_horizontal=default_horiz)
 
-    scored_2x2: list[tuple[tuple[int, int, int, int], tuple[int, int]]] = []
+    scored_2x2: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
     for r in range(min(rows - 1, 5)):
         for c in range(cols - 1):
             block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
@@ -370,20 +461,19 @@ def _bag_candidate_targets(
             if shared <= 0:
                 continue
             hb_adj = _hero_bag_edges(block)
-            pts = [_cell_center(cal, Coord(row=rr, col=cc)) for rr, cc in block]
-            xy = (round(sum(p[0] for p in pts) / 4), round(sum(p[1] for p in pts) / 4))
-            # Prefer wrapping tightly around Hero Bag perimeter (cols 2..7, rows 0..4) before far corners.
+            coords = tuple(Coord(row=rr, col=cc) for rr, cc in block)
+            xy = _cells_bbox_center(cal, coords)
             center_pref = 1 if (2 <= c <= 6) else 0
-            scored_2x2.append(((1 if r <= 3 else 0, hb_adj, shared, center_pref), xy))
+            scored_2x2.append(((1 if r <= 3 else 0, hb_adj, shared, center_pref), (xy, 0, coords)))
     if scored_2x2:
         scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
-        return [xy for _, xy in scored_2x2[:4]]
+        return [plan for _, plan in scored_2x2[:4]]
 
     if min_w >= 2 and min_h >= 2:
         return []
 
-    scored_1x2: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
-    scored_1x1: list[tuple[tuple[int, int, int], tuple[int, int]]] = []
+    scored_1x2: list[tuple[tuple[int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
+    scored_1x1: list[tuple[tuple[int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
     for r in range(rows):
         for c in range(cols):
             if safe_mask[r][c]:
@@ -395,21 +485,44 @@ def _bag_candidate_targets(
             if r + 1 < rows and not safe_mask[r + 1][c]:
                 adj_b = _shared_unlocked_edges(safe_mask, ((r + 1, c),), rows, cols)
                 hb_adj = _hero_bag_edges(((r, c), (r + 1, c)))
-                p1, p2 = _cell_center(cal, Coord(row=r, col=c)), _cell_center(cal, Coord(row=r + 1, col=c))
-                scored_1x2.append(((safe_row, hb_adj, adj_c + adj_b), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
+                coords = (Coord(row=r, col=c), Coord(row=r + 1, col=c))
+                rot_v = 1 if default_horiz else 0
+                scored_1x2.append(
+                    ((safe_row, hb_adj, adj_c + adj_b), (_cells_bbox_center(cal, coords), rot_v, coords))
+                )
             elif c + 1 < cols and not safe_mask[r][c + 1]:
                 adj_r = _shared_unlocked_edges(safe_mask, ((r, c + 1),), rows, cols)
                 hb_adj = _hero_bag_edges(((r, c), (r, c + 1)))
-                p1, p2 = _cell_center(cal, Coord(row=r, col=c)), _cell_center(cal, Coord(row=r, col=c + 1))
-                scored_1x2.append(((safe_row, hb_adj, adj_c + adj_r), ((p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2)))
+                coords = (Coord(row=r, col=c), Coord(row=r, col=c + 1))
+                rot_h = 0 if default_horiz else 1
+                scored_1x2.append(
+                    ((safe_row, hb_adj, adj_c + adj_r), (_cells_bbox_center(cal, coords), rot_h, coords))
+                )
             else:
                 hb_adj = _hero_bag_edges(((r, c),))
-                scored_1x1.append(((safe_row, hb_adj, adj_c), _cell_center(cal, Coord(row=r, col=c))))
+                coords = (Coord(row=r, col=c),)
+                scored_1x1.append(((safe_row, hb_adj, adj_c), (_cell_center(cal, coords[0]), 0, coords)))
     scored_1x2.sort(key=lambda pair: pair[0], reverse=True)
     if min_w * min_h >= 2:
-        return [xy for _, xy in scored_1x2[:4]]
+        return [plan for _, plan in scored_1x2[:4]]
     scored_1x1.sort(key=lambda pair: pair[0], reverse=True)
-    return ([xy for _, xy in scored_1x2] + [xy for _, xy in scored_1x1])[:4]
+    return ([plan for _, plan in scored_1x2] + [plan for _, plan in scored_1x1])[:4]
+
+
+def _bag_candidate_targets(
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    *,
+    min_w: int = 1,
+    min_h: int = 1,
+) -> list[tuple[int, int]]:
+    """Return up to 4 candidate locked targets matching exact bag footprint (2x2, 1x3, 1x2, or 1x1)."""
+    return [
+        xy
+        for xy, _rot, _cells in _bag_candidate_plans(
+            cal, unlocked_mask, min_w=min_w, min_h=min_h
+        )
+    ]
 
 
 def _has_contiguous_pocket(empty_cells: list[Coord], w: int, h: int) -> bool:
@@ -432,19 +545,15 @@ def _has_contiguous_pocket(empty_cells: list[Coord], w: int, h: int) -> bool:
     return False
 
 
-def _exact_pocket_targets(
+def _exact_pocket_plans(
     cal: CalibrationConfig,
     empty_cells: list[Coord],
     w: int,
     h: int,
     *,
     limit: int = 4,
-) -> list[tuple[tuple[int, int], int, int]]:
-    """Return up to `limit` exact `((cx, cy), rot_steps, row_span)` targets for a `w×h` item.
-
-    Supports upright `(w, h)` (`rot_steps=0`) and 90°-rotated `(h, w)` (`rot_steps=1`)
-    rectangles of any dimension (including `1×3`, `3×1`, `2×2`, `2×3`, `1×2`, `2×1`).
-    """
+) -> list[tuple[tuple[int, int], int, int, tuple[Coord, ...]]]:
+    """Return up to `limit` exact `((cx, cy), rot_steps, row_span, target_cells)` plans for a `w×h` item."""
     w = max(1, int(w))
     h = max(1, int(h))
     if len(empty_cells) < w * h:
@@ -467,7 +576,9 @@ def _exact_pocket_targets(
     if w != h:
         orientations.append((w, h, 1))
 
-    scored: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, int]]] = []
+    scored: list[
+        tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, int, tuple[Coord, ...]]]
+    ] = []
     seen: set[tuple[tuple[int, int], int]] = set()
     for r_span, c_span, rot_steps in orientations:
         for c0 in empty_cells:
@@ -478,11 +589,7 @@ def _exact_pocket_targets(
             )
             if not all(c in empty_set for c in rect):
                 continue
-            pts = [_cell_center(cal, c) for c in rect]
-            xy = (
-                round(sum(p[0] for p in pts) / len(pts)),
-                round(sum(p[1] for p in pts) / len(pts)),
-            )
+            xy = _cells_bbox_center(cal, rect)
             key = (xy, rot_steps)
             if key in seen:
                 continue
@@ -501,12 +608,33 @@ def _exact_pocket_targets(
             scored.append(
                 (
                     (preserves_2x2, safe_row, wall_contact, prefer_upright),
-                    (xy, rot_steps, r_span),
+                    (xy, rot_steps, r_span, rect),
                 )
             )
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return [entry for _, entry in scored[:limit]]
+
+
+def _exact_pocket_targets(
+    cal: CalibrationConfig,
+    empty_cells: list[Coord],
+    w: int,
+    h: int,
+    *,
+    limit: int = 4,
+) -> list[tuple[tuple[int, int], int, int]]:
+    """Return up to `limit` exact `((cx, cy), rot_steps, row_span)` targets for a `w×h` item.
+
+    Supports upright `(w, h)` (`rot_steps=0`) and 90°-rotated `(h, w)` (`rot_steps=1`)
+    rectangles of any dimension (including `1×3`, `3×1`, `2×2`, `2×3`, `1×2`, `2×1`).
+    """
+    return [
+        (xy, rot_steps, r_span)
+        for xy, rot_steps, r_span, _rect in _exact_pocket_plans(
+            cal, empty_cells, w, h, limit=limit
+        )
+    ]
 
 
 def _board_candidate_targets(
