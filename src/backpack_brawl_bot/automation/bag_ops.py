@@ -546,7 +546,9 @@ class BagOpsMixin:
                     else 0
                 )
                 knocked_out = self._settle_delay_s > 0 and (
-                    after_st_cnt > before_st_cnt or len(displaced_cells) >= 1
+                    after_st_cnt > before_st_cnt
+                    or len(displaced_cells) >= 2
+                    or (len(displaced_cells) == 1 and len(occ_now_set) <= before_occ)
                 )
                 expected_tset = set(expected_target_cells) if expected_target_cells else set()
                 target_matched = (

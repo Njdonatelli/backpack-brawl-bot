@@ -458,4 +458,145 @@ def test_try_place_item_pre_filters_occupied_targets_and_reverts_net_knockout() 
     assert ctrl_ko.gesture_log[1]["y2"] > 1400, "Second gesture must revert misplaced item to Storage"
 
 
+def test_storage_rescue_tolerates_1cell_shimmer_when_board_grows_and_reverts_real_1x1_knockout() -> None:
+    cal_base = load_calibration()
+    cal = cal_base.scale_to(1600, 720)
+    catalog = load_catalog()
+
+    frame_with_blob = np.full((1600, 720, 3), (35, 30, 26), dtype=np.uint8)
+    frame_with_blob[1420:1540, 200:265] = (50, 210, 200)  # 1x2 item in Storage
+    frame_empty_st = np.full((1600, 720, 3), (35, 30, 26), dtype=np.uint8)
+
+    mask = [[False] * 9 for _ in range(6)]
+    for r in (1, 2, 3):
+        for c in (2, 3, 4, 5):
+            mask[r][c] = True
+
+    # Case 1: Clean 1x2 rescue lands on (1,2),(2,2) while 1 distant cell (3,5) shimmers off ->
+    # after_occ (4) > before_occ (3) and after_st_cnt (0) <= before_st_cnt (1): MUST NOT revert!
+    occ_shimmer = [
+        {Coord(row=2, col=4), Coord(row=2, col=5), Coord(row=3, col=5)},  # before (3)
+        {Coord(row=2, col=4), Coord(row=2, col=5), Coord(row=1, col=2), Coord(row=2, col=2)},  # after (4, 1 shimmer)
+    ]
+
+    class _ShimmerRec(BoardRecognizer):
+        def __init__(self, seq: list[set[Coord]]) -> None:
+            super().__init__(cal=cal_base, templates=TemplateLibrary(), catalog=catalog)
+            self.seq = seq
+            self.idx = 0
+
+        def detect_occupied_cells(self, image: np.ndarray, unlocked_mask: list[list[bool]]) -> set[Coord]:
+            del image, unlocked_mask
+            res = self.seq[min(self.idx, len(self.seq) - 1)]
+            self.idx += 1
+            return set(res)
+
+    ctrl1 = DryRunController(frames=[frame_empty_st, frame_empty_st], resolution=(720, 1600))
+    act1 = BackpackShopTurnAction(
+        recognizer=_ShimmerRec(occ_shimmer),
+        catalog=catalog,
+        calibration=cal_base,
+        controller=ctrl1,
+        settle_delay_s=0.01,
+        hero="ronan",
+    )
+    state = GameState(
+        screen=ScreenState.SHOP,
+        round_num=5,
+        gold=5,
+        grid=GridState(rows=6, cols=9, unlocked_mask=mask),
+    )
+    ops1: list[dict[str, object]] = []
+    act1._rescue_storage_sweep(frame_with_blob, state, cal, dy_off=160, executed_ops=ops1)
+    assert "revert_storage_bag" not in [op["kind"] for op in ops1]
+    assert any(op["kind"] == "rescue_storage" for op in ops1)
+
+    # Case 2: Real 1x1-for-1x1 knock-out (after_occ == before_occ == 3, 1 displaced) -> MUST revert!
+    occ_swap = [
+        {Coord(row=2, col=4), Coord(row=2, col=5), Coord(row=3, col=5)},  # before (3)
+        {Coord(row=2, col=4), Coord(row=2, col=5), Coord(row=1, col=2)},  # after (3, swapped out (3,5))
+    ]
+    ctrl2 = DryRunController(frames=[frame_with_blob, frame_with_blob], resolution=(720, 1600))
+    act2 = BackpackShopTurnAction(
+        recognizer=_ShimmerRec(occ_swap),
+        catalog=catalog,
+        calibration=cal_base,
+        controller=ctrl2,
+        settle_delay_s=0.01,
+        hero="ronan",
+    )
+    ops2: list[dict[str, object]] = []
+    act2._rescue_storage_sweep(frame_with_blob, state, cal, dy_off=160, executed_ops=ops2)
+    assert "revert_storage_bag" in [op["kind"] for op in ops2]
+
+
+def test_runner_detects_implicit_match_reset_when_unlocked_cells_collapse(tmp_path: Any) -> None:
+    import json
+    from pathlib import Path
+
+    from backpack_brawl_bot.automation.runner import BotRunner
+
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame_36 = np.full((1600, 720, 3), 36, dtype=np.uint8)
+    frame_16 = np.full((1600, 720, 3), 16, dtype=np.uint8)
+
+    # 3 turns at 36 unlocked cells, then turn 4 suddenly drops to 16 unlocked cells (fresh Match 2 R1!)
+    mask_36 = [[False] * 9 for _ in range(6)]
+    for r in range(4):
+        for c in range(9):
+            mask_36[r][c] = True
+    mask_16 = [[False] * 9 for _ in range(6)]
+    for r in (2, 3):
+        for c in range(1, 9):
+            mask_16[r][c] = True
+
+    class _CollapseRec(BoardRecognizer):
+        def __init__(self) -> None:
+            super().__init__(cal=cal, templates=TemplateLibrary(), catalog=catalog)
+
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.SHOP, 0.99
+
+        def detect_unlocked_mask(self, image: np.ndarray) -> list[list[bool]]:
+            use_16 = int(image[0, 0, 0]) == 16
+            return [list(r) for r in (mask_16 if use_16 else mask_36)]
+
+        def detect_occupied_cells(self, image: np.ndarray, unlocked_mask: list[list[bool]]) -> set[Coord]:
+            del image, unlocked_mask
+            return {Coord(row=2, col=4)}
+
+        def detect_live_shop_offers(self, image: np.ndarray) -> list[object]:
+            del image
+            return []
+
+    frames = [frame_36.copy() for _ in range(9)] + [frame_16.copy() for _ in range(15)]
+    ctrl = DryRunController(frames=frames, resolution=(720, 1600))
+    runner = BotRunner(
+        recognizer=_CollapseRec(),
+        catalog=catalog,
+        calibration=cal,
+        runs_dir=tmp_path,
+    )
+    rep = runner.run_live(
+        controller=ctrl,
+        max_matches=2,
+        max_turns=5,
+        poll_delay_s=0.0,
+        collect_rewards=False,
+        daily_revenue=False,
+        reassess_every_matches=0,
+        reassess_every_turns=0,
+    )
+    events = [json.loads(line) for line in Path(rep.log_path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    reset_events = [e for e in events if e.get("event") == "implicit_match_reset"]
+    assert reset_events, "Expected implicit_match_reset when unlocked cells collapsed 36 -> 16"
+    assert reset_events[0]["prev_unlocked"] == 36
+    assert reset_events[0]["cur_unlocked"] == 16
+    shop_rounds = [e["round_num"] for e in events if "unlocked_cells" in e]
+    assert 1 in shop_rounds[3:], f"Expected round_num to reset to 1 after collapse, got {shop_rounds}"
+
+
+
 

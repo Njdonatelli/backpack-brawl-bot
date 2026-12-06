@@ -777,6 +777,7 @@ class BotRunner:
         same_unknown_act_streak = 0
         consecutive_screencap_fails = 0
         consecutive_anr = 0
+        last_shop_unlocked = 0
 
         # Proactive pre-run guest health guard: cold-reboot a wedged/thrashing emulator
         # BEFORE starting a match instead of discovering a 30-ANR storm 20 minutes later.
@@ -1119,6 +1120,7 @@ class BotRunner:
                             last_battle_summary = None
                             round_start_ts = time.monotonic()
                             sent_milestones.clear()
+                            last_shop_unlocked = 0
                             tracker = self._new_tracker(hero, live_start=True)
                             shop_action.set_tracker(tracker)
                     # Sweep due/badged Home revenue surfaces (Chests, Endless Riches, Quests, Yule/Advent,
@@ -1314,6 +1316,67 @@ class BotRunner:
                                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                                 cal = self._calibration.scale_to(fh, fw)
                                 state = retry_state
+                    # Detect missed match-reset boundary: bags can never shrink by >=12 cells back to
+                    # <=20 within the same match, so a drop like 51 -> 18 proves a brand-new R1 match started.
+                    cur_shop_unlocked = sum(sum(r) for r in state.grid.unlocked_mask)
+                    if (
+                        match_turns >= 3
+                        and last_shop_unlocked >= 28
+                        and 8 <= cur_shop_unlocked <= 20
+                        and (last_shop_unlocked - cur_shop_unlocked) >= 12
+                    ):
+                        matches += 1
+                        tracker.save_json(
+                            log_path.parent / f"{log_path.stem}_m{match_idx}_state.json"
+                        )
+                        if match_outcome == "WIN":
+                            wins += 1
+                            consecutive_wins += 1
+                            max_win_streak = max(max_win_streak, consecutive_wins)
+                        else:
+                            consecutive_wins = 0
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "implicit_match_reset",
+                                "match_idx": match_idx,
+                                "prev_unlocked": last_shop_unlocked,
+                                "cur_unlocked": cur_shop_unlocked,
+                                "match_turns": match_turns,
+                                "matches_completed": matches,
+                            },
+                        )
+                        feed.emit(
+                            "ALERT",
+                            f"Detected fresh match start (unlocked {last_shop_unlocked}->{cur_shop_unlocked}); "
+                            f"resetting round & buy caps for Match {match_idx + 1}",
+                            level="warn",
+                        )
+                        if target_win_streak > 0 and consecutive_wins >= target_win_streak:
+                            stop_reason = f"target_win_streak_reached({consecutive_wins})"
+                            break
+                        if target_win_streak == 0 and matches >= max_matches:
+                            stop_reason = f"max_matches_reached({matches})"
+                            break
+                        if reassess_every_matches > 0 and matches >= reassess_every_matches:
+                            stop_reason = (
+                                f"periodic_reassessment_matches({matches}/{reassess_every_matches})"
+                            )
+                            break
+                        match_idx += 1
+                        match_turns = 0
+                        match_outcome = "UNKNOWN"
+                        match_end_seen = False
+                        consecutive_shop_turns = 1
+                        saw_battle_this_round = False
+                        assessed_battle_this_round = False
+                        extra_heart_taps_this_battle = 0
+                        last_battle_summary = None
+                        round_start_ts = time.monotonic()
+                        sent_milestones.clear()
+                        last_shop_unlocked = cur_shop_unlocked
+                        tracker = self._new_tracker(hero, live_start=True)
+                        shop_action.set_tracker(tracker)
                     turns += 1
                     match_turns += 1
                     tracker.round_num = match_turns
@@ -1353,6 +1416,9 @@ class BotRunner:
                     summary = shop_action.execute_turn(
                         state, frame_shape=(fh, fw), initial_frame=frame
                     )
+                    eff_unlocked = max(cur_shop_unlocked, int(summary.get("unlocked_cells") or 0))
+                    if eff_unlocked >= 8:
+                        last_shop_unlocked = eff_unlocked
                     tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                     gestures += int(summary.get("ops_count", 0))
                     self._append_jsonl(

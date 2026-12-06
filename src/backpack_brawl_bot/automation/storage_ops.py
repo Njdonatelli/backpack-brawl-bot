@@ -273,11 +273,15 @@ class StorageOpsMixin:
                         if self._settle_delay_s > 0 and after_frame is not None
                         else 0
                     )
+                    # Shimmer-safe knock-out check: catch net board loss, 2+ cell displacement,
+                    # Storage growth, or 1x1-for-1x1 swap (after_occ <= before_occ), without false-reverting
+                    # a clean multi-cell rescue when a distant glowing cell shimmers across the std threshold.
                     knocked_out = after_occ < before_occ or (
                         self._settle_delay_s > 0
                         and (
-                            len(displaced_board) >= 1
+                            len(displaced_board) >= 2
                             or (before_st_cnt >= 1 and after_st_cnt > before_st_cnt)
+                            or (len(displaced_board) == 1 and after_occ <= before_occ)
                         )
                     )
                     if knocked_out:
@@ -295,9 +299,9 @@ class StorageOpsMixin:
                     target_ok = (
                         target_cells is None
                         or bool(after_occ_set & set(target_cells))
-                        or (after_occ > before_occ and not displaced_board)
+                        or (after_occ > before_occ and len(displaced_board) <= 1)
                     )
-                    if after_occ > before_occ and not displaced_board and target_ok:
+                    if after_occ > before_occ and target_ok:
                         moved += 1
                         placed_this = True
                         break
@@ -416,7 +420,11 @@ class StorageOpsMixin:
                     )
                     occ_post_seat = len(occ_post_seat_set)
                     seat_displaced_cells = occ_pre_seat_set - occ_post_seat_set
-                    if occ_post_seat < occ_pre_seat or len(seat_displaced_cells) >= 1:
+                    if (
+                        occ_post_seat < occ_pre_seat
+                        or len(seat_displaced_cells) >= 2
+                        or (len(seat_displaced_cells) == 1 and occ_post_seat <= occ_pre_seat)
+                    ):
                         # Guard: seating unseated existing board items (e.g. bag or mis-sized blob) —
                         # pull it back from actual item center (tx, ty_raw) (NOT drag-offset ty!) to Storage!
                         self._controller.drag(tx, ty_raw, int(fw * 0.50), y_bot, duration_ms=260)
