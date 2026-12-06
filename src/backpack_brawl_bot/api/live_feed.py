@@ -127,7 +127,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v10";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v11";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -332,9 +332,10 @@ body{display:flex;flex-direction:column;padding:calc(6px + env(safe-area-inset-t
 .screen-placeholder.hidden{display:none}
 body.view-open .kpis{margin-top:4px}
 body.view-open .kpi{padding:2px 4px}
-body.view-big .kpis,body.view-big .controls,body.view-big .feed,body.view-big .teach{display:none}
+body.view-big .kpis,body.view-big .controls,body.view-big .feed-col,body.view-big .feed,body.view-big .teach{display:none}
 body.view-big .screen-pane{flex:1;min-height:0}
 body.view-big .screen-stage{flex:1;height:auto;max-height:none;min-height:0}
+body.view-big .screen-img{width:100%;height:100%;object-fit:contain}
 .lcd-split{flex:1;min-height:0;display:flex;flex-direction:column;gap:0}
 .feed-col{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
 @media (min-width:900px){
