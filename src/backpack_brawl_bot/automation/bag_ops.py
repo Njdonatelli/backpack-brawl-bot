@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from backpack_brawl_bot.automation.board_geometry import (
+    _assess_drop_knockout,
     _bag_candidate_plans,
     _board_candidate_targets,
     _button_center,
@@ -16,6 +17,7 @@ from backpack_brawl_bot.automation.board_geometry import (
     _item_row_span,
     _predict_knockout_items,
     _rotate_tap_xy,
+    _safe_revert_pickup_xy,
     _verified_occupied_cells,
 )
 from backpack_brawl_bot.automation.storage_vision import _find_storage_item_blobs
@@ -538,17 +540,17 @@ class BagOpsMixin:
                     if (self._settle_delay_s > 0 and expected_cells >= 2)
                     else 1
                 )
-                new_cells = occ_now_set - raw_before_occ
-                displaced_cells = raw_before_occ - occ_now_set
                 after_st_cnt = (
                     len(_find_storage_item_blobs(frame, cal))
                     if self._settle_delay_s > 0 and frame is not None
-                    else 0
+                    else None
                 )
-                knocked_out = self._settle_delay_s > 0 and (
-                    after_st_cnt > before_st_cnt
-                    or len(displaced_cells) >= 2
-                    or (len(displaced_cells) == 1 and len(occ_now_set) <= before_occ)
+                knocked_out, new_cells, displaced_cells = _assess_drop_knockout(
+                    raw_before_occ,
+                    occ_now_set,
+                    is_live=(self._settle_delay_s > 0),
+                    before_storage_count=(before_st_cnt if self._settle_delay_s > 0 else None),
+                    after_storage_count=after_st_cnt,
                 )
                 expected_tset = set(expected_target_cells) if expected_target_cells else set()
                 target_matched = (
@@ -602,12 +604,20 @@ class BagOpsMixin:
                     self._last_displaced_cells = set(displaced_cells)
                     if len(occ_now_set) < before_occ:
                         # Net board cells DROPPED (misplaced drop knocked out a larger item!).
-                        # Pull the misplaced item off (dx, dy) into Storage so immediate rescue
-                        # re-seats the higher-value displaced board item first.
-                        self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
-                        time.sleep(0.28)
-                        reverted = self._controller.screencap()
-                        return False, reverted, None
+                        # Pull ONLY from a confirmed newly occupied cell (never blind bbox notch) into Storage.
+                        rev_xy = _safe_revert_pickup_xy(
+                            cal,
+                            new_cells,
+                            (dx, dy),
+                            allow_blind_fallback=(self._settle_delay_s <= 0),
+                        )
+                        if rev_xy is not None:
+                            self._controller.drag(rev_xy[0], rev_xy[1], int(fw * 0.50), y_bot, duration_ms=260)
+                            if self._settle_delay_s > 0:
+                                time.sleep(0.28)
+                            reverted = self._controller.screencap()
+                            return False, reverted, None
+                        return False, frame, None
                     if len(new_cells) >= min_occ_delta and len(occ_now_set) >= before_occ:
                         origin = (
                             Coord(
@@ -680,12 +690,23 @@ class BagOpsMixin:
                                     else 1
                                 )
                                 min_occ_delta = 2 if expected_cells >= 3 else 1
-                                retry_displaced = raw_before_occ - occ_retry
+                                retry_st_cnt = (
+                                    len(_find_storage_item_blobs(retry_frame, cal))
+                                    if retry_frame is not None
+                                    else None
+                                )
+                                retry_knocked, new_cells, _retry_disp = _assess_drop_knockout(
+                                    raw_before_occ,
+                                    occ_retry,
+                                    is_live=(self._settle_delay_s > 0),
+                                    before_storage_count=len(st_blobs),
+                                    after_storage_count=retry_st_cnt,
+                                )
                                 if (
                                     len(occ_retry) >= before_occ + min_occ_delta
-                                    and not retry_displaced
+                                    and len(new_cells) >= min_occ_delta
+                                    and not retry_knocked
                                 ):
-                                    new_cells = occ_retry - raw_before_occ
                                     origin = (
                                         Coord(
                                             row=min(c.row for c in alt_tcells),

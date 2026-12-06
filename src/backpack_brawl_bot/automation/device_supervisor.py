@@ -18,6 +18,8 @@ DEFAULT_ADB_TASK_NAME = "BBB ADB Server"
 DEFAULT_EMULATOR_SCRIPT = (
     Path(__file__).resolve().parents[3] / "scripts" / "start_emulator.ps1"
 )
+_VALID_TASK_NAME_RE = re.compile(r"^[A-Za-z0-9 _.-]{1,80}$")
+_VALID_SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,8 @@ class DeviceSupervisor:
             raise ValueError("max_recoveries_per_hour must be >= 0")
         if window_s <= 0:
             raise ValueError("window_s must be > 0")
+        if not _VALID_TASK_NAME_RE.fullmatch(str(adb_task_name or "")):
+            raise ValueError(f"Invalid adb_task_name: {adb_task_name!r}")
         self._clock = clock
         self._run_cmd: Callable[[list[str]], Any] = run_cmd or _default_run_cmd
         self._reconnect_fn = reconnect_fn
@@ -221,13 +225,27 @@ class DeviceSupervisor:
         never false-trigger a restart, while catching sustained SwiftShader/system_server
         thrashing (`load_5m >= 12.0`) or heavy swap exhaustion (`swap_used_mb >= 1650`).
         """
+        clean_serial = str(serial or "").strip()
+        if not _VALID_SERIAL_RE.fullmatch(clean_serial):
+            raise ValueError(f"Invalid ADB serial: {serial!r}")
         shell_cmd = (
             "cat /proc/uptime; echo ---; cat /proc/loadavg; echo ---; "
             "grep -E 'MemAvailable|SwapTotal|SwapFree' /proc/meminfo"
         )
-        cmd = ["adb", "-s", serial, "shell", shell_cmd]
+        cmd = ["adb", "-s", clean_serial, "shell", shell_cmd]
         rc, out = self._exec(cmd)
         if rc != 0 or not out:
+            low_out = (out or "").lower()
+            if "timed out" in low_out or "timeout" in low_out:
+                return GuestHealthStatus(
+                    healthy=False,
+                    uptime_s=0.0,
+                    load_1m=0.0,
+                    load_5m=0.0,
+                    mem_available_mb=0.0,
+                    swap_used_mb=0.0,
+                    reason="adb_probe_timeout",
+                )
             return GuestHealthStatus(
                 healthy=True,
                 uptime_s=0.0,

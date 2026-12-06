@@ -430,10 +430,20 @@ def _handle_unknown_screen(
                     return f"relic_{btn_kw}", False, texts
         return "relic_center_tap", False, texts
 
-    # 5. Priority OCR buttons (never tap "survival", ads, real-money prices, or destructive run/guild exits)
+    # 5. Priority OCR buttons (never tap "survival", ads, real-money prices, gem-reroll, or destructive exits)
     has_spend_or_iap_signal = any(
         sig in joined
-        for sig in ("$", "usd", "buy", "purchase", "limited offer", "special offer", "empty tiles", "gems")
+        for sig in (
+            "$",
+            "usd",
+            "buy",
+            "purchase",
+            "limited offer",
+            "special offer",
+            "empty tiles",
+            "gems",
+            "next opponent",
+        )
     )
     for kw in (
         "finish",
@@ -465,7 +475,7 @@ def _handle_unknown_screen(
                 len(txt) <= max_len
                 and "$" not in txt
                 and not any(
-                    bad in low for bad in ("survival", "buy", "gems", "pass", "watch ad")
+                    bad in low for bad in ("survival", "buy", "gems", "pass", "watch ad", "reroll")
                 )
                 and low != "ad"
                 and pat.search(low)
@@ -777,6 +787,8 @@ class BotRunner:
         same_unknown_act_streak = 0
         consecutive_screencap_fails = 0
         consecutive_anr = 0
+        anr_timestamps: list[float] = []
+        healthy_screen_streak = 0
         last_shop_unlocked = 0
 
         # Proactive pre-run guest health guard: cold-reboot a wedged/thrashing emulator
@@ -884,7 +896,11 @@ class BotRunner:
                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                 anr_hit = _detect_android_anr_dismiss_point(frame, self._recognizer.ocr_fn)
                 if anr_hit is not None:
-                    consecutive_anr += 1
+                    now_anr = time.monotonic()
+                    anr_timestamps = [t for t in anr_timestamps if (now_anr - t) <= 90.0]
+                    anr_timestamps.append(now_anr)
+                    consecutive_anr = max(consecutive_anr + 1, len(anr_timestamps))
+                    healthy_screen_streak = 0
                     ax, ay, alabel = anr_hit
                     ctrl.click(ax, ay)
                     gestures += 1
@@ -956,6 +972,8 @@ class BotRunner:
                             )
                             if rec_res.recovered:
                                 consecutive_anr = 0
+                                anr_timestamps.clear()
+                                healthy_screen_streak = 0
                                 idle_polls = 0
                                 round_start_ts = time.monotonic()
                                 feed.emit(
@@ -991,7 +1009,13 @@ class BotRunner:
                     ScreenState.POST_BATTLE,
                     ScreenState.MATCH_END,
                 ):
-                    consecutive_anr = 0
+                    healthy_screen_streak += 1
+                    # Require 2 consecutive healthy gameplay screens before clearing ANR streak so
+                    # flickering ANR->flash->ANR storms still escalate to Stage 1/2 recovery.
+                    if healthy_screen_streak >= 2:
+                        consecutive_anr = 0
+                else:
+                    healthy_screen_streak = 0
                 if screen.value != last_emitted_screen:
                     last_emitted_screen = screen.value
                     feed.emit(
@@ -1318,18 +1342,53 @@ class BotRunner:
                                 state = retry_state
                     # Detect missed match-reset boundary: bags can never shrink by >=12 cells back to
                     # <=20 within the same match, so a drop like 51 -> 18 proves a brand-new R1 match started.
+                    # Confirm over 2 frames + trophy check on live runs so a single occluded tooltip/fade
+                    # frame can never wipe an active match mid-run.
                     cur_shop_unlocked = sum(sum(r) for r in state.grid.unlocked_mask)
-                    if (
+                    suspect_reset = (
                         match_turns >= 3
                         and last_shop_unlocked >= 28
                         and 8 <= cur_shop_unlocked <= 20
                         and (last_shop_unlocked - cur_shop_unlocked) >= 12
-                    ):
+                    )
+                    confirmed_reset = False
+                    if suspect_reset:
+                        if poll_delay_s > 0:
+                            time.sleep(0.6)
+                            confirm_frame = ctrl.screencap()
+                            if confirm_frame is not None:
+                                confirm_mask = self._recognizer.detect_unlocked_mask(confirm_frame)
+                                confirm_unlocked = sum(sum(r) for r in confirm_mask)
+                                confirm_trophies = _read_shop_trophies(confirm_frame, self._recognizer)
+                                trophies_ok = confirm_trophies is None or confirm_trophies <= 1
+                                if (
+                                    8 <= confirm_unlocked <= 20
+                                    and (last_shop_unlocked - confirm_unlocked) >= 12
+                                    and trophies_ok
+                                ):
+                                    confirmed_reset = True
+                                    frame = confirm_frame
+                                    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                                    cal = self._calibration.scale_to(fh, fw)
+                                    state = _recognize_game_state(self._recognizer, frame)
+                                    cur_shop_unlocked = confirm_unlocked
+                                elif confirm_unlocked > cur_shop_unlocked:
+                                    # Confirmation frame recovered from transient occlusion; adopt it so
+                                    # the turn runs on the real board and last_shop_unlocked isn't poisoned.
+                                    frame = confirm_frame
+                                    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                                    cal = self._calibration.scale_to(fh, fw)
+                                    state = _recognize_game_state(self._recognizer, frame)
+                                    cur_shop_unlocked = confirm_unlocked
+                        else:
+                            confirm_trophies = _read_shop_trophies(frame, self._recognizer)
+                            confirmed_reset = confirm_trophies is None or confirm_trophies <= 1
+                    if confirmed_reset:
                         matches += 1
                         tracker.save_json(
                             log_path.parent / f"{log_path.stem}_m{match_idx}_state.json"
                         )
-                        if match_outcome == "WIN":
+                        if match_outcome == "WIN" or getattr(tracker, "trophies", 0) >= 15:
                             wins += 1
                             consecutive_wins += 1
                             max_win_streak = max(max_win_streak, consecutive_wins)

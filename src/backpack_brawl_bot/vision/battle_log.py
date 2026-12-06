@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,21 @@ _GET_HEART_RE = re.compile(r"\bget\s*[1lI]\b", re.IGNORECASE)
 
 # Common OCR glyph confusions on numeric table cells (e.g. '97' -> 'L6', '10' -> 'l0').
 _DIGIT_TRANSLATE = str.maketrans({"O": "0", "o": "0", "I": "1", "l": "1", "|": "1", "S": "5"})
+
+
+@dataclass
+class ItemCombatStat:
+    """Per-item combat telemetry parsed from the 'Fight statistics -> Items' view."""
+
+    name: str
+    damage: int = 0
+    blocked: int = 0
+    armor: int = 0
+    health: int = 0
+    hits: int = 0
+    missed: int = 0
+    out_of_stamina: int = 0
+    inactive: bool = False
 
 
 @dataclass
@@ -49,6 +64,7 @@ class CombatSideStats:
     attacks_dodged: int = 0
     out_of_resources: int = 0
     duration_s: float = 0.0
+    items: list[ItemCombatStat] = field(default_factory=list)
 
     @property
     def dps(self) -> float:
@@ -458,6 +474,196 @@ def capture_settled_end_board(
     return restored, gestures, saved
 
 
+_ITEM_STAT_ROW_LABELS: frozenset[str] = frozenset(
+    {
+        "damage",
+        "blocked",
+        "gain armor",
+        "armor",
+        "health",
+        "overheal",
+        "hits",
+        "missed",
+        "critical hits",
+        "out of stamina",
+        "out of resources",
+        "remove armor",
+        "remove stamina",
+        "remove luck",
+        "remove thorns",
+        "remove haste",
+        "inflict bleed",
+        "inflict burn",
+        "inflict chill",
+        "inflict curse",
+        "inflict blind",
+        "inflict poison",
+        "inflict insanity",
+        "gain luck",
+        "gain haste",
+        "gain thorns",
+        "gain empower",
+        "gain mana",
+        "gain stamina",
+        "gain regeneration",
+        "gain lifesteal",
+        "resist bleed",
+        "resist burn",
+        "resist poison",
+        "resist blind",
+        "resist curse",
+        "resist chill",
+        "nothing to see here...",
+        "nothing to see here",
+        "type",
+        "amount",
+    }
+)
+
+
+def parse_fight_items_boxes(
+    boxes: list[OcrBox],
+    *,
+    frame_height: int = 1600,
+    frame_width: int = 720,
+) -> list[ItemCombatStat]:
+    """Parse per-item headers and expanded metrics from 'Fight statistics -> ★ Items'."""
+    if not boxes:
+        return []
+    table_y_min = int(frame_height * 0.41)
+    table_y_max = int(frame_height * 0.90)
+    amount_x_min = int(frame_width * 0.50)
+    row_tol = max(14, int(frame_height * 0.016))
+
+    table_boxes = [b for b in boxes if table_y_min <= b.cy <= table_y_max]
+    left_boxes = sorted(
+        (b for b in table_boxes if b.cx < amount_x_min and len(b.text.strip()) >= 2),
+        key=lambda b: b.cy,
+    )
+    amount_boxes = [b for b in table_boxes if b.cx >= amount_x_min]
+
+    def _row_num(label_box: OcrBox) -> int | None:
+        best_val: int | None = None
+        best_dy = row_tol + 1
+        for ab in amount_boxes:
+            dy = abs(ab.cy - label_box.cy)
+            if dy <= row_tol and dy < best_dy:
+                # Ignore percentage column ("65%"); prefer the integer/float metric bar value.
+                raw_txt = ab.text.strip()
+                if "%" in raw_txt:
+                    continue
+                cleaned = raw_txt.translate(_DIGIT_TRANSLATE)
+                m_num = re.fullmatch(r"\d+(?:\.\d+)?", cleaned)
+                if m_num:
+                    best_val = round(float(m_num.group(0)))
+                    best_dy = dy
+        return best_val
+
+    items: list[ItemCombatStat] = []
+    cur: ItemCombatStat | None = None
+    for b in left_boxes:
+        txt = b.text.strip()
+        low = txt.lower()
+        if low in ("type", "amount"):
+            continue
+        is_metric_row = (
+            low in _ITEM_STAT_ROW_LABELS
+            or low.startswith(("inflict ", "gain ", "remove ", "resist ", "cleanse "))
+        )
+        if not is_metric_row:
+            # Filter out stray pure numbers or punctuation
+            if not any(ch.isalpha() for ch in txt) or len(txt) < 3:
+                continue
+            cur = ItemCombatStat(name=txt)
+            items.append(cur)
+            continue
+        if cur is None:
+            continue
+        if "nothing to see here" in low:
+            cur.inactive = True
+            continue
+        val = _row_num(b)
+        if val is None:
+            continue
+        if low == "damage":
+            cur.damage = max(cur.damage, val)
+        elif low == "blocked":
+            cur.blocked = max(cur.blocked, val)
+        elif low in ("gain armor", "armor"):
+            cur.armor = max(cur.armor, val)
+        elif low == "health":
+            cur.health = max(cur.health, val)
+        elif low == "hits":
+            cur.hits = max(cur.hits, val)
+        elif low == "missed":
+            cur.missed = max(cur.missed, val)
+        elif low == "out of stamina":
+            cur.out_of_stamina = max(cur.out_of_stamina, val)
+    return items
+
+
+def _capture_items_view_for_active_tab(
+    ctrl: DeviceController,
+    detect_boxes: Any,
+    tab_frame: np.ndarray,
+    tab_boxes: list[OcrBox],
+    *,
+    settle_delay_s: float,
+) -> tuple[list[ItemCombatStat], int]:
+    """Switch the 'Fight statistics' category dropdown from 'Stats' to '★ Items' and parse items."""
+    fh, fw = int(tab_frame.shape[0]), int(tab_frame.shape[1])
+    dropdown_box = next(
+        (
+            b
+            for b in tab_boxes
+            if int(fh * 0.33) <= b.cy <= int(fh * 0.42)
+            and b.cx <= int(fw * 0.55)
+            and any(k in b.text.strip().lower() for k in ("stats", "items", "buffs", "debuffs"))
+        ),
+        None,
+    )
+    if dropdown_box is None:
+        return [], 0
+    if "items" in dropdown_box.text.strip().lower():
+        return parse_fight_items_boxes(tab_boxes, frame_height=fh, frame_width=fw), 0
+
+    gestures = 0
+    ctrl.click(int(dropdown_box.cx), int(dropdown_box.cy))
+    gestures += 1
+    if settle_delay_s > 0:
+        time.sleep(min(0.45, max(0.25, settle_delay_s * 0.65)))
+    menu_frame = ctrl.screencap()
+    menu_boxes = detect_boxes(menu_frame)
+    items_opt = next(
+        (
+            b
+            for b in menu_boxes
+            if int(fh * 0.40) <= b.cy <= int(fh * 0.65)
+            and b.cx <= int(fw * 0.55)
+            and "items" in b.text.strip().lower()
+        ),
+        None,
+    )
+    if items_opt is None:
+        # Dismiss open dropdown safely by tapping the dropdown header again.
+        ctrl.click(int(dropdown_box.cx), int(dropdown_box.cy))
+        gestures += 1
+        return [], gestures
+
+    ctrl.click(int(items_opt.cx), int(items_opt.cy))
+    gestures += 1
+    if settle_delay_s > 0:
+        time.sleep(min(0.45, max(0.25, settle_delay_s * 0.65)))
+    items_frame = ctrl.screencap()
+    items_boxes = detect_boxes(items_frame)
+    parsed = parse_fight_items_boxes(
+        items_boxes,
+        frame_height=int(items_frame.shape[0]),
+        frame_width=int(items_frame.shape[1]),
+    )
+    return parsed, gestures
+
+
 def capture_and_assess_battle_log(
     ctrl: DeviceController,
     recognizer: BoardRecognizer,
@@ -467,6 +673,7 @@ def capture_and_assess_battle_log(
     outcome: str,
     capture_opponent: bool = True,
     save_opponent: bool = False,
+    capture_items: bool = True,
     settle_delay_s: float = 0.55,
     save_dir: Path | None = None,
     prefix: str | None = None,
@@ -530,6 +737,8 @@ def capture_and_assess_battle_log(
     )
 
     opp_stats: CombatSideStats | None = None
+    opp_frame: np.ndarray | None = None
+    o_boxes: list[OcrBox] = []
     if capture_opponent:
         opp_x, opp_y = _button_xy(scaled_cal, "battle_log_opp_tab", (0.75, 0.119))
         ctrl.click(opp_x, opp_y)
@@ -553,6 +762,46 @@ def capture_and_assess_battle_log(
                 frame_width=int(opp_frame.shape[1]),
                 side="opponent",
             )
+
+    # Read ★ Items view AFTER both tabs' Stats are captured (Fight Statistics remembers the
+    # dropdown selection across tabs, so switching once captures both opponent and player items).
+    if capture_items and settle_delay_s > 0:
+        if opp_stats is not None and opp_frame is not None:
+            o_items, o_item_g = _capture_items_view_for_active_tab(
+                ctrl,
+                detect_boxes,
+                opp_frame,
+                o_boxes,
+                settle_delay_s=settle_delay_s,
+            )
+            gestures += o_item_g
+            if o_items:
+                opp_stats.items = o_items
+            if o_item_g > 0:
+                pl_x, pl_y = _button_xy(scaled_cal, "battle_log_player_tab", (0.25, 0.119))
+                ctrl.click(pl_x, pl_y)
+                gestures += 1
+                time.sleep(max(0.30, settle_delay_s * 0.65))
+                p_items_frame = ctrl.screencap()
+                p_items_boxes = detect_boxes(p_items_frame)
+                p_items = parse_fight_items_boxes(
+                    p_items_boxes,
+                    frame_height=int(p_items_frame.shape[0]),
+                    frame_width=int(p_items_frame.shape[1]),
+                )
+                if p_items:
+                    player_stats.items = p_items
+        else:
+            p_items, p_item_g = _capture_items_view_for_active_tab(
+                ctrl,
+                detect_boxes,
+                player_frame,
+                p_boxes,
+                settle_delay_s=settle_delay_s,
+            )
+            gestures += p_item_g
+            if p_items:
+                player_stats.items = p_items
 
     # 2. Tap top-left Back arrow to return cleanly to the post-battle overlay.
     back_x, back_y = _button_xy(scaled_cal, "battle_log_back", (0.083, 0.046))

@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from backpack_brawl_bot.automation.board_geometry import (
+    _assess_drop_knockout,
     _bag_candidate_targets,
     _bag_min_dims,
     _board_candidate_targets,
@@ -17,6 +18,7 @@ from backpack_brawl_bot.automation.board_geometry import (
     _find_empty_unlocked_cells,
     _has_contiguous_pocket,
     _rotate_tap_xy,
+    _safe_revert_pickup_xy,
     _sell_drop_xy,
     _verified_occupied_cells,
 )
@@ -267,31 +269,35 @@ class StorageOpsMixin:
                         after_frame, current_state.grid.unlocked_mask
                     )
                     after_occ = len(after_occ_set)
-                    displaced_board = raw_occ_now - after_occ_set
                     after_st_cnt = (
                         len(_find_storage_item_blobs(after_frame, cal))
                         if self._settle_delay_s > 0 and after_frame is not None
-                        else 0
+                        else None
                     )
-                    # Shimmer-safe knock-out check: catch net board loss, 2+ cell displacement,
-                    # Storage growth, or 1x1-for-1x1 swap (after_occ <= before_occ), without false-reverting
-                    # a clean multi-cell rescue when a distant glowing cell shimmers across the std threshold.
-                    knocked_out = after_occ < before_occ or (
-                        self._settle_delay_s > 0
-                        and (
-                            len(displaced_board) >= 2
-                            or (before_st_cnt >= 1 and after_st_cnt > before_st_cnt)
-                            or (len(displaced_board) == 1 and after_occ <= before_occ)
-                        )
+                    knocked_out, new_cells, displaced_board = _assess_drop_knockout(
+                        raw_occ_now,
+                        after_occ_set,
+                        is_live=(self._settle_delay_s > 0),
+                        before_storage_count=(before_st_cnt if before_st_cnt >= 1 else None),
+                        after_storage_count=after_st_cnt,
                     )
                     if knocked_out:
-                        # Guard: misplaced Storage drop (wrong orientation or undetected bag)
-                        # knocked existing board item(s) out. Revert it from (dx, dy) to Storage and skip.
-                        self._controller.drag(dx, dy, int(fw * 0.50), y_bot, duration_ms=260)
-                        executed_ops.append({"kind": "revert_storage_bag", "slot_index": attempts - 1})
-                        if self._settle_delay_s > 0:
-                            time.sleep(0.28)
-                        last_frame = self._controller.screencap()
+                        # Guard: misplaced Storage drop knocked existing board item(s) out.
+                        # Only pull back from a confirmed newly occupied cell on live runs (never blind bbox).
+                        rev_xy = _safe_revert_pickup_xy(
+                            cal,
+                            new_cells,
+                            (dx, dy),
+                            allow_blind_fallback=(self._settle_delay_s <= 0),
+                        )
+                        if rev_xy is not None:
+                            self._controller.drag(rev_xy[0], rev_xy[1], int(fw * 0.50), y_bot, duration_ms=260)
+                            executed_ops.append({"kind": "revert_storage_bag", "slot_index": attempts - 1})
+                            if self._settle_delay_s > 0:
+                                time.sleep(0.28)
+                            last_frame = self._controller.screencap()
+                        else:
+                            last_frame = after_frame
                         skipped_items.append((sx, sy))
                         placed_this = True  # Handled; advance to next distinct blob.
                         break
@@ -419,18 +425,25 @@ class StorageOpsMixin:
                         last_frame, current_state.grid.unlocked_mask
                     )
                     occ_post_seat = len(occ_post_seat_set)
-                    seat_displaced_cells = occ_pre_seat_set - occ_post_seat_set
-                    if (
-                        occ_post_seat < occ_pre_seat
-                        or len(seat_displaced_cells) >= 2
-                        or (len(seat_displaced_cells) == 1 and occ_post_seat <= occ_pre_seat)
-                    ):
-                        # Guard: seating unseated existing board items (e.g. bag or mis-sized blob) —
-                        # pull it back from actual item center (tx, ty_raw) (NOT drag-offset ty!) to Storage!
-                        self._controller.drag(tx, ty_raw, int(fw * 0.50), y_bot, duration_ms=260)
-                        executed_ops.append({"kind": "revert_cpsat_seat", "dims": (tw, th)})
-                        time.sleep(0.28)
-                        last_frame = self._controller.screencap()
+                    seat_knocked, seat_new_cells, _seat_disp = _assess_drop_knockout(
+                        occ_pre_seat_set,
+                        occ_post_seat_set,
+                        is_live=(self._settle_delay_s > 0),
+                    )
+                    if seat_knocked:
+                        # Guard: seating unseated existing board items — pull back ONLY from a
+                        # confirmed newly occupied cell center (never blind bbox/offset)!
+                        rev_xy = _safe_revert_pickup_xy(
+                            cal,
+                            seat_new_cells,
+                            (tx, ty_raw),
+                            allow_blind_fallback=(self._settle_delay_s <= 0),
+                        )
+                        if rev_xy is not None:
+                            self._controller.drag(rev_xy[0], rev_xy[1], int(fw * 0.50), y_bot, duration_ms=260)
+                            executed_ops.append({"kind": "revert_cpsat_seat", "dims": (tw, th)})
+                            time.sleep(0.28)
+                            last_frame = self._controller.screencap()
                         seat_displaced = True
                         break
                     if occ_post_seat > occ_pre_seat:

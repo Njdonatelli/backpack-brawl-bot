@@ -149,6 +149,68 @@ def _predict_knockout_items(
     return occ_overlap, hit_items
 
 
+def _assess_drop_knockout(
+    before_occ: set[Coord],
+    after_occ: set[Coord],
+    *,
+    is_live: bool,
+    before_storage_count: int | None = None,
+    after_storage_count: int | None = None,
+) -> tuple[bool, set[Coord], set[Coord]]:
+    """Single source of truth for shimmer-safe drop knock-out detection across buy, rescue, and repack.
+
+    Returns `(knocked_out, new_cells, displaced_cells)`:
+    - Always flags net board cell loss (`len(after_occ) < len(before_occ)`).
+    - On live runs, also flags Storage growth, `>= 2` displaced cells, or a 1-for-1 swap
+      (`len(displaced_cells) == 1 and len(after_occ) <= len(before_occ)`), while tolerating
+      1 distant glowing/shimmering cell when net board occupancy clearly grew.
+    """
+    new_cells = after_occ - before_occ
+    displaced_cells = before_occ - after_occ
+    storage_grew = (
+        is_live
+        and before_storage_count is not None
+        and after_storage_count is not None
+        and after_storage_count > before_storage_count
+    )
+    knocked_out = len(after_occ) < len(before_occ) or (
+        is_live
+        and (
+            storage_grew
+            or len(displaced_cells) >= 2
+            or (len(displaced_cells) == 1 and len(after_occ) <= len(before_occ))
+        )
+    )
+    return knocked_out, new_cells, displaced_cells
+
+
+def _safe_revert_pickup_xy(
+    calibration: CalibrationConfig,
+    new_cells: set[Coord],
+    fallback_xy: tuple[int, int],
+    *,
+    allow_blind_fallback: bool = False,
+) -> tuple[int, int] | None:
+    """Pick a confirmed newly occupied cell center to drag back to Storage on knock-out revert.
+
+    Avoids dragging from an L/T-shape's empty inner bbox notch or dragging an innocent neighbor
+    when the misplaced drop bounced back to Storage (`new_cells` empty on live runs).
+    """
+    if new_cells:
+        fx, fy = fallback_xy
+        best_cell = min(
+            new_cells,
+            key=lambda c: (
+                (_cell_center(calibration, c)[0] - fx) ** 2
+                + (_cell_center(calibration, c)[1] - fy) ** 2,
+                c.row,
+                c.col,
+            ),
+        )
+        return _cell_center(calibration, best_cell)
+    return fallback_xy if allow_blind_fallback else None
+
+
 def _footprint_center(
     calibration: CalibrationConfig,
     origin: Coord,

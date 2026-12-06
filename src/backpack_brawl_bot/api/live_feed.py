@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import functools
+import hmac
 import json
+import os
+import re
 import shutil
 import socket
 import struct
@@ -33,6 +36,18 @@ from backpack_brawl_bot.automation.user_feedback import (
 )
 
 MAX_FEEDBACK_BODY_BYTES = 4096
+MAX_STREAM_BUF_BYTES = 2 * 1024 * 1024
+MAX_STREAM_CLIENTS = 6
+_FEEDBACK_RATE_WINDOW_S = 60.0
+_FEEDBACK_RATE_MAX_PER_WINDOW = 30
+_VALID_SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
+
+def _validate_device_serial(serial: str) -> str:
+    cleaned = str(serial or "").strip()
+    if not _VALID_SERIAL_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid ADB device serial: {serial!r}")
+    return cleaned
 
 # 16x16 pixel-art Game Boy DMG-01 icon palette & sprite (upscaled crisp nearest-neighbor).
 _ICON_PALETTE: dict[str, tuple[int, int, int, int]] = {
@@ -1226,6 +1241,10 @@ def _adb_socket_exec(
 ) -> tuple[bytes | None, str]:
     """Execute an ADB service over the running adb daemon's tcp:5037 protocol (zero subprocesses,
     zero adb.exe binary version-mismatch risk)."""
+    try:
+        device_serial = _validate_device_serial(device_serial)
+    except ValueError:
+        return None, "invalid_device_serial"
 
     def _send_cmd(sock: socket.socket, cmd: str) -> tuple[bool, str]:
         payload = f"{len(cmd):04x}{cmd}".encode("ascii")
@@ -1447,7 +1466,7 @@ class _EmulatorVideoStream:
         target_fps: int = 30,
         idle_shutdown_s: float = 4.0,
     ) -> None:
-        self._device_serial = device_serial
+        self._device_serial = _validate_device_serial(device_serial)
         self._screen_cache = screen_cache
         self._size = size
         self._bit_rate = bit_rate
@@ -1492,7 +1511,7 @@ class _EmulatorVideoStream:
             self._cond.notify_all()
 
     def stop(self) -> None:
-        """Immediately halt producer thread and kill child processes."""
+        """Immediately halt producer thread, kill child processes, and stop guest screenrecord."""
         with self._cond:
             self._stop_requested = True
             self._clients = 0
@@ -1500,6 +1519,16 @@ class _EmulatorVideoStream:
             self._cond.notify_all()
         for proc in procs:
             self._terminate_proc(proc)
+        if self._use_screenrecord:
+            self._stop_guest_screenrecord()
+
+    def _stop_guest_screenrecord(self) -> None:
+        """Send SIGINT to any lingering guest screenrecord process so SwiftShader CPU returns to 0%."""
+        _adb_socket_exec(
+            self._device_serial,
+            "exec:pkill -2 screenrecord",
+            timeout_s=1.5,
+        )
 
     @staticmethod
     def _terminate_proc(proc: subprocess.Popen[bytes]) -> None:
@@ -1527,6 +1556,18 @@ class _EmulatorVideoStream:
             if self._latest_jpg is None and wait_s > 0:
                 self._cond.wait(timeout=wait_s)
             return self._latest_jpg
+
+    def get_frame_if_newer(
+        self,
+        last_seq: int,
+        *,
+        wait_s: float = 0.25,
+    ) -> tuple[bytes | None, int]:
+        """Wait up to `wait_s` for `_frame_seq != last_seq` and return `(jpg, current_seq)`."""
+        with self._cond:
+            if self._frame_seq == last_seq and wait_s > 0 and not self._stop_requested:
+                self._cond.wait(timeout=wait_s)
+            return self._latest_jpg, self._frame_seq
 
     def status(self) -> dict[str, Any]:
         """Return live stream diagnostics (rolling source FPS, target FPS, active clients)."""
@@ -1704,6 +1745,9 @@ class _EmulatorVideoStream:
                     if e_idx == -1:
                         if s_idx > 0:
                             del buf[:s_idx]
+                        if len(buf) > MAX_STREAM_BUF_BYTES:
+                            # Guard against malformed ffmpeg streams without EOI causing unbounded RAM growth.
+                            buf.clear()
                         break
                     jpg = bytes(buf[s_idx : e_idx + 2])
                     del buf[: e_idx + 2]
@@ -1718,6 +1762,7 @@ class _EmulatorVideoStream:
                 self._terminate_proc(sr)
             if ff is not None:
                 self._terminate_proc(ff)
+            self._stop_guest_screenrecord()
             with self._cond:
                 self._procs = []
         return produced
@@ -1749,10 +1794,20 @@ def create_live_feed_server(
     screen_jpeg_quality: int = 72,
     screen_provider: Callable[[], bytes | None] | None = None,
     stream_fps: int = 30,
+    auth_token: str | None = None,
+    max_stream_clients: int = MAX_STREAM_CLIENTS,
 ) -> ThreadingHTTPServer:
     """Create a stdlib ThreadingHTTPServer serving the Game Boy PWA + SSE live thought feed."""
+    clean_serial = _validate_device_serial(device_serial)
+    expected_token = (auth_token or "").strip() or None
+    stream_client_limit = max(1, int(max_stream_clients))
+    feedback_rate_lock = threading.Lock()
+    feedback_rate_hits: dict[str, deque[float]] = {}
+    stream_clients_lock = threading.Lock()
+    active_stream_clients = 0
+
     screen_cache = _EmulatorScreenCache(
-        device_serial=device_serial,
+        device_serial=clean_serial,
         ttl_s=screen_cache_ttl_s,
         max_width=screen_max_width,
         quality=screen_jpeg_quality,
@@ -1760,7 +1815,7 @@ def create_live_feed_server(
         shared_frame_path=runs_dir / "live_screen.jpg",
     )
     video_stream = _EmulatorVideoStream(
-        device_serial=device_serial,
+        device_serial=clean_serial,
         screen_cache=screen_cache,
         use_screenrecord=(screen_provider is None),
         target_fps=max(30, int(stream_fps)),
@@ -1785,6 +1840,9 @@ def create_live_feed_server(
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache_control)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
             # Release non-SSE sockets immediately so HTTP/1.1 keep-alive threads never stall Chrome.
             self.send_header("Connection", "close")
             self.close_connection = True
@@ -1793,6 +1851,33 @@ def create_live_feed_server(
                     self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+
+        def _is_authorized(self, qs: dict[str, list[str]]) -> bool:
+            """Check optional bearer/header/query auth token when configured."""
+            if expected_token is None:
+                return True
+            hdr = (self.headers.get("Authorization") or "").strip()
+            candidate = ""
+            if hdr.lower().startswith("bearer "):
+                candidate = hdr[7:].strip()
+            if not candidate:
+                candidate = (self.headers.get("X-BBB-Token") or "").strip()
+            if not candidate:
+                candidate = ((qs.get("token") or [""])[0]).strip()
+            return bool(candidate) and hmac.compare_digest(candidate, expected_token)
+
+        def _check_feedback_rate_limit(self) -> bool:
+            """Enforce per-client sliding-window rate cap on POST /api/feedback."""
+            client_ip = str(self.client_address[0] if self.client_address else "unknown")
+            now = time.monotonic()
+            with feedback_rate_lock:
+                hits = feedback_rate_hits.setdefault(client_ip, deque())
+                while hits and (now - hits[0]) > _FEEDBACK_RATE_WINDOW_S:
+                    hits.popleft()
+                if len(hits) >= _FEEDBACK_RATE_MAX_PER_WINDOW:
+                    return False
+                hits.append(now)
+                return True
 
         def _write_chunk(self, data: bytes) -> bool:
             """Write one RFC 9112 HTTP/1.1 chunked frame so proxies/Cloudflare stream immediately."""
@@ -1845,9 +1930,24 @@ def create_live_feed_server(
             }
 
         def do_POST(self) -> None:
-            route = urlparse(self.path).path.rstrip("/") or "/"
+            parsed = urlparse(self.path)
+            route = parsed.path.rstrip("/") or "/"
+            qs = parse_qs(parsed.query)
             if route != "/api/feedback":
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
+            if not self._is_authorized(qs):
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                return
+            origin = (self.headers.get("Origin") or "").strip()
+            req_host = (self.headers.get("Host") or "").strip()
+            if origin and req_host:
+                origin_host = urlparse(origin).netloc
+                if origin_host and origin_host != req_host:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "cross_origin_forbidden"})
+                    return
+            if not self._check_feedback_rate_limit():
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "rate_limited"})
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -1931,6 +2031,9 @@ def create_live_feed_server(
                 return
 
             if route == "/api/thoughts":
+                if not self._is_authorized(qs):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    return
                 try:
                     tail = max(1, min(500, int((qs.get("tail") or ["80"])[0])))
                 except ValueError:
@@ -1941,7 +2044,7 @@ def create_live_feed_server(
                     items, _ = read_tail_thoughts(feed_path, limit=tail)
                 payload = {
                     "version": __version__,
-                    "source": str(feed_path) if feed_path is not None else None,
+                    "source": feed_path.name if feed_path is not None else None,
                     "count": len(items),
                     "thoughts": items,
                 }
@@ -1953,12 +2056,15 @@ def create_live_feed_server(
                 return
 
             if route == "/api/screen.jpg":
+                if not self._is_authorized(qs):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    return
                 force = (qs.get("force") or ["0"])[0] == "1"
                 jpg, hdrs, err = screen_cache.get_jpeg(force=force)
                 if jpg is None:
                     self._send_json(
                         HTTPStatus.SERVICE_UNAVAILABLE,
-                        {"error": "screen_unavailable", "device": device_serial, "detail": err},
+                        {"error": "screen_unavailable", "device": clean_serial, "detail": err},
                     )
                     return
                 self._send_bytes(
@@ -1971,59 +2077,108 @@ def create_live_feed_server(
                 return
 
             if route == "/api/stream/status":
+                if not self._is_authorized(qs):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    return
                 self._send_json(HTTPStatus.OK, video_stream.status())
                 return
 
             if route == "/api/stream.mjpeg":
+                nonlocal active_stream_clients
+                if not self._is_authorized(qs):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    return
+                with stream_clients_lock:
+                    if active_stream_clients >= stream_client_limit:
+                        self._send_json(
+                            HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "stream_client_limit_reached", "limit": stream_client_limit},
+                        )
+                        return
+                    active_stream_clients += 1
                 try:
-                    req_fps = int((qs.get("fps") or [str(stream_fps)])[0])
-                except ValueError:
-                    req_fps = stream_fps
-                eff_fps = max(30, min(60, req_fps))
-                frame_period = 1.0 / eff_fps
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-                self.send_header("Pragma", "no-cache")
-                self.send_header("X-Accel-Buffering", "no")
-                self.send_header("X-Stream-Fps", str(eff_fps))
-                self.send_header("Connection", "close")
-                self.close_connection = True
-                self.end_headers()
+                    try:
+                        req_fps = int((qs.get("fps") or [str(stream_fps)])[0])
+                    except ValueError:
+                        req_fps = stream_fps
+                    eff_fps = max(30, min(60, req_fps))
+                    frame_period = 1.0 / eff_fps
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.send_header("X-Stream-Fps", str(eff_fps))
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
+                    self.end_headers()
 
-                video_stream.acquire()
-                try:
-                    # Wait briefly for the first H.264->JPEG frame, falling back to cached frame immediately if slow.
-                    first_jpg = video_stream.get_frame(wait_s=1.5)
-                    if first_jpg is None:
-                        first_jpg, _, _ = screen_cache.get_jpeg(force=False)
-                    next_tick = time.monotonic()
-                    while True:
-                        jpg = video_stream.get_frame(wait_s=0.0) or first_jpg
-                        if jpg is not None:
-                            part = (
+                    video_stream.acquire()
+                    try:
+                        # Wait briefly for the first H.264->JPEG frame, falling back to cached frame immediately if slow.
+                        first_jpg, last_sent_seq = video_stream.get_frame_if_newer(0, wait_s=1.5)
+                        if first_jpg is None:
+                            first_jpg, _, _ = screen_cache.get_jpeg(force=False)
+                        last_send_mono = 0.0
+                        if first_jpg is not None:
+                            part0 = (
                                 b"--frame\r\n"
                                 b"Content-Type: image/jpeg\r\n"
-                                + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
-                                + jpg
+                                + f"Content-Length: {len(first_jpg)}\r\n\r\n".encode("ascii")
+                                + first_jpg
                                 + b"\r\n"
                             )
                             try:
-                                self.wfile.write(part)
+                                self.wfile.write(part0)
                                 self.wfile.flush()
+                                last_send_mono = time.monotonic()
                             except (BrokenPipeError, ConnectionResetError, OSError):
-                                break
-                        next_tick += frame_period
-                        sleep_s = next_tick - time.monotonic()
-                        if sleep_s > 0:
-                            time.sleep(sleep_s)
-                        else:
-                            next_tick = time.monotonic()
+                                return
+                        next_tick = time.monotonic() + frame_period
+                        while True:
+                            # Wait for a newly decoded frame instead of spamming identical JPEGs 30x/s;
+                            # emit a 1 Hz keepalive frame only if the source is temporarily static.
+                            jpg, seq = video_stream.get_frame_if_newer(last_sent_seq, wait_s=0.25)
+                            now_m = time.monotonic()
+                            has_new = jpg is not None and seq != last_sent_seq
+                            is_heartbeat = (jpg is not None or first_jpg is not None) and (
+                                now_m - last_send_mono >= 1.0
+                            )
+                            if has_new or is_heartbeat:
+                                payload_jpg = jpg if jpg is not None else first_jpg
+                                if payload_jpg is not None:
+                                    part = (
+                                        b"--frame\r\n"
+                                        b"Content-Type: image/jpeg\r\n"
+                                        + f"Content-Length: {len(payload_jpg)}\r\n\r\n".encode("ascii")
+                                        + payload_jpg
+                                        + b"\r\n"
+                                    )
+                                    try:
+                                        self.wfile.write(part)
+                                        self.wfile.flush()
+                                    except (BrokenPipeError, ConnectionResetError, OSError):
+                                        break
+                                    last_sent_seq = seq
+                                    last_send_mono = time.monotonic()
+                            sleep_s = next_tick - time.monotonic()
+                            if sleep_s > 0:
+                                time.sleep(sleep_s)
+                                next_tick += frame_period
+                            else:
+                                next_tick = time.monotonic() + frame_period
+                    finally:
+                        video_stream.release()
                 finally:
-                    video_stream.release()
+                    with stream_clients_lock:
+                        active_stream_clients = max(0, active_stream_clients - 1)
                 return
 
             if route == "/api/feedback":
+                if not self._is_authorized(qs):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    return
                 try:
                     tail = max(0, min(200, int((qs.get("tail") or ["30"])[0])))
                 except ValueError:
@@ -2032,6 +2187,9 @@ def create_live_feed_server(
                 return
 
             if route == "/events":
+                if not self._is_authorized(qs):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                    return
                 try:
                     tail = max(0, min(500, int((qs.get("tail") or ["80"])[0])))
                 except ValueError:
@@ -2058,7 +2216,7 @@ def create_live_feed_server(
                         offset = 0
                         if not self._write_sse(
                             "source",
-                            {"path": str(active_path) if active_path else "waiting", "version": __version__},
+                            {"path": active_path.name if active_path else "waiting", "version": __version__},
                         ):
                             return
                         if active_path is not None and active_path.exists():
@@ -2106,13 +2264,23 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Run the BBB Game Boy live thought feed server.")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--device", default="emulator-5554")
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("BBB_LIVE_TOKEN", ""),
+        help="Optional bearer/query token required for API and stream endpoints.",
+    )
     args = parser.parse_args()
-    srv = create_live_feed_server(host=args.host, port=args.port, device_serial=args.device)
+    srv = create_live_feed_server(
+        host=args.host,
+        port=args.port,
+        device_serial=args.device,
+        auth_token=(args.token.strip() or None),
+    )
     lan = get_lan_ip()
     print(f"LOCAL: http://127.0.0.1:{args.port}/live", flush=True)
-    if lan:
+    if args.host == "0.0.0.0" and lan:
         print(f"LAN:   http://{lan}:{args.port}/live", flush=True)
     srv.serve_forever()

@@ -5,8 +5,11 @@
   display-driver deadlocks) and outside Antigravity's Job Object (surviving server restarts).
 #>
 param(
+    [ValidatePattern('^[A-Za-z0-9._-]+$')]
     [string]$Avd = "medium_phone",
+    [ValidateRange(5554, 5682)]
     [int]$Port = 5554,
+    [ValidateSet("swiftshader_indirect", "auto", "host", "off", "guest")]
     [string]$GpuMode = "swiftshader_indirect",
     [switch]$Restart,
     [switch]$WaitForBoot

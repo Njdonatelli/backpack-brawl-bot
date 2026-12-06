@@ -78,9 +78,44 @@ class ShopOpsMixin:
         top_joined = " ".join(b.text.lower() for b in top_boxes)
 
         if "relic" in top_joined or "unique" in top_joined:
-            # Evaluate visible Relic/Unique offerings before picking; if a free 'Reroll' button
-            # is visible and offerings score weakly for our hero, reroll ONCE first (Nick rule #8).
-            if self._settle_delay_s > 0 and "relic" in top_joined:
+            is_unique_modal = "unique" in top_joined
+            # Verified 8.0.1i slot coordinates: 4 Relics at x=(0.245, 0.415, 0.580, 0.745),
+            # 3 Uniques at x=(0.33, 0.50, 0.67), icon center at y=0.345.
+            inspect_slots = (0.33, 0.50, 0.67) if is_unique_modal else (0.245, 0.415, 0.580, 0.745)
+            icon_y = int(fh_f * 0.345)
+            dismiss_xy = (int(fw_f * 0.05), int(fh_f * 0.22))
+
+            def _inspect_modal_choices() -> list[tuple[float, float, str]]:
+                """Tap each unlabeled Relic/Unique icon to read its tooltip & rank for our hero."""
+                scored_choices: list[tuple[float, float, str]] = []
+                if self._settle_delay_s <= 0:
+                    return scored_choices
+                for xf in inspect_slots:
+                    self._controller.click(int(fw_f * xf), icon_y)
+                    self._sleep(0.28)
+                    tip_frame = self._controller.screencap()
+                    th, tw = int(tip_frame.shape[0]), int(tip_frame.shape[1])
+                    tip_crop = tip_frame[int(th * 0.36) : int(th * 0.86), int(tw * 0.06) : int(tw * 0.94)]
+                    tip_boxes = detect_boxes(tip_crop)
+                    tip_texts = [b.text for b in tip_boxes]
+                    tip = parse_tooltip_texts(tip_texts)
+                    full_txt = " ".join(tip_texts)
+                    boon_sc = score_hero_boon(self._hero, full_txt) if full_txt else 0.0
+                    # Bonus when the inspected tooltip resolves to a known hero-aligned catalog item.
+                    name_clean = tip.name.strip() if tip.name and tip.name.lower() != "unknown" else ""
+                    if name_clean and self._hero.lower() in full_txt.lower():
+                        boon_sc += 2.0
+                    scored_choices.append((round(boon_sc, 2), xf, name_clean))
+                    self._controller.click(*dismiss_xy)
+                    self._sleep(0.18)
+                scored_choices.sort(key=lambda item: item[0], reverse=True)
+                return scored_choices
+
+            inspected = _inspect_modal_choices()
+
+            # Evaluate inspected Relic offerings BEFORE deciding whether to reroll once (never blind-reroll
+            # on blank "Choose a Relic" header text, and never click gem-priced buttons).
+            if self._settle_delay_s > 0 and not is_unique_modal:
                 reroll_btn = next(
                     (
                         b
@@ -91,21 +126,30 @@ class ShopOpsMixin:
                     ),
                     None,
                 )
-                relic_score = score_hero_boon(self._hero, top_joined)
-                if reroll_btn is not None and relic_score < 4.5:
+                best_inspected_score = inspected[0][0] if inspected else score_hero_boon(self._hero, top_joined)
+                if reroll_btn is not None and inspected and best_inspected_score < 3.5:
                     self._controller.click(int(reroll_btn.cx), int(reroll_btn.cy))
-                    executed_ops.append({"kind": "reroll_relic", "prev_score": round(relic_score, 2)})
+                    executed_ops.append(
+                        {"kind": "reroll_relic", "prev_score": round(best_inspected_score, 2)}
+                    )
                     self._sleep(0.75)
                     last_frame = self._controller.screencap()
                     top_boxes = detect_boxes(last_frame[:fh_top, :])
                     top_joined = " ".join(b.text.lower() for b in top_boxes)
+                    inspected = _inspect_modal_choices()
 
-            x_fracs = (
-                (0.50, 0.67, 0.33, 0.76, 0.41, 0.24, 0.59)
-                if "unique" in top_joined
-                else (0.76, 0.41, 0.24, 0.59, 0.50, 0.67, 0.33)
+            chosen_name_by_x: dict[float, str] = {xf: nm for _sc, xf, nm in inspected if nm}
+            ordered_x: list[float] = [xf for _sc, xf, _nm in inspected]
+            fallback_x = (
+                (0.50, 0.67, 0.33, 0.745, 0.415, 0.245, 0.580)
+                if is_unique_modal
+                else (0.745, 0.415, 0.245, 0.580, 0.50, 0.67, 0.33)
             )
-            for r_try, x_frac in enumerate(x_fracs):
+            for xf in fallback_x:
+                if xf not in ordered_x:
+                    ordered_x.append(xf)
+
+            for r_try, x_frac in enumerate(ordered_x):
                 occ_r = (
                     self._recognizer.detect_occupied_cells(
                         last_frame, current_state.grid.unlocked_mask
@@ -126,16 +170,29 @@ class ShopOpsMixin:
                 else:
                     drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 0.90)
                 self._controller.drag(
-                    int(fw_f * x_frac), int(fh_f * 0.315), drop_x, drop_y, duration_ms=300
+                    int(fw_f * x_frac), icon_y, drop_x, drop_y, duration_ms=300
                 )
-                executed_ops.append({"kind": "choose_relic"})
+                picked_label = chosen_name_by_x.get(x_frac, "")
+                op_entry: dict[str, Any] = {"kind": "choose_relic", "x_frac": x_frac}
+                if picked_label:
+                    op_entry["relic_name"] = picked_label
+                if inspected:
+                    op_entry["candidates"] = [
+                        {"name": nm or f"slot@{xf:.2f}", "score": sc} for sc, xf, nm in inspected
+                    ]
+                executed_ops.append(op_entry)
                 if self._settle_delay_s > 0:
                     self._sleep(0.55)
                 last_frame = self._controller.screencap()
                 chk_joined = " ".join(b.text.lower() for b in detect_boxes(last_frame[:fh_top, :]))
                 if "relic" not in chk_joined and "unique" not in chk_joined:
                     if self._tracker is not None:
-                        self._tracker.record_relic(f"relic_r{current_state.round_num or 1}")
+                        rec_id = (
+                            picked_label.lower().replace(" ", "_")
+                            if picked_label
+                            else f"relic_r{current_state.round_num or 1}"
+                        )
+                        self._tracker.record_relic(rec_id)
                     refreshed = recognize_fn(self._recognizer, last_frame)
                     if refreshed.screen == ScreenState.SHOP:
                         if self._tracker is not None:

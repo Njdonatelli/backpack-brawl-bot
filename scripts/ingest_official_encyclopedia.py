@@ -13,6 +13,7 @@ import json
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
@@ -59,18 +60,73 @@ def slug_to_id(slug: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", slug.strip().lower()).strip("_")
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject any HTTP redirect that downgrades away from HTTPS (e.g. file:// or http://)."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme.lower() != "https":
+            raise urllib.error.URLError(f"Blocked non-HTTPS redirect to {newurl!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+
+
 def fetch_html(url: str, *, retries: int = 3, timeout: int = 20) -> str:
-    """Fetch raw HTML from `url` with exponential backoff retries."""
+    """Fetch raw HTML from an HTTPS `url` with exponential backoff retries."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _HTTPS_OPENER.open(req, timeout=timeout) as resp:
                 return resp.read().decode("utf-8", errors="ignore")
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_err = exc
             time.sleep(0.35 * (attempt + 1))
     raise RuntimeError(f"Failed to fetch {url}: {last_err}")
+
+
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    """Write JSON atomically via temp file + replace so interrupted runs never corrupt data."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _extract_primary_div_block(raw_html: str, class_prefix: str, start_idx: int = 0) -> str:
+    """Return the first `<div ... class="...{class_prefix}...">...</div>` block with balanced nesting."""
+    m = re.search(
+        rf'<div\b[^>]*class="[^"]*{re.escape(class_prefix)}[^"]*"[^>]*>',
+        raw_html[start_idx:],
+        re.IGNORECASE,
+    )
+    if not m:
+        return ""
+    block_start = start_idx + m.start()
+    pos = start_idx + m.end()
+    depth = 1
+    div_tag_re = re.compile(r"<(/?)div\b[^>]*>", re.IGNORECASE)
+    for dm in div_tag_re.finditer(raw_html, pos):
+        if dm.group(1) == "/":
+            depth -= 1
+            if depth == 0:
+                return raw_html[block_start : dm.end()]
+        else:
+            depth += 1
+    return raw_html[block_start : min(len(raw_html), block_start + 8000)]
 
 
 def strip_html_with_icons(fragment: str) -> str:
@@ -247,10 +303,14 @@ def parse_item_page(slug: str, raw_html: str) -> dict[str, Any]:
         elif "crit damage" in label:
             crit_damage = _parse_float(val)
 
-    # Grid cells and stars (normalized so min item cell is (0, 0))
+    # Grid cells and stars scoped strictly to the primary `shape-grid` div so any secondary
+    # craft/related mini-grid elsewhere on the page can never corrupt the item's footprint.
+    shape_grid_html = _extract_primary_div_block(raw_html, "shape-grid", stats_start)
+    if not shape_grid_html:
+        shape_grid_html = _extract_primary_div_block(raw_html, "shape-grid", 0)
     raw_cells: list[tuple[int, int]] = []
     raw_stars: list[tuple[int, int]] = []
-    for kind, r_s, c_s in _GRID_CELL_RE.findall(raw_html):
+    for kind, r_s, c_s in _GRID_CELL_RE.findall(shape_grid_html):
         r, c = int(r_s), int(c_s)
         if kind.lower() == "item":
             raw_cells.append((r, c))
@@ -416,7 +476,7 @@ def backfill_wikigg_items(
         meta["official_backfill_at"] = datetime.now(UTC).isoformat()
         meta["official_backfill_cells"] = filled_cells
         meta["official_backfill_abilities"] = filled_abilities
-        wikigg_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _write_json_atomic(wikigg_path, data)
     return filled_cells, filled_abilities
 
 
@@ -429,6 +489,11 @@ def main() -> None:
         default=Path(__file__).resolve().parents[1] / "data" / "official_encyclopedia.json",
     )
     parser.add_argument("--backfill-wikigg", action="store_true")
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Exit 0 even if some hero/item pages failed to fetch.",
+    )
     args = parser.parse_args()
 
     t0 = time.monotonic()
@@ -439,6 +504,7 @@ def main() -> None:
     print(f"Discovered {len(hero_slugs)} heroes and {len(item_slugs)} items on backpackbrawl.com")
 
     heroes: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
     with ThreadPoolExecutor(max_workers=min(args.workers, len(hero_slugs) or 1)) as pool:
         futs = {
             pool.submit(fetch_html, f"{BASE_URL}/heroes/{slug}/"): slug
@@ -446,11 +512,13 @@ def main() -> None:
         }
         for fut in as_completed(futs):
             slug = futs[fut]
-            rec = parse_hero_page(slug, fut.result())
-            heroes[rec["id"]] = rec
+            try:
+                rec = parse_hero_page(slug, fut.result())
+                heroes[rec["id"]] = rec
+            except (RuntimeError, ValueError, KeyError, OSError) as exc:
+                errors.append(f"hero/{slug}: {exc}")
 
     items: dict[str, dict[str, Any]] = {}
-    errors: list[str] = []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futs = {
             pool.submit(fetch_html, f"{BASE_URL}/items/{slug}/"): slug
@@ -477,7 +545,7 @@ def main() -> None:
         "heroes": dict(sorted(heroes.items())),
         "items": dict(sorted(items.items())),
     }
-    args.out.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _write_json_atomic(args.out, payload)
     print(
         f"Saved {len(heroes)} heroes and {len(items)} items to {args.out} "
         f"({len(errors)} errors, {time.monotonic() - t0:.1f}s)"
@@ -487,6 +555,9 @@ def main() -> None:
         wikigg_path = Path(__file__).resolve().parents[1] / "data" / "wikigg_items.json"
         fc, fa = backfill_wikigg_items(wikigg_path, items)
         print(f"Backfilled wikigg_items.json: +{fc} cells, +{fa} abilities")
+
+    if errors and not args.allow_partial:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

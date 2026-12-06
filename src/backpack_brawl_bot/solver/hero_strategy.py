@@ -1,4 +1,4 @@
-"""Unified HeroStrategy seam: single deep module for all 18 playable heroes.
+"""Unified HeroStrategy seam: single deep module for all 19 playable heroes.
 
 Seeds `HERO_PROFILES` from `data/wikigg_heroes.json`, `data/unlocked_heroes.json`,
 and `data/wiki_guides.json`, layered with explicit hand-tuned profiles for Ronan
