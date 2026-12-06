@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import functools
 import json
+import shutil
 import socket
 import struct
+import subprocess
 import threading
 import time
 import zlib
+from collections import deque
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -124,7 +127,7 @@ MANIFEST_JSON = json.dumps(
     indent=2,
 )
 
-SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v9";
+SERVICE_WORKER_JS = """const CACHE_NAME = "bbb-gb-pwa-v10";
 const SHELL_URLS = ["/live", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -332,6 +335,16 @@ body.view-open .kpi{padding:2px 4px}
 body.view-big .kpis,body.view-big .controls,body.view-big .feed,body.view-big .teach{display:none}
 body.view-big .screen-pane{flex:1;min-height:0}
 body.view-big .screen-stage{flex:1;height:auto;max-height:none;min-height:0}
+.lcd-split{flex:1;min-height:0;display:flex;flex-direction:column;gap:0}
+.feed-col{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column}
+@media (min-width:900px){
+  body.view-open .unit{max-width:1380px}
+  body.view-open:not(.view-big) .lcd-split{flex-direction:row;gap:8px;margin-top:6px;align-items:stretch}
+  body.view-open:not(.view-big) .screen-pane{flex:0 0 390px;max-width:44%;margin-top:0;min-height:0}
+  body.view-open:not(.view-big) .screen-stage{flex:1;height:auto;min-height:0;max-height:none}
+  body.view-open:not(.view-big) .feed-col .teach{margin-top:0;margin-bottom:5px}
+  body.view-open:not(.view-big) .feed-col .feed{margin-top:0}
+}
 /* Compact spacing when TEACH is open or on-screen keyboard is active */
 body.teach-open .kpis{margin-top:4px}
 body.teach-open .kpi{padding:2px 4px}
@@ -427,21 +440,23 @@ body.kbd-open .row{padding:4px 6px}
         <div class="install-tip" id="install-tip"></div>
         <div class="toast" id="toast" role="status" aria-live="assertive"></div>
 
+        <div class="lcd-split">
         <div class="screen-pane" id="screen-pane" aria-label="Live emulator screen">
           <div class="screen-bar">
             <span class="screen-status" id="screen-status">SCREEN OFF</span>
             <div class="screen-btns">
-              <button class="px-btn" id="screen-rate" type="button" title="Cycle refresh rate">3S</button>
+              <button class="px-btn" id="screen-rate" type="button" title="Cycle 30FPS live stream or snapshot rate">30FPS</button>
               <button class="px-btn" id="screen-big" type="button" title="Expand screen to full LCD">BIG</button>
-              <button class="px-btn" id="screen-now" type="button" title="Capture frame now">NOW</button>
+              <button class="px-btn" id="screen-now" type="button" title="Reconnect stream / capture now">NOW</button>
             </div>
           </div>
           <div class="screen-stage" id="screen-stage" title="Tap to toggle full screen">
             <img class="screen-img" id="screen-img" alt="Live emulator screen">
-            <div class="screen-placeholder" id="screen-placeholder">LOADING EMULATOR FRAME...</div>
+            <div class="screen-placeholder" id="screen-placeholder">LOADING 30FPS LIVE STREAM...</div>
           </div>
         </div>
 
+        <div class="feed-col">
         <div class="teach" id="teach" aria-label="Teach the bot">
           <div class="teach-target" id="teach-target">
             <span class="teach-target-txt" id="teach-target-txt"></span>
@@ -463,6 +478,8 @@ body.kbd-open .row{padding:4px 6px}
 
         <div class="feed" id="feed" aria-live="polite">
           <div class="empty" id="empty-msg">WAITING FOR LIVE THOUGHTS...</div>
+        </div>
+        </div>
         </div>
       </div>
     </div>
@@ -1009,14 +1026,17 @@ const screenStatus=document.getElementById("screen-status");
 const screenRateBtn=document.getElementById("screen-rate");
 const screenBigBtn=document.getElementById("screen-big");
 const screenNowBtn=document.getElementById("screen-now");
-const SCREEN_RATES=[3,5,2,0];
+const SCREEN_RATES=["30fps",2,3,5,0];
 let viewOn=false;
 let viewBig=false;
-let viewRateSec=3;
+let viewRate="30fps";
 let screenTimer=null;
+let streamStatusTimer=null;
 let screenFetching=false;
 let screenObjUrl=null;
+let streamActive=false;
 
+function isStreamMode(){return viewRate==="30fps";}
 function syncViewUi(){
   viewBtn.classList.toggle("on",viewOn);
   viewBtn.textContent=viewOn?"VIEW*":"VIEW";
@@ -1025,18 +1045,61 @@ function syncViewUi(){
   document.body.classList.toggle("view-big",viewOn&&viewBig);
   screenBigBtn.classList.toggle("active",viewBig);
   screenBigBtn.textContent=viewBig?"SPLIT":"BIG";
-  screenRateBtn.textContent=viewRateSec>0?`${viewRateSec}S`:"MAN";
+  screenRateBtn.textContent=isStreamMode()?"30FPS":(viewRate>0?`${viewRate}S`:"MAN");
 }
 function stopScreenPoll(){
   if(screenTimer){clearTimeout(screenTimer);screenTimer=null;}
 }
+function stopStreamStatus(){
+  if(streamStatusTimer){clearInterval(streamStatusTimer);streamStatusTimer=null;}
+}
+function stopLiveStream(){
+  stopStreamStatus();
+  if(streamActive){
+    streamActive=false;
+    screenImg.removeAttribute("src");
+  }
+}
+async function pollStreamStatus(){
+  if(!viewOn||!isStreamMode()||document.visibilityState==="hidden")return;
+  try{
+    const r=await fetch("/api/stream/status",{cache:"no-store"});
+    if(!r.ok)return;
+    const d=await r.json();
+    const src=typeof d.source_fps==="number"?d.source_fps.toFixed(1):"?";
+    const tgt=d.target_fps||30;
+    const dev=d.device||"emulator";
+    const bk=d.backend==="screenrecord+ffmpeg"?"H264":"FALLBACK";
+    screenStatus.textContent=`${dev} · LIVE ${tgt}FPS (${bk} src ${src}fps)`;
+  }catch(_){}
+}
+function startLiveStream(){
+  stopScreenPoll();
+  stopStreamStatus();
+  if(!viewOn||document.visibilityState==="hidden")return;
+  if(screenObjUrl){URL.revokeObjectURL(screenObjUrl);screenObjUrl=null;}
+  streamActive=true;
+  screenPlaceholder.textContent="CONNECTING 30FPS STREAM...";
+  screenPlaceholder.classList.remove("hidden");
+  screenStatus.textContent="STREAMING · 30FPS...";
+  screenImg.onload=()=>{screenPlaceholder.classList.add("hidden");};
+  screenImg.onerror=()=>{
+    if(!streamActive)return;
+    screenStatus.textContent="STREAM RETRYING...";
+    setTimeout(()=>{if(viewOn&&isStreamMode()&&document.visibilityState!=="hidden")startLiveStream();},2000);
+  };
+  screenImg.src=`/api/stream.mjpeg?fps=30&t=${Date.now()}`;
+  pollStreamStatus();
+  streamStatusTimer=setInterval(pollStreamStatus,2000);
+}
 function scheduleNextFrame(){
   stopScreenPoll();
-  if(!viewOn||viewRateSec<=0||document.visibilityState==="hidden")return;
-  screenTimer=setTimeout(()=>fetchScreenFrame(false),viewRateSec*1000);
+  if(!viewOn||isStreamMode()||viewRate<=0||document.visibilityState==="hidden")return;
+  screenTimer=setTimeout(()=>fetchScreenFrame(false),viewRate*1000);
 }
 async function fetchScreenFrame(force){
   if(!viewOn||screenFetching)return;
+  if(isStreamMode()){startLiveStream();return;}
   if(!force&&document.visibilityState==="hidden")return;
   screenFetching=true;
   if(force)screenNowBtn.disabled=true;
@@ -1055,6 +1118,8 @@ async function fetchScreenFrame(force){
     }
     const blob=await r.blob();
     const nextUrl=URL.createObjectURL(blob);
+    screenImg.onload=null;
+    screenImg.onerror=null;
     screenImg.src=nextUrl;
     if(screenObjUrl)URL.revokeObjectURL(screenObjUrl);
     screenObjUrl=nextUrl;
@@ -1072,34 +1137,52 @@ async function fetchScreenFrame(force){
   }
 }
 try{
-  const savedRate=parseInt(localStorage.getItem("bbb_gb_view_sec")||"3",10);
-  if(SCREEN_RATES.includes(savedRate))viewRateSec=savedRate;
+  const savedRaw=localStorage.getItem("bbb_gb_view_rate");
+  if(savedRaw==="30fps")viewRate="30fps";
+  else if(savedRaw!==null){
+    const n=parseInt(savedRaw,10);
+    if(SCREEN_RATES.includes(n))viewRate=n;
+  }
   viewBig=localStorage.getItem("bbb_gb_view_big")==="1";
   viewOn=localStorage.getItem("bbb_gb_view")==="1";
 }catch(_){}
 syncViewUi();
-if(viewOn&&document.visibilityState!=="hidden")fetchScreenFrame(false);
+if(viewOn&&document.visibilityState!=="hidden"){
+  if(isStreamMode())startLiveStream();
+  else fetchScreenFrame(false);
+}
 
 viewBtn.addEventListener("click",()=>{
   viewOn=!viewOn;
   try{localStorage.setItem("bbb_gb_view",viewOn?"1":"0");}catch(_){}
   syncViewUi();
   if(viewOn){
-    if(!screenObjUrl){
-      screenPlaceholder.textContent="LOADING EMULATOR FRAME...";
-      screenPlaceholder.classList.remove("hidden");
+    if(isStreamMode()){
+      startLiveStream();
+    }else{
+      if(!screenObjUrl){
+        screenPlaceholder.textContent="LOADING EMULATOR FRAME...";
+        screenPlaceholder.classList.remove("hidden");
+      }
+      fetchScreenFrame(true);
     }
-    fetchScreenFrame(true);
   }else{
     stopScreenPoll();
+    stopLiveStream();
+    screenStatus.textContent="SCREEN OFF";
   }
 });
 screenRateBtn.addEventListener("click",()=>{
-  const idx=SCREEN_RATES.indexOf(viewRateSec);
-  viewRateSec=SCREEN_RATES[(idx+1)%SCREEN_RATES.length];
-  try{localStorage.setItem("bbb_gb_view_sec",String(viewRateSec));}catch(_){}
+  const idx=SCREEN_RATES.indexOf(viewRate);
+  viewRate=SCREEN_RATES[(idx+1)%SCREEN_RATES.length];
+  try{localStorage.setItem("bbb_gb_view_rate",String(viewRate));}catch(_){}
   syncViewUi();
-  scheduleNextFrame();
+  if(isStreamMode()){
+    startLiveStream();
+  }else{
+    stopLiveStream();
+    fetchScreenFrame(true);
+  }
 });
 function toggleViewBig(){
   viewBig=!viewBig;
@@ -1108,12 +1191,18 @@ function toggleViewBig(){
 }
 screenBigBtn.addEventListener("click",toggleViewBig);
 screenStage.addEventListener("click",toggleViewBig);
-screenNowBtn.addEventListener("click",()=>fetchScreenFrame(true));
+screenNowBtn.addEventListener("click",()=>{
+  if(isStreamMode())startLiveStream();
+  else fetchScreenFrame(true);
+});
 document.addEventListener("visibilitychange",()=>{
   if(!viewOn)return;
   if(document.visibilityState==="hidden"){
     stopScreenPoll();
+    stopLiveStream();
     screenStatus.textContent="PAUSED (TAB HIDDEN)";
+  }else if(isStreamMode()){
+    startLiveStream();
   }else{
     fetchScreenFrame(false);
   }
@@ -1336,6 +1425,303 @@ class _EmulatorScreenCache:
             )
 
 
+class _EmulatorVideoStream:
+    """On-demand shared H.264 -> MJPEG video streamer (`adb screenrecord` + `ffmpeg`).
+
+    Starts capturing only while >= 1 client is connected to `/api/stream.mjpeg` and
+    terminates subprocesses after `idle_shutdown_s` with 0 viewers so idle guest CPU
+    stays at 0%. Falls back seamlessly to `_EmulatorScreenCache` when `adb`/`ffmpeg`
+    is unavailable or a test `screen_provider` is configured.
+    """
+
+    def __init__(
+        self,
+        *,
+        device_serial: str,
+        screen_cache: _EmulatorScreenCache,
+        use_screenrecord: bool = True,
+        size: str = "360x800",
+        bit_rate: int = 1_500_000,
+        jpeg_qscale: int = 7,
+        target_fps: int = 30,
+        idle_shutdown_s: float = 4.0,
+    ) -> None:
+        self._device_serial = device_serial
+        self._screen_cache = screen_cache
+        self._size = size
+        self._bit_rate = bit_rate
+        self._jpeg_qscale = jpeg_qscale
+        self._target_fps = max(30, int(target_fps))
+        self._idle_shutdown_s = max(0.5, float(idle_shutdown_s))
+
+        self._adb_exe = shutil.which("adb") if use_screenrecord else None
+        self._ffmpeg_exe = shutil.which("ffmpeg") if use_screenrecord else None
+        self._use_screenrecord = bool(
+            use_screenrecord and self._adb_exe and self._ffmpeg_exe
+        )
+
+        self._cond = threading.Condition()
+        self._clients = 0
+        self._stop_requested = False
+        self._worker: threading.Thread | None = None
+        self._latest_jpg: bytes | None = None
+        self._frame_seq = 0
+        self._frame_times: deque[float] = deque(maxlen=120)
+        self._backend = "screenrecord+ffmpeg" if self._use_screenrecord else "fallback"
+        self._procs: list[subprocess.Popen[bytes]] = []
+        self._last_error = ""
+
+    def acquire(self) -> None:
+        """Increment viewer count and spin up the shared producer thread if needed."""
+        with self._cond:
+            self._clients += 1
+            self._stop_requested = False
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(
+                    target=self._run_loop,
+                    name="bbb-mjpeg-stream",
+                    daemon=True,
+                )
+                self._worker.start()
+
+    def release(self) -> None:
+        """Decrement viewer count; producer self-stops once idle window elapses."""
+        with self._cond:
+            self._clients = max(0, self._clients - 1)
+            self._cond.notify_all()
+
+    def stop(self) -> None:
+        """Immediately halt producer thread and kill child processes."""
+        with self._cond:
+            self._stop_requested = True
+            self._clients = 0
+            procs = list(self._procs)
+            self._cond.notify_all()
+        for proc in procs:
+            self._terminate_proc(proc)
+
+    @staticmethod
+    def _terminate_proc(proc: subprocess.Popen[bytes]) -> None:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        except OSError:
+            pass
+
+    def _publish_frame(self, jpg: bytes) -> None:
+        now = time.monotonic()
+        with self._cond:
+            self._latest_jpg = jpg
+            self._frame_seq += 1
+            self._frame_times.append(now)
+            self._cond.notify_all()
+
+    def get_frame(self, *, wait_s: float = 0.05) -> bytes | None:
+        """Return latest JPEG frame, waiting briefly if initial frame hasn't arrived yet."""
+        with self._cond:
+            if self._latest_jpg is None and wait_s > 0:
+                self._cond.wait(timeout=wait_s)
+            return self._latest_jpg
+
+    def status(self) -> dict[str, Any]:
+        """Return live stream diagnostics (rolling source FPS, target FPS, active clients)."""
+        now = time.monotonic()
+        with self._cond:
+            recent = [t for t in self._frame_times if (now - t) <= 3.0]
+            if len(recent) >= 2:
+                span = max(0.25, now - recent[0])
+                src_fps = round((len(recent) - 1) / span, 1)
+            elif len(recent) == 1:
+                src_fps = 1.0
+            else:
+                src_fps = 0.0
+            return {
+                "running": bool(self._worker is not None and self._worker.is_alive()),
+                "clients": self._clients,
+                "device": self._device_serial,
+                "target_fps": self._target_fps,
+                "source_fps": src_fps,
+                "backend": self._backend,
+                "frame_bytes": len(self._latest_jpg) if self._latest_jpg else 0,
+                "error": self._last_error,
+            }
+
+    def _has_viewers(self) -> bool:
+        with self._cond:
+            return not self._stop_requested and self._clients > 0
+
+    def _run_loop(self) -> None:
+        idle_since: float | None = None
+        while True:
+            if not self._has_viewers():
+                if idle_since is None:
+                    idle_since = time.monotonic()
+                if (time.monotonic() - idle_since) >= self._idle_shutdown_s:
+                    break
+                with self._cond:
+                    if self._stop_requested:
+                        break
+                    self._cond.wait(timeout=0.25)
+                continue
+            idle_since = None
+
+            if self._use_screenrecord:
+                ok = self._pump_screenrecord_session()
+                if not ok and self._has_viewers():
+                    # Brief fallback frame so clients never hang on a blank screen during restart.
+                    jpg, _, _ = self._screen_cache.get_jpeg(force=False)
+                    if jpg:
+                        self._publish_frame(jpg)
+                    time.sleep(0.4)
+            else:
+                self._backend = "fallback"
+                jpg, _, err = self._screen_cache.get_jpeg(force=False)
+                if jpg:
+                    self._last_error = ""
+                    self._publish_frame(jpg)
+                elif err:
+                    self._last_error = err
+                time.sleep(1.0 / self._target_fps)
+
+    def _pump_screenrecord_session(self) -> bool:
+        """Run one `adb screenrecord -> ffmpeg mjpeg` segment (up to 180s) until viewers leave."""
+        if not self._adb_exe or not self._ffmpeg_exe:
+            return False
+        creationflags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        sr_cmd = [
+            self._adb_exe,
+            "-s",
+            self._device_serial,
+            "exec-out",
+            "screenrecord",
+            "--output-format=h264",
+            "--size",
+            self._size,
+            "--bit-rate",
+            str(self._bit_rate),
+            "--time-limit",
+            "180",
+            "-",
+        ]
+        ff_cmd = [
+            self._ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-r",
+            "30",
+            "-probesize",
+            "32768",
+            "-analyzeduration",
+            "0",
+            "-f",
+            "h264",
+            "-i",
+            "pipe:0",
+            "-pix_fmt",
+            "yuvj420p",
+            "-strict",
+            "unofficial",
+            "-f",
+            "mjpeg",
+            "-q:v",
+            str(self._jpeg_qscale),
+            "-flush_packets",
+            "1",
+            "pipe:1",
+        ]
+        sr: subprocess.Popen[bytes] | None = None
+        ff: subprocess.Popen[bytes] | None = None
+        produced = False
+        try:
+            sr = subprocess.Popen(
+                sr_cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+                creationflags=creationflags,
+            )
+            ff = subprocess.Popen(
+                ff_cmd,
+                stdin=sr.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+                creationflags=creationflags,
+            )
+            if sr.stdout is not None:
+                sr.stdout.close()
+            with self._cond:
+                self._procs = [sr, ff]
+                self._backend = "screenrecord+ffmpeg"
+
+            # Watchdog thread terminates subprocesses cleanly if all viewers disconnect.
+            def _watch_idle() -> None:
+                zero_since: float | None = None
+                while ff is not None and ff.poll() is None:
+                    with self._cond:
+                        active = (not self._stop_requested) and self._clients > 0
+                        stop_now = self._stop_requested
+                        if not stop_now:
+                            self._cond.wait(timeout=0.35)
+                    if stop_now:
+                        self._terminate_proc(sr)
+                        self._terminate_proc(ff)
+                        return
+                    if active:
+                        zero_since = None
+                    else:
+                        if zero_since is None:
+                            zero_since = time.monotonic()
+                        if (time.monotonic() - zero_since) >= self._idle_shutdown_s:
+                            self._terminate_proc(sr)
+                            self._terminate_proc(ff)
+                            return
+
+            watcher = threading.Thread(target=_watch_idle, daemon=True)
+            watcher.start()
+
+            buf = bytearray()
+            out_pipe = ff.stdout
+            if out_pipe is None:
+                return False
+            while True:
+                chunk = out_pipe.read(16384)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                while True:
+                    s_idx = buf.find(b"\xff\xd8")
+                    if s_idx == -1:
+                        buf.clear()
+                        break
+                    e_idx = buf.find(b"\xff\xd9", s_idx + 2)
+                    if e_idx == -1:
+                        if s_idx > 0:
+                            del buf[:s_idx]
+                        break
+                    jpg = bytes(buf[s_idx : e_idx + 2])
+                    del buf[: e_idx + 2]
+                    produced = True
+                    self._last_error = ""
+                    self._publish_frame(jpg)
+        except OSError as exc:
+            self._last_error = str(exc)[:64]
+            return False
+        finally:
+            if sr is not None:
+                self._terminate_proc(sr)
+            if ff is not None:
+                self._terminate_proc(ff)
+            with self._cond:
+                self._procs = []
+        return produced
+
+
 def get_lan_ip() -> str | None:
     """Return local LAN IPv4 address for phone browser access, or None if unavailable."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1361,6 +1747,7 @@ def create_live_feed_server(
     screen_max_width: int = 540,
     screen_jpeg_quality: int = 72,
     screen_provider: Callable[[], bytes | None] | None = None,
+    stream_fps: int = 30,
 ) -> ThreadingHTTPServer:
     """Create a stdlib ThreadingHTTPServer serving the Game Boy PWA + SSE live thought feed."""
     screen_cache = _EmulatorScreenCache(
@@ -1370,6 +1757,12 @@ def create_live_feed_server(
         quality=screen_jpeg_quality,
         provider=screen_provider,
         shared_frame_path=runs_dir / "live_screen.jpg",
+    )
+    video_stream = _EmulatorVideoStream(
+        device_serial=device_serial,
+        screen_cache=screen_cache,
+        use_screenrecord=(screen_provider is None),
+        target_fps=max(30, int(stream_fps)),
     )
 
     class LiveFeedHandler(BaseHTTPRequestHandler):
@@ -1576,6 +1969,59 @@ def create_live_feed_server(
                 )
                 return
 
+            if route == "/api/stream/status":
+                self._send_json(HTTPStatus.OK, video_stream.status())
+                return
+
+            if route == "/api/stream.mjpeg":
+                try:
+                    req_fps = int((qs.get("fps") or [str(stream_fps)])[0])
+                except ValueError:
+                    req_fps = stream_fps
+                eff_fps = max(30, min(60, req_fps))
+                frame_period = 1.0 / eff_fps
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("X-Stream-Fps", str(eff_fps))
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+
+                video_stream.acquire()
+                try:
+                    # Wait briefly for the first H.264->JPEG frame, falling back to cached frame immediately if slow.
+                    first_jpg = video_stream.get_frame(wait_s=1.5)
+                    if first_jpg is None:
+                        first_jpg, _, _ = screen_cache.get_jpeg(force=False)
+                    next_tick = time.monotonic()
+                    while True:
+                        jpg = video_stream.get_frame(wait_s=0.0) or first_jpg
+                        if jpg is not None:
+                            part = (
+                                b"--frame\r\n"
+                                b"Content-Type: image/jpeg\r\n"
+                                + f"Content-Length: {len(jpg)}\r\n\r\n".encode("ascii")
+                                + jpg
+                                + b"\r\n"
+                            )
+                            try:
+                                self.wfile.write(part)
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                break
+                        next_tick += frame_period
+                        sleep_s = next_tick - time.monotonic()
+                        if sleep_s > 0:
+                            time.sleep(sleep_s)
+                        else:
+                            next_tick = time.monotonic()
+                finally:
+                    video_stream.release()
+                return
+
             if route == "/api/feedback":
                 try:
                     tail = max(0, min(200, int((qs.get("tail") or ["30"])[0])))
@@ -1645,9 +2091,14 @@ def create_live_feed_server(
                 b'{"error":"not_found"}',
             )
 
-    srv = ThreadingHTTPServer((host, port), LiveFeedHandler)
-    srv.daemon_threads = True
-    return srv
+    class _LiveFeedServer(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def server_close(self) -> None:
+            video_stream.stop()
+            super().server_close()
+
+    return _LiveFeedServer((host, port), LiveFeedHandler)
 
 
 if __name__ == "__main__":

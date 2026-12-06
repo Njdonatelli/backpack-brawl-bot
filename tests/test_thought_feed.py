@@ -177,3 +177,50 @@ def test_cli_watch_once_prints_filtered_snapshot(tmp_path: Path) -> None:
     assert res.exit_code == 0
     assert "Heater Shield" in res.stdout
     assert "Rock" not in res.stdout
+
+
+def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
+    fake_jpg = b"\xff\xd8\xff\xe0" + (b"\x00" * 64) + b"\xff\xd9"
+    server = create_live_feed_server(
+        host="127.0.0.1",
+        port=0,
+        runs_dir=tmp_path,
+        poll_interval_s=0.05,
+        screen_provider=lambda: fake_jpg,
+        stream_fps=30,
+    )
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=3) as resp:
+            html = resp.read().decode("utf-8")
+            assert "/api/stream.mjpeg" in html
+            assert "lcd-split" in html
+            assert "30FPS" in html
+
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/stream.mjpeg?fps=30")
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            assert resp.status == 200
+            assert "multipart/x-mixed-replace" in resp.headers.get("Content-Type", "")
+            assert int(resp.headers.get("X-Stream-Fps", "0")) >= 30
+
+            # Read at least 5 complete MJPEG frames and verify stream status reports active client.
+            buf = bytearray()
+            deadline = time.monotonic() + 2.0
+            while buf.count(b"\xff\xd9") < 5 and time.monotonic() < deadline:
+                chunk = resp.read(256)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            assert buf.count(b"\xff\xd8") >= 5
+            assert buf.count(b"\xff\xd9") >= 5
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stream/status", timeout=3) as st_resp:
+                st = json.loads(st_resp.read().decode("utf-8"))
+                assert st["target_fps"] >= 30
+                assert st["clients"] >= 1
+    finally:
+        server.shutdown()
+        server.server_close()
+
