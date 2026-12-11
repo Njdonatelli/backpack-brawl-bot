@@ -19,6 +19,12 @@ import typer
 from backpack_brawl_bot import __version__
 from backpack_brawl_bot.api import create_server
 from backpack_brawl_bot.automation.controller import DryRunController
+from backpack_brawl_bot.automation.device_target import (
+    ensure_device_online,
+    is_emulator_serial,
+    prepare_physical_device,
+    resolve_device_serial,
+)
 from backpack_brawl_bot.automation.runner import BotRunner
 from backpack_brawl_bot.models import Coord, GridState, PlacedItem, load_catalog, load_full_catalog
 from backpack_brawl_bot.sim import (
@@ -111,6 +117,17 @@ def _find_emulator_exe() -> str:
     return str(sdk_emu) if sdk_emu.exists() else "emulator"
 
 
+def _resolve_live_device(device: str | None) -> str:
+    """Resolve the target serial, reconnect Wi-Fi ADB, and clear tap-blocking device settings."""
+    serial = resolve_device_serial(device)
+    if not ensure_device_online(serial):
+        raise typer.BadParameter(f"ADB device {serial} is not online (see `adb devices`).")
+    prep = prepare_physical_device(serial)
+    for note in prep.changed + prep.warnings:
+        typer.echo(f"[device {serial}] {note}", err=True)
+    return serial
+
+
 @app.command()
 def doctor() -> None:
     """Check Python, dependencies, ADB devices, and available AVDs."""
@@ -122,8 +139,11 @@ def doctor() -> None:
     adb_out = _run_cmd_with_timeout(["adb", "devices"], timeout=3)
     typer.echo("ADB devices:")
     typer.echo(f"  {adb_out}")
+    target = resolve_device_serial(None)
+    kind = "emulator" if is_emulator_serial(target) else "real device"
+    typer.echo(f"Target device ({kind}): {target}")
     for line in adb_out.splitlines():
-        m = re.match(r"^(emulator-\d+)\s+device\b", line.strip())
+        m = re.match(r"^(\S+)\s+device\b", line.strip())
         if m:
             serial = m.group(1)
             boot = _run_cmd_with_timeout(
@@ -224,7 +244,7 @@ def solve_demo(
 
 @app.command()
 def run(
-    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    device: Annotated[str | None, typer.Option("--device", help="ADB device serial/address. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")] = None,
     hero: Annotated[str, typer.Option("--hero", help="Hero to select in Ranked mode.")] = "ronan",
     live: Annotated[bool, typer.Option("--live/--dry-run", help="Run against live ADB or dry-run.")] = False,
     max_matches: Annotated[int, typer.Option("--max-matches", help="Maximum matches to run.")] = 1,
@@ -262,7 +282,9 @@ def run(
 
         from backpack_brawl_bot.api import create_live_feed_server, get_lan_ip
 
-        live_srv = create_live_feed_server(host="0.0.0.0", port=web_port, runs_dir=Path("runs"))
+        live_srv = create_live_feed_server(
+            host="0.0.0.0", port=web_port, runs_dir=Path("runs"), device_serial=resolve_device_serial(device)
+        )
         threading.Thread(target=live_srv.serve_forever, daemon=True).start()
         lan = get_lan_ip()
         typer.echo(f"Live thought feed: http://127.0.0.1:{web_port}/live" + (f" (LAN: http://{lan}:{web_port}/live)" if lan else ""))
@@ -310,9 +332,9 @@ def run(
 
 @app.command("collect-rewards")
 def collect_rewards_cmd(
-    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    device: Annotated[str | None, typer.Option("--device", help="ADB device serial/address. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")] = None,
     all_pages: Annotated[bool, typer.Option("--all-pages", help="Check all safe Home reward pages even without a red '!' badge.")] = False,
-    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds to spend sweeping Home rewards.")] = 75.0,
+    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds to spend sweeping Home rewards.")] = 60.0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Sweep Home-screen pages on a live device to claim free & earned rewards (zero spend)."""
@@ -329,6 +351,7 @@ def collect_rewards_cmd(
         catalog=catalog,
         ocr_fn=ocr_fn,
     )
+    device = _resolve_live_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise typer.BadParameter(f"Failed to connect to ADB device {device}")
@@ -351,14 +374,14 @@ def collect_rewards_cmd(
 
 @app.command("earn")
 def earn_cmd(
-    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    device: Annotated[str | None, typer.Option("--device", help="ADB device serial/address. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")] = None,
     all_surfaces: Annotated[bool, typer.Option("--all-surfaces", help="Sweep all enabled revenue surfaces even if cooldown has not elapsed.")] = False,
     allow_daily_deals: Annotated[bool, typer.Option("--allow-daily-deals/--no-daily-deals", help="Buy coin-priced Daily Deals + Ad-Free 3/3 refresh when coins >= reserve.")] = True,
     allow_garden: Annotated[bool, typer.Option("--allow-garden/--no-garden", help="Harvest, plant, fulfill Visitors, and claim free Flower Market seeds in Wild Garden.")] = True,
     mine_relics: Annotated[bool, typer.Option("--mine-relics/--no-mine-relics", help="Mine earned Pickaxes in Collection -> Relics.")] = True,
     play_events: Annotated[bool, typer.Option("--play-events/--no-play-events", help="Claim free Event Ticket (3h) and play free Merge Madness 2048.")] = True,
     allow_during_continue: Annotated[bool, typer.Option("--allow-during-continue", help="Allow sweeping Home surfaces even when 'Continue' is shown for an active Ranked match.")] = False,
-    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds for the daily revenue sweep.")] = 120.0,
+    max_seconds: Annotated[float, typer.Option("--max-seconds", help="Maximum seconds for the daily revenue sweep.")] = 60.0,
     show_plan: Annotated[bool, typer.Option("--show-plan", help="Print Daily Revenue status & Ranked Ladder hero recommendations without touching ADB.")] = False,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
@@ -402,6 +425,7 @@ def earn_cmd(
         catalog=catalog,
         ocr_fn=ocr_fn,
     )
+    device = _resolve_live_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise typer.BadParameter(f"Failed to connect to ADB device {device}")
@@ -440,7 +464,7 @@ def earn_cmd(
 
 @app.command("merge-madness")
 def merge_madness_cmd(
-    device: Annotated[str, typer.Option("--device", help="ADB device serial/address.")] = "emulator-5554",
+    device: Annotated[str | None, typer.Option("--device", help="ADB device serial/address. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")] = None,
     target_score: Annotated[int, typer.Option("--target-score", help="Top reward milestone score (default 135000).")] = 135_000,
     max_runs: Annotated[int, typer.Option("--max-runs", help="Maximum Merge Madness runs before stopping.")] = 8,
     max_minutes: Annotated[float, typer.Option("--max-minutes", help="Time limit in minutes.")] = 90.0,
@@ -465,6 +489,7 @@ def merge_madness_cmd(
         catalog=catalog,
         ocr_fn=ocr_fn,
     )
+    device = _resolve_live_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise typer.BadParameter(f"Failed to connect to ADB device {device}")

@@ -648,3 +648,53 @@ def test_runner_anr_storm_relaunches_app_at_3_and_cold_reboots_emulator_at_6(
     assert ctrl.start_app_intents == [DEFAULT_APP_INTENT, DEFAULT_APP_INTENT]
     assert recovery_calls == [True]
 
+
+
+def test_network_device_recovery_reconnects_via_adb_connect_never_restarts_emulator() -> None:
+    clock = _FakeClock(300.0)
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        cmds.append(cmd)
+        return _ok_proc(cmd, stdout="connected to 192.168.1.210:41234")
+
+    ctrl = _FakeController(connect_results=[RuntimeError("adb offline"), True])
+    sup = DeviceSupervisor(clock=clock, run_cmd=fake_run)
+
+    res = sup.attempt_recovery(ctrl, serial="192.168.1.210:41234")
+    assert res.recovered is True
+    assert res.action == "network_reconnect"
+    assert cmds[-1] == ["adb", "connect", "192.168.1.210:41234"]
+    assert not any("start_emulator" in " ".join(c) for c in cmds)
+    assert ctrl.start_app_intents == [DEFAULT_APP_INTENT]
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_usb_device_recovery_never_restarts_emulator(force: bool) -> None:
+    clock = _FakeClock(400.0)
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        cmds.append(cmd)
+        return _ok_proc(cmd)
+
+    ctrl = _FakeController(connect_results=[RuntimeError("adb offline")])
+    sup = DeviceSupervisor(clock=clock, run_cmd=fake_run)
+
+    res = sup.attempt_recovery(ctrl, serial="R5CWC1PGKRJ", force_emulator_restart=force)
+    assert res.recovered is False
+    assert res.action == "physical_device_unrecoverable"
+    assert not any("start_emulator" in " ".join(c) for c in cmds)
+
+
+def test_guest_health_skips_physical_devices_without_running_adb() -> None:
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        cmds.append(cmd)
+        return _ok_proc(cmd, stdout="SwapTotal: 8000000 kB\nSwapFree: 1000000 kB\n")
+
+    sup = DeviceSupervisor(run_cmd=fake_run)
+    status = sup.check_guest_health("192.168.1.211:40305")
+    assert status.healthy is True
+    assert cmds == []

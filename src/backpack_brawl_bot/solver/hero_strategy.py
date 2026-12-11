@@ -469,8 +469,9 @@ _RONAN_CARRY_NAMES: tuple[str, ...] = (
     "celestial",
 )
 
+_RONAN_FANGED_AXE_RETIRE_ROUND = 7
+
 _RONAN_BOARD_CARRY_NAMES: tuple[str, ...] = (
-    "fanged axe",
     "jagged blade",
     "hooked blade",
     "fanged blade",
@@ -486,12 +487,20 @@ _RONAN_BOARD_CARRY_NAMES: tuple[str, ...] = (
     "bloodletter",
     "abraxas",
     "knight s razor",
+    "knights razor",
     "champion s ripper",
+    "champions ripper",
     "double axe",
     "battle axe",
     "great axe",
     "wing clipper",
     "wingclipper",
+    "soulstealer",
+    "frost cleaver",
+    "polyphemus bane",
+    "sunforged",
+    "frostbite",
+    "celestial",
 )
 
 
@@ -1175,40 +1184,111 @@ def _apply_ronan_tactics(
         if board_list is not None
         else 0
     )
+    stamina_starved = (eff_max_stam < profile.max_stamina_ratio - 1e-6) or (
+        eff_overdraft > profile.stamina_overdraft_penalty + 1e-6
+    )
     weapon_cap = (
         2
-        if (round_num <= 4 or (board_list is not None and sustain_count == 0))
+        if (round_num <= 4 or stamina_starved or (board_list is not None and sustain_count == 0))
         else (3 if sustain_count <= 1 else 4)
     )
     carry_cap = weapon_cap
     is_high_tier = ctx.rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s
+    # PM-043 / Opus R7 C4 & N7 / Opus R9c C3: Resolve catalog stamina & rarity so OCR misses
+    # never bypass PM-041 or inflate rarity, retire common Fanged Axe at R7+, and normalize board names.
+    _cat_offer = catalog.items.get(ctx.resolved_key) if catalog is not None else None
+    eff_offer_stam = max(
+        ctx.stamina_cost, float(getattr(_cat_offer, "stamina_cost", 0.0) or 0.0)
+    )
+    eff_offer_rarity = str(getattr(_cat_offer, "rarity", "") or ctx.rarity).strip().lower()
+    active_offer_carries = (
+        _RONAN_CARRY_NAMES
+        if round_num < _RONAN_FANGED_AXE_RETIRE_ROUND
+        else tuple(n for n in _RONAN_CARRY_NAMES if n != "fanged axe")
+    )
     is_carry_weapon = (
         ctx.category == "weapon"
         and not is_off_class
-        and (ctx.stamina_cost > 0.0 or any(k in ctx.low for k in _RONAN_CARRY_NAMES))
+        and (eff_offer_stam > 0.0 or any(k in ctx.low for k in active_offer_carries))
         and (
-            ctx.rarity in ("epic", "legendary", "mythic")
-            or any(k in ctx.low for k in _RONAN_CARRY_NAMES)
+            eff_offer_rarity in ("epic", "legendary", "mythic")
+            or any(k in ctx.low for k in active_offer_carries)
         )
     )
-    board_norm = [bid.lower().replace("_", " ") for bid in (board_list or ())]
-    has_carry_weapon = any(any(ck in bn for ck in _RONAN_BOARD_CARRY_NAMES) for bn in board_norm)
+    board_norm = [bid.lower().replace("_", " ").replace("'", " ") for bid in (board_list or ())]
+    # Opus R8c W2 + R9c W1: Match Ronan carry weapons strictly against verified board weapon
+    # items (fail closed on catalog miss & reject explicit non-weapon accessories/consumables even
+    # if they deal proc damage) with word boundaries.
+    _wpn_tags = {"weapon", "melee", "ranged", "dagger", "sword", "axe", "spear", "hammer", "mace", "bow"}
+    _non_wpn_tags = {"accessory", "consumable", "relic", "food", "potion", "bag", "armor", "shield", "helmet", "boots"}
+    board_weapon_norm: list[str] = []
+    for bid in board_list or ():
+        cat_b = catalog.items.get(bid) if catalog is not None else None
+        if catalog is not None and cat_b is None:
+            continue
+        if cat_b is not None:
+            b_tags = {str(t).lower() for t in getattr(cat_b, "tags", ())}
+            has_wpn_tag = bool(b_tags & _wpn_tags)
+            is_known_non_wpn = (
+                (not has_wpn_tag and bool(b_tags & _non_wpn_tags))
+                or (
+                    not has_wpn_tag
+                    and float(getattr(cat_b, "stamina_cost", 0.0) or 0.0) <= 0.0
+                    and float(getattr(cat_b, "damage_max", 0.0) or 0.0) <= 0.0
+                )
+            )
+            if is_known_non_wpn:
+                continue
+        board_weapon_norm.append(bid.lower().replace("_", " ").replace("'", " "))
+    effective_board_carries = (
+        (*_RONAN_BOARD_CARRY_NAMES, "fanged axe")
+        if round_num < _RONAN_FANGED_AXE_RETIRE_ROUND
+        else _RONAN_BOARD_CARRY_NAMES
+    )
+    has_carry_weapon = any(
+        any(re.search(rf"\b{re.escape(ck)}\b", bn) is not None for ck in effective_board_carries)
+        for bn in board_weapon_norm
+    )
+    starter_wpns = (
+        ("wooden_sword", "training_blade", "broom", "torch", "wooden_club", "fanged_axe")
+        if round_num >= _RONAN_FANGED_AXE_RETIRE_ROUND
+        else ("wooden_sword", "training_blade", "broom", "torch", "wooden_club")
+    )
     has_starter_weapon = bool(
+        board_list and any(any(sw in bid.lower() for sw in starter_wpns) for bid in board_list)
+    )
+    has_true_starter_only = bool(
         board_list
         and any(
-            any(
-                sw in bid.lower()
-                for sw in ("wooden_sword", "training_blade", "broom", "torch", "wooden_club")
-            )
+            any(sw in bid.lower() for sw in ("wooden_sword", "training_blade", "broom", "torch", "wooden_club"))
             for bid in board_list
         )
     )
-    is_endgame_carry = is_carry_weapon and ctx.rarity in ("epic", "legendary", "mythic")
-    needs_carry_upgrade = (
-        is_carry_weapon and round_num >= 4 and not has_carry_weapon and weapons_count <= carry_cap
+    is_endgame_carry = is_carry_weapon and (
+        eff_offer_rarity in ("legendary", "mythic")
+        or (eff_offer_rarity == "epic" and (not has_carry_weapon or has_starter_weapon))
     )
+    needs_carry_upgrade = (
+        is_carry_weapon
+        and round_num >= 4
+        and not has_carry_weapon
+        and (
+            eff_offer_rarity in ("rare", "epic", "legendary", "mythic")
+            or round_num < _RONAN_FANGED_AXE_RETIRE_ROUND
+        )
+        and (
+            weapons_count < carry_cap
+            or (
+                weapons_count <= carry_cap
+                and (sustain_count >= 1 or (round_num < _RONAN_FANGED_AXE_RETIRE_ROUND and has_true_starter_only))
+            )
+        )
+    )
+    # PM-041: Under active stamina_starvation, never grant endgame-swap/late-carry bonuses to
+    # extra heavy stamina weapons when Ronan already holds a real carry weapon.
     wants_endgame_swap = (
         is_carry_weapon
+        and not (stamina_starved and has_carry_weapon and eff_offer_stam > 0.0)
         and (
             (is_endgame_carry and round_num >= 8)
             or (
@@ -1217,7 +1297,10 @@ def _apply_ronan_tactics(
                 and has_starter_weapon
             )
         )
-        and (weapons_count < carry_cap or (has_starter_weapon and weapons_count <= weapon_cap))
+        and (
+            weapons_count < carry_cap
+            or (has_starter_weapon and sustain_count >= 1 and weapons_count <= weapon_cap)
+        )
     )
     if is_stamina_weapon and weapons_count < 2:
         score += 26.0
@@ -1400,6 +1483,7 @@ def _apply_ronan_tactics(
         )
         is_endgame_carry_upgrade = (
             is_carry_weapon
+            and not stamina_starved
             and round_num >= 8
             and sustain_count >= 1
             and weapons_count <= 3
@@ -1500,6 +1584,7 @@ def _apply_generic_tactics(
     """Data-driven focus-tag, craft-path, and stamina curve tactics for the other 16 heroes."""
     if not ctx.is_bag:
         item_prof = lookup_item_synergy_profile(ctx.resolved_key, ctx.label)
+        focus_hits: list[str] = []
         if item_prof is not None and profile.focus_tags:
             item_signals = item_prof.mechanics_produced | item_prof.mechanics_consumed | item_prof.types
             focus_hits = [
@@ -1515,12 +1600,33 @@ def _apply_generic_tactics(
                 score += focus_bonus
                 reasons.append(f"hero_focus({','.join(focus_hits[:2])},+{focus_bonus:.1f})")
 
-        if not in_tier_s and not in_tier_a and syn_eval.hero_delta <= 0.0 and ctx.rarity in ("common", "uncommon"):
+        # PM-049: Never penalize items matching the hero's focus_tags as off_class_filler.
+        if (
+            not in_tier_s
+            and not in_tier_a
+            and not focus_hits
+            and syn_eval.hero_delta <= 0.0
+            and ctx.rarity in ("common", "uncommon")
+        ):
             score -= 6.0
             reasons.append("off_class_filler(-6)")
-        if round_num >= 4 and ctx.rarity == "common" and not in_tier_s and syn_eval.hero_delta < 4.0:
+        if (
+            round_num >= 4
+            and ctx.rarity == "common"
+            and not in_tier_s
+            and len(focus_hits) < 2
+            and syn_eval.hero_delta < 4.0
+        ):
             score -= 8.0
             reasons.append("late_common_filler(-8)")
+        if board_list and ctx.rarity in ("common", "uncommon") and ctx.resolved_key:
+            dup_cnt = sum(1 for bid in board_list if bid == ctx.resolved_key)
+            if dup_cnt >= 4:
+                score -= 22.0
+                reasons.append(f"dup_saturation({dup_cnt}x,-22)")
+            elif dup_cnt >= 3:
+                score -= 12.0
+                reasons.append(f"dup_saturation({dup_cnt}x,-12)")
 
     c_delta, c_reasons = _score_craft_phase(profile, ctx, board_list, catalog, in_tier_s, syn_eval)
     score += c_delta
@@ -1528,19 +1634,49 @@ def _apply_generic_tactics(
 
     weapon_cap = 2 if round_num <= 5 else 3
     if ctx.category == "weapon":
-        if ctx.stamina_cost == 0.0 and weapons_count < 4:
+        # Opus R8c C2 + R9c C3: Resolve catalog stamina AND rarity fallback on generic heroes
+        # so dropped OCR stamina or misread rarity never bypasses hard_stamina_cap.
+        cat_it = catalog.items.get(ctx.resolved_key) if catalog is not None else None
+        eff_offer_stam = max(
+            ctx.stamina_cost, float(getattr(cat_it, "stamina_cost", 0.0) or 0.0)
+        )
+        eff_rarity = str(getattr(cat_it, "rarity", "") or ctx.rarity).strip().lower()
+        # PM-063 + Opus R9c W5: Never grant free_dps_weapon(+10) / need_weapons(+24) to common
+        # junk pets/throwables, matched by exact resolved_key or exact normalized name (never raw
+        # substring like "rock" in "Rocket" / "Bedrock").
+        _junk_free_ids = frozenset({"brown_rat", "muck_rat", "stinkbug", "rock", "pebble"})
+        _junk_free_names = frozenset({"brown rat", "muck rat", "stinkbug", "rock", "pebble"})
+        is_junk_free_wpn = eff_rarity == "common" and (
+            ctx.resolved_key in _junk_free_ids or ctx.low.strip() in _junk_free_names
+        )
+        generic_stam_starved = (eff_max_stam < profile.max_stamina_ratio - 1e-6) or (
+            eff_overdraft > profile.stamina_overdraft_penalty + 1e-6
+        )
+        if eff_offer_stam == 0.0 and weapons_count < 4 and not is_junk_free_wpn:
             score += 10.0
             reasons.append("free_dps_weapon(+10)")
-        elif weapons_count < 2:
+        elif weapons_count < 2 and not is_junk_free_wpn:
             score += 24.0
             reasons.append("need_weapons(+24)")
-        elif weapons_count < weapon_cap and (ctx.rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s):
+        elif weapons_count < weapon_cap and (eff_rarity in ("rare", "epic", "legendary", "mythic") or in_tier_s):
             score += 12.0
             reasons.append("upgrade_weapon(+12)")
-        elif ctx.stamina_cost > 0.0 and weapons_count >= weapon_cap:
-            return (-15.0, f"{ctx.label} ({cost}g): hard_stamina_cap({weapons_count}/{weapon_cap})"), score
+        elif eff_offer_stam > 0.0 and weapons_count >= weapon_cap:
+            # Opus R8c C2 + R9c C3 + PM-063: Allow +1 overflow strictly when NOT stamina-starved,
+            # and only for Tier-S, craft-path, or catalog-verified Epic+ carry weapons.
+            is_core_carry_wpn = not generic_stam_starved and (
+                in_tier_s
+                or c_delta >= 5.0
+                or eff_rarity in ("epic", "legendary", "mythic")
+            )
+            if weapons_count == weapon_cap and is_core_carry_wpn:
+                ovf_pen = -2.0 if eff_rarity in ("epic", "legendary", "mythic") else -4.0
+                score += ovf_pen
+                reasons.append(f"core_weapon_overflow({weapons_count}/{weapon_cap},{ovf_pen:.0f})")
+            else:
+                return (-15.0, f"{ctx.label} ({cost}g): hard_stamina_cap({weapons_count}/{weapon_cap})"), score
 
-        if ctx.stamina_cost > 0.0 and weapons_count >= 2:
+        if eff_offer_stam > 0.0 and weapons_count >= 2:
             if board_list is not None:
                 arc_summary = detect_build_arc(
                     board_list,
@@ -1549,10 +1685,9 @@ def _apply_generic_tactics(
                     hero_stamina_regen=eff_regen,
                     round_num=round_num,
                 )
-                cat_it = catalog.items.get(ctx.resolved_key) if catalog is not None else None
                 eff_cd = float(cat_it.cooldown) if cat_it is not None and cat_it.cooldown > 0 else 2.2
                 stam_delta, stam_reason = evaluate_stamina_curve(
-                    offer_stamina_cost=ctx.stamina_cost,
+                    offer_stamina_cost=eff_offer_stam,
                     offer_cooldown=eff_cd,
                     offer_label=ctx.label,
                     arc_summary=arc_summary,

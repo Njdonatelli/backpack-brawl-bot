@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
@@ -26,13 +27,36 @@ from backpack_brawl_bot.automation.storage_vision import (
     _find_storage_item_blobs,
     _is_dimmed_modal_open,
     _is_storage_drawer_open,
+    detect_android_anr_dismiss_point,
 )
 from backpack_brawl_bot.models import Coord, GameState, ScreenState
 from backpack_brawl_bot.solver.hero_policy import get_hero_policy
 from backpack_brawl_bot.solver.live_repacker import plan_minimum_move_repack
 from backpack_brawl_bot.vision import CalibrationConfig
 from backpack_brawl_bot.vision.obb_detector import get_default_obb_detector
-from backpack_brawl_bot.vision.tooltip import parse_tooltip_texts
+from backpack_brawl_bot.vision.tooltip import (
+    ItemTooltip,
+    capture_tooltip_frame,
+    parse_tooltip_texts,
+    sanitize_tooltip,
+)
+
+
+def _say(
+    owner: Any,
+    tag: str,
+    message: str,
+    *,
+    level: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> None:
+    """Emit a live thought if the host action exposes `_think`."""
+    fn = getattr(owner, "_think", None)
+    if callable(fn):
+        try:
+            fn(tag, message, level=level, meta=meta)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            logging.getLogger(__name__).debug("Thought emit failed (%s): %s", tag, exc)
 
 
 class StorageOpsMixin:
@@ -46,8 +70,14 @@ class StorageOpsMixin:
         dy_off: int,
         executed_ops: list[dict[str, Any]],
         deadline_ts: float | None = None,
+        *,
+        skip_bags: bool = False,
+        max_items: int | None = None,
     ) -> tuple[Any, GameState]:
-        """Rescue Storage bags (onto locked stone) and items (onto empty cells with 90° retry)."""
+        """Rescue Storage bags (onto locked stone) and items (onto empty cells with 90° retry).
+
+        ``max_items`` caps how many non-bag items Phase 2 seats (None keeps the default 12).
+        """
         if last_frame is None:
             return last_frame, current_state
         fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
@@ -58,32 +88,51 @@ class StorageOpsMixin:
         def _is_skipped(px: int, py: int, skipped: list[tuple[int, int]]) -> bool:
             return any(abs(px - sx) <= skip_radius and abs(py - sy) <= skip_radius for sx, sy in skipped)
 
-        # Phase 1: Rescue likely Leather Bags / Armor Packs / Green Bags onto LOCKED stone first.
+        # Phase 1: Rescue likely Leather Bags / Armor Packs / Green Bags onto LOCKED stone first,
+        # capped to 2 drag tries and <=40% of any active sweep budget so combat-item rescue is never starved.
         skipped_bags: list[tuple[int, int]] = []
-        for b_idx in range(4):
-            if deadline_ts is not None and time.monotonic() >= deadline_ts:
+        bag_phase_deadline = (
+            min(deadline_ts, time.monotonic() + min(8.0, max(2.5, (deadline_ts - time.monotonic()) * 0.40)))
+            if deadline_ts is not None
+            else None
+        )
+        for b_idx in range(0 if skip_bags else 4):
+            if bag_phase_deadline is not None and time.monotonic() >= bag_phase_deadline:
                 break
             if not _bag_candidate_targets(cal, current_state.grid.unlocked_mask):
                 break
             blobs = _find_storage_item_blobs(last_frame, cal)
-            bag_blobs = [
-                b
-                for b in blobs
-                if b["is_likely_bag"]
-                and not _is_skipped(b["x"], b["y"], skipped_bags)
-                and _bag_candidate_targets(
-                    cal,
-                    current_state.grid.unlocked_mask,
-                    min_w=int(b.get("est_width_cells", 2)),
-                    min_h=int(b.get("est_height_cells", 2)),
+            known_bounced = getattr(self, "_turn_bounced_bag_xy", ()) or ()
+            bag_blobs = []
+            for b in blobs:
+                if _is_skipped(b["x"], b["y"], skipped_bags):
+                    continue
+                bounced_match = next(
+                    (
+                        entry
+                        for entry in known_bounced
+                        if abs(int(b["x"]) - entry[0]) <= skip_radius
+                        and abs(int(b["y"]) - entry[1]) <= skip_radius
+                        and int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
+                        >= max(2, entry[2] * entry[3] - 1)
+                    ),
+                    None,
                 )
-            ]
+                if not b["is_likely_bag"] and bounced_match is None:
+                    continue
+                mw = bounced_match[2] if bounced_match is not None else int(b.get("est_width_cells", 2))
+                mh = bounced_match[3] if bounced_match is not None else int(b.get("est_height_cells", 2))
+                if _bag_candidate_targets(cal, current_state.grid.unlocked_mask, min_w=mw, min_h=mh):
+                    bag_blobs.append((b, mw, mh))
             if not bag_blobs:
                 break
-            b0 = bag_blobs[0]
+            b0, bag_w, bag_h = bag_blobs[0]
             bx, by = int(b0["x"]), int(b0["y"])
-            bag_w = int(b0.get("est_width_cells", 2))
-            bag_h = int(b0.get("est_height_cells", 2))
+            _say(
+                self,
+                "RESCUE",
+                f"Rescuing Storage bag ({bag_w}x{bag_h}) @({bx},{by}) onto locked stone",
+            )
             before_mask = [list(r) for r in current_state.grid.unlocked_mask]
             ok_bag, after_bag = self._try_place_bag(
                 bx,
@@ -93,6 +142,10 @@ class StorageOpsMixin:
                 _drag_offset_y(cal, bag_h),
                 min_w=bag_w,
                 min_h=bag_h,
+                max_attempts=2,
+                deadline_ts=bag_phase_deadline,
+                deadline_margin_s=0.5,
+                before_frame=last_frame,
             )
             if ok_bag and after_bag is not None:
                 last_frame = after_bag
@@ -107,7 +160,19 @@ class StorageOpsMixin:
                 else:
                     current_state.grid.unlocked_mask = new_mask
                 executed_ops.append({"kind": "rescue_storage_bag", "slot_index": b_idx, "cells": len(newly)})
+                _say(
+                    self,
+                    "RESCUE",
+                    f"Rescued Storage bag -> unlocked +{len(newly)} cells",
+                    level="ok",
+                )
             else:
+                _say(
+                    self,
+                    "RESCUE",
+                    f"Storage bag @({bx},{by}) could not snap onto locked stone — skipping",
+                    level="muted",
+                )
                 skipped_bags.append((bx, by))
                 last_frame = self._controller.screencap()
 
@@ -115,7 +180,7 @@ class StorageOpsMixin:
         moved = 0
         attempts = 0
         skipped_items: list[tuple[int, int]] = []
-        max_moves = 12
+        max_moves = 12 if max_items is None else max(0, min(12, int(max_items)))
         max_attempts = 22
 
         while moved < max_moves and attempts < max_attempts:
@@ -135,6 +200,14 @@ class StorageOpsMixin:
                 raw_occ_now = set()
                 occ_now = set()
             empty_now = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, occ_now)
+            raw_empty = _find_empty_unlocked_cells(current_state.grid.unlocked_mask, raw_occ_now)
+            used_visual_fallback = False
+            # PM-024: When stale tracker placements mask visually empty cells (e.g. after crafts
+            # or knock-outs), fall back to pure visual occupancy — guarded below by requiring
+            # live Storage blob count to strictly decrease so invisible-item knock-outs revert.
+            if not empty_now and raw_empty and raw_occ_now:
+                empty_now = raw_empty
+                used_visual_fallback = True
             if not empty_now:
                 break
 
@@ -151,6 +224,22 @@ class StorageOpsMixin:
                     int(b.get("est_height_cells", 1)),
                 )
             ]
+            if not item_blobs and len(raw_empty) > len(empty_now) and raw_occ_now:
+                visual_item_blobs = [
+                    b
+                    for b in blobs
+                    if not b["is_likely_bag"]
+                    and not _is_skipped(b["x"], b["y"], skipped_items)
+                    and _has_contiguous_pocket(
+                        raw_empty,
+                        int(b.get("est_width_cells", 1)),
+                        int(b.get("est_height_cells", 1)),
+                    )
+                ]
+                if visual_item_blobs:
+                    empty_now = raw_empty
+                    item_blobs = visual_item_blobs
+                    used_visual_fallback = True
             # Fallback when touching Storage sprites merge into an oversized bbox (e.g. 3x2 / 4x2):
             # retry with clamped <=2x2 dims so items in a crowded tray still land on open cells.
             if not item_blobs and len(empty_now) >= 2:
@@ -175,9 +264,50 @@ class StorageOpsMixin:
             if not item_blobs:
                 break
 
-            # Rescue larger fittable items (2x2, 1x2) before tiny 1x1 filler occupies pockets.
+            # PM-061 + Opus R9 W6: Prioritize Relic / Unique / Mythic / Legendary / Epic / Rare
+            # items in Storage ahead of common filler. Exclude bag IDs from st_ids_lr before
+            # comparing length against non_bag_lr (since PM-056 keeps bags in storage_items).
+            _rar_prio_map = {
+                "relic": 5,
+                "unique": 5,
+                "special": 4,
+                "mythic": 4,
+                "legendary": 3,
+                "epic": 2,
+                "rare": 1,
+            }
+            raw_st_ids: list[str] = list(current_state.grid.storage_items or ())
+            if not raw_st_ids and self._tracker is not None:
+                raw_st_ids = list(getattr(self._tracker, "storage_items", ()) or ())
+            st_ids_lr = [
+                sid
+                for sid in raw_st_ids
+                if not (
+                    (c_s := self._catalog.items.get(sid)) is not None
+                    and (c_s.is_bag or "bag" in c_s.tags)
+                )
+            ]
+            non_bag_lr = sorted(
+                (b for b in blobs if not b["is_likely_bag"]),
+                key=lambda b: int(b["x"]),
+            )
+            blob_prio_by_id: dict[int, int] = {}
+            if st_ids_lr and len(non_bag_lr) == len(st_ids_lr):
+                for b_lr, iid_lr in zip(non_bag_lr, st_ids_lr, strict=False):
+                    cat_st = self._catalog.items.get(iid_lr)
+                    if cat_st is not None:
+                        st_tags = {str(t).lower() for t in getattr(cat_st, "tags", ())}
+                        p_val = (
+                            5
+                            if (st_tags & {"relic", "unique"})
+                            else _rar_prio_map.get(str(cat_st.rarity).lower(), 0)
+                        )
+                        blob_prio_by_id[id(b_lr)] = p_val
             item_blobs.sort(
-                key=lambda b: int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)),
+                key=lambda b: (
+                    blob_prio_by_id.get(id(b), 0),
+                    int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1)),
+                ),
                 reverse=True,
             )
             blob = item_blobs[0]
@@ -196,6 +326,23 @@ class StorageOpsMixin:
                 if not is_square_1x1
                 else []
             )
+            if not is_square_1x1 and not exact_plans and est_w * est_h > 4:
+                # Merged touching Storage sprites can inflate bbox to 3x2/4x2; retry exact 2x2 pocket
+                # without ever falling back to blind drops onto occupied cells.
+                exact_plans = _exact_pocket_plans(
+                    cal, empty_now, min(2, est_w), min(2, est_h), limit=per_blob_limit
+                )
+            if not is_square_1x1 and not exact_plans:
+                # PM-040: Never blind-drop a multi-cell Storage item onto a nearly-full board with no
+                # verified contiguous pocket (prevents slamming seated Chainmail/weapons into Storage).
+                _say(
+                    self,
+                    "RESCUE",
+                    f"Skipping Storage {est_w}x{est_h} item @({sx},{sy}) — no contiguous pocket ({len(empty_now)} empty cells)",
+                    level="muted",
+                )
+                skipped_items.append((sx, sy))
+                continue
             # Every multi-cell Storage item (>= 2 cells) gets exact pocket centers + target cells
             # (upright + 90° rotated) first so 1x3 swords / 2x2 shields land cleanly on the right orientation.
             trial_targets: list[tuple[tuple[int, int], int, int, tuple[Coord, ...] | None]] = []
@@ -215,26 +362,13 @@ class StorageOpsMixin:
                     cal,
                     current_state.grid.unlocked_mask,
                     empty_now,
-                    is_2x2=(not is_square_1x1),
-                    is_1x1=is_square_1x1,
+                    is_2x2=False,
+                    is_1x1=True,
                 )
                 if not cands:
                     break
-                if is_square_1x1:
-                    for xy in cands[:2]:
-                        trial_targets.append((xy, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0, None))
-                else:
-                    trial_targets.append(
-                        (cands[0], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0, None)
-                    )
-                    if est_w != est_h:
-                        trial_targets.append(
-                            (cands[0], 1, _drag_offset_y(cal, est_w) if dy_off > 0 else 0, None)
-                        )
-                    elif len(cands) >= 2:
-                        trial_targets.append(
-                            (cands[1], 0, _drag_offset_y(cal, est_h) if dy_off > 0 else 0, None)
-                        )
+                for xy in cands[:2]:
+                    trial_targets.append((xy, 0, _drag_offset_y(cal, 1) if dy_off > 0 else 0, None))
 
             for (dx, dy), rot_steps, eff_dy, target_cells in trial_targets:
                 if attempts >= max_attempts or (
@@ -243,6 +377,17 @@ class StorageOpsMixin:
                     break
                 dst_y = min(fh - 110, dy + eff_dy)
                 attempts += 1
+                tgt_cell_lbl = (
+                    f"({min(c.row for c in target_cells)},{min(c.col for c in target_cells)})"
+                    if target_cells
+                    else f"@({dx},{dst_y})"
+                )
+                _say(
+                    self,
+                    "RESCUE",
+                    f"Rescuing Storage {est_w}x{est_h} item @({sx},{sy}) -> {tgt_cell_lbl} rot={rot_steps * 90}°",
+                    level="info",
+                )
                 if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                     self._controller.drag_and_rotate(
                         sx,
@@ -274,13 +419,40 @@ class StorageOpsMixin:
                         if self._settle_delay_s > 0 and after_frame is not None
                         else None
                     )
+                    # PM-046 / Opus R7 C3: In a crowded overlapping Storage pile (>=4 blobs), dragging
+                    # a bridging sprite out can split a merged contour so after_st_cnt >= before_st_cnt.
+                    # Only bypass the Storage-count delta when NOT under PM-024 visual fallback AND
+                    # an exact multi-cell plan cleanly occupied its full target footprint with 0 displaced cells.
+                    raw_displaced = raw_occ_now - after_occ_set
+                    exact_footprint_clean = (
+                        not used_visual_fallback
+                        and not raw_displaced
+                        and target_cells is not None
+                        and len(target_cells) >= 2
+                        and (after_occ - before_occ) >= len(target_cells)
+                        and set(target_cells).issubset(after_occ_set)
+                    )
+                    trust_storage_delta = before_st_cnt <= 3 or not exact_footprint_clean
                     knocked_out, new_cells, displaced_board = _assess_drop_knockout(
                         raw_occ_now,
                         after_occ_set,
                         is_live=(self._settle_delay_s > 0),
-                        before_storage_count=(before_st_cnt if before_st_cnt >= 1 else None),
-                        after_storage_count=after_st_cnt,
+                        before_storage_count=(
+                            before_st_cnt if (before_st_cnt >= 1 and trust_storage_delta) else None
+                        ),
+                        after_storage_count=(after_st_cnt if trust_storage_delta else None),
                     )
+                    # Under PM-024 visual fallback, keep the Storage-reduction check ungated so
+                    # invisible board items knocked into Storage are always reverted/skipped.
+                    if (
+                        not knocked_out
+                        and used_visual_fallback
+                        and self._settle_delay_s > 0
+                        and before_st_cnt >= 1
+                        and after_st_cnt is not None
+                        and after_st_cnt >= before_st_cnt
+                    ):
+                        knocked_out = True
                     if knocked_out:
                         # Guard: misplaced Storage drop knocked existing board item(s) out.
                         # Only pull back from a confirmed newly occupied cell on live runs (never blind bbox).
@@ -291,12 +463,24 @@ class StorageOpsMixin:
                             allow_blind_fallback=(self._settle_delay_s <= 0),
                         )
                         if rev_xy is not None:
+                            _say(
+                                self,
+                                "RESCUE",
+                                f"Storage drop knocked out board item(s) (occ {before_occ}->{after_occ}) — reverting to Storage",
+                                level="warn",
+                            )
                             self._controller.drag(rev_xy[0], rev_xy[1], int(fw * 0.50), y_bot, duration_ms=260)
                             executed_ops.append({"kind": "revert_storage_bag", "slot_index": attempts - 1})
                             if self._settle_delay_s > 0:
                                 time.sleep(0.28)
                             last_frame = self._controller.screencap()
                         else:
+                            _say(
+                                self,
+                                "RESCUE",
+                                f"Storage drop knocked out board item(s) (occ {before_occ}->{after_occ}) — skipping blob",
+                                level="warn",
+                            )
                             last_frame = after_frame
                         skipped_items.append((sx, sy))
                         placed_this = True  # Handled; advance to next distinct blob.
@@ -308,6 +492,12 @@ class StorageOpsMixin:
                         or (after_occ > before_occ and len(displaced_board) <= 1)
                     )
                     if after_occ > before_occ and target_ok:
+                        _say(
+                            self,
+                            "RESCUE",
+                            f"Seated Storage {est_w}x{est_h} item cleanly (occ {before_occ}->{after_occ})",
+                            level="ok",
+                        )
                         moved += 1
                         placed_this = True
                         break
@@ -363,6 +553,11 @@ class StorageOpsMixin:
                 sx_r, sy_r = int(target_blob["x"]), int(target_blob["y"])
                 tw = int(target_blob.get("est_width_cells", 1))
                 th = int(target_blob.get("est_height_cells", 2))
+                _say(
+                    self,
+                    "REPACK",
+                    f"CP-SAT repacking board to seat stranded Storage {tw}x{th} item @({sx_r},{sy_r})",
+                )
                 ok_repack, last_frame, tgt_xy, tgt_rot, tgt_h = self._repack_board_for_dims(
                     last_frame,
                     current_state,
@@ -399,6 +594,11 @@ class StorageOpsMixin:
                         last_frame, current_state.grid.unlocked_mask
                     )
                     occ_pre_seat = len(occ_pre_seat_set)
+                    _say(
+                        self,
+                        "RESCUE",
+                        f"Seating Storage {tw}x{th} item into CP-SAT pocket @({tx},{ty}) rot={seat_rot * 90}°",
+                    )
                     if seat_rot > 0 and hasattr(self._controller, "drag_and_rotate"):
                         self._controller.drag_and_rotate(
                             sx_r,
@@ -440,6 +640,12 @@ class StorageOpsMixin:
                             allow_blind_fallback=(self._settle_delay_s <= 0),
                         )
                         if rev_xy is not None:
+                            _say(
+                                self,
+                                "RESCUE",
+                                f"CP-SAT seat of Storage {tw}x{th} item displaced board item(s) — reverting to Storage",
+                                level="warn",
+                            )
                             self._controller.drag(rev_xy[0], rev_xy[1], int(fw * 0.50), y_bot, duration_ms=260)
                             executed_ops.append({"kind": "revert_cpsat_seat", "dims": (tw, th)})
                             time.sleep(0.28)
@@ -447,6 +653,12 @@ class StorageOpsMixin:
                         seat_displaced = True
                         break
                     if occ_post_seat > occ_pre_seat:
+                        _say(
+                            self,
+                            "RESCUE",
+                            f"Seated Storage {tw}x{th} item into CP-SAT pocket (occ {occ_pre_seat}->{occ_post_seat})",
+                            level="ok",
+                        )
                         seated_ok = True
                         break
                 if seat_displaced:
@@ -513,8 +725,20 @@ class StorageOpsMixin:
             time_limit_s=0.35,
         )
         if plan is None or (not plan.moves and not allow_zero_moves):
+            _say(
+                self,
+                "REPACK",
+                f"CP-SAT found no safe <=2-move repack for {target_w}x{target_h} pocket",
+                level="muted",
+            )
             return False, last_frame, None, 0, target_h
 
+        if plan.moves:
+            _say(
+                self,
+                "REPACK",
+                f"CP-SAT repack plan: sliding {len(plan.moves)} board item(s) to open {target_w}x{target_h} pocket",
+            )
         for mv in plan.moves:
             if deadline_ts is not None and time.monotonic() >= deadline_ts - 1.0:
                 return False, last_frame, None, 0, target_h
@@ -525,6 +749,16 @@ class StorageOpsMixin:
                 last_frame, current_state.grid.unlocked_mask
             )
             occ_before_mv = len(occ_before_set)
+            dst_origin_lbl = (
+                f"({min(c.row for c in mv.dst_cells)},{min(c.col for c in mv.dst_cells)})"
+                if mv.dst_cells
+                else f"@({dst_x},{dst_y})"
+            )
+            _say(
+                self,
+                "REPACK",
+                f"Sliding board item #{mv.obj_id} @({mv.src_cx},{mv.src_cy}) -> {dst_origin_lbl} rot+{mv.rotation_steps * 90}°",
+            )
             if mv.rotation_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                 self._controller.drag_and_rotate(
                     mv.src_cx,
@@ -550,6 +784,12 @@ class StorageOpsMixin:
             unintended_displaced = (occ_before_set - set(mv.src_cells)) - occ_after_set
             dst_landed = bool(occ_after_set & set(mv.dst_cells))
             if occ_after_mv < occ_before_mv or len(unintended_displaced) >= 1 or not dst_landed:
+                _say(
+                    self,
+                    "REPACK",
+                    f"Aborted CP-SAT slide #{mv.obj_id}: occ {occ_before_mv}->{occ_after_mv}, displaced={len(unintended_displaced)}, landed={dst_landed}",
+                    level="warn",
+                )
                 return False, last_frame, None, 0, target_h
             # Sync PersistentBoardTracker coordinates for the slid item so next-turn reconciliation
             # never deletes carry weapons/shields/bananas whose origin moved during CP-SAT repacking!
@@ -589,7 +829,10 @@ class StorageOpsMixin:
         fw = int(last_frame.shape[1])
         sell_x, sell_y = _sell_drop_xy(cal)
         skip_radius = max(24, int(42 * fw / 720))
-        skipped: list[tuple[int, int]] = []
+        skipped = getattr(self, "_turn_skipped_storage_xy", None)
+        if not isinstance(skipped, list):
+            skipped = []
+            self._turn_skipped_storage_xy = skipped
         sold = 0
         attempts = 0
 
@@ -600,7 +843,7 @@ class StorageOpsMixin:
         )
         policy = getattr(self, "_hero_policy", None) or get_hero_policy(getattr(self, "_hero", "ronan"))
 
-        while sold < max_sells and attempts < max_sells + 5:
+        while sold < max_sells and attempts < max_sells + 8:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
                 break
             blobs = _find_storage_item_blobs(last_frame, cal)
@@ -634,6 +877,7 @@ class StorageOpsMixin:
             sx, sy = int(b0["x"]), int(b0["y"])
 
             # Tooltip guard on live runs: never blindly sell Rare+/Epic+/Unique/Special gear, weapons, shields, or bags!
+            inspected_name = f"Storage item @({sx},{sy})"
             if self._settle_delay_s > 0:
                 if detect_boxes is None:
                     skipped.append((sx, sy))
@@ -645,35 +889,94 @@ class StorageOpsMixin:
                     skipped.append((sx, sy))
                     attempts += 1
                     continue
+                _say(
+                    self,
+                    "INSPECT",
+                    f"Clicking Storage item @({sx},{sy}) to inspect tooltip before selling",
+                    meta={"xy": [sx, sy]},
+                )
+                baseline_s = (
+                    self._controller.screencap()
+                    if type(self._controller).__name__ != "DryRunController"
+                    else last_frame
+                )
                 self._controller.click(sx, sy)
-                time.sleep(0.28)
-                tip_frame = self._controller.screencap()
-                th, tw = tip_frame.shape[:2]
-                overlay = tip_frame[int(th * 0.14) : int(th * 0.84), int(tw * 0.04) : int(tw * 0.96)]
-                tip = parse_tooltip_texts([b.text for b in detect_boxes(overlay)])
+                tip_frame, modal_visible = capture_tooltip_frame(
+                    self._controller,
+                    baseline_s,
+                    sleep_fn=time.sleep,
+                )
+                if modal_visible:
+                    th, tw = tip_frame.shape[:2]
+                    overlay = tip_frame[int(th * 0.14) : int(th * 0.84), int(tw * 0.04) : int(tw * 0.96)]
+                    raw_s_tip = parse_tooltip_texts([b.text for b in detect_boxes(overlay)])
+                    clean_s_tip = sanitize_tooltip(raw_s_tip, getattr(self, "_catalog", None))
+                    tip = clean_s_tip if clean_s_tip is not None else raw_s_tip
+                else:
+                    clean_s_tip = None
+                    tip = ItemTooltip.unreadable()
+                # Always dismiss after every Storage inspect tap so late tooltips never linger.
                 self._controller.click(*dismiss_xy)
-                time.sleep(0.18)
+                time.sleep(0.30)
                 low_name = tip.name.lower()
                 low_rar = tip.rarity.lower()
+                inspected_name = tip.name
                 unlocked_cnt_s = sum(sum(r) for r in current_state.grid.unlocked_mask)
+                non_bag_cnt_1 = sum(1 for b in blobs if not b.get("is_likely_bag"))
+                non_bag_cnt_2 = (
+                    sum(1 for b in _find_storage_item_blobs(baseline_s, cal) if not b.get("is_likely_bag"))
+                    if baseline_s is not None and baseline_s is not last_frame
+                    else non_bag_cnt_1
+                )
+                stable_non_bag_cnt = min(non_bag_cnt_1, non_bag_cnt_2)
+                is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique", "special")
                 if tip.is_bag:
                     bmw, bmh = _bag_min_dims(tip.name)
-                    # Never sell a Storage bag while the board is still growing (<48 cells) OR if
-                    # a locked block of its exact minimum footprint exists.
-                    if unlocked_cnt_s < 48 or _bag_candidate_targets(
-                        cal,
-                        current_state.grid.unlocked_mask,
-                        min_w=bmw,
-                        min_h=bmh,
-                    ):
+                    has_bag_pocket = bool(
+                        _bag_candidate_targets(
+                            cal,
+                            current_state.grid.unlocked_mask,
+                            min_w=bmw,
+                            min_h=bmh,
+                        )
+                    )
+                    # Opus R9 W1: Fail CLOSED on bag sales — require catalog-sanitized tooltip AND
+                    # explicit sellable rarity allowlist (common/uncommon) so garbled/empty OCR
+                    # rarity can never sell a Rare/Epic/hero-signature bag.
+                    is_protected_bag = (
+                        clean_s_tip is None
+                        or low_rar not in ("common", "uncommon")
+                        or is_protected_tier
+                        or policy.is_tier_s(low_name)
+                    )
+                    keep_bag = (
+                        is_protected_bag
+                        or has_bag_pocket
+                        or (
+                            unlocked_cnt_s < 48
+                            and not (stable_non_bag_cnt >= 10 and unlocked_cnt_s >= 42)
+                        )
+                    )
+                    if keep_bag:
+                        _say(
+                            self,
+                            "INSPECT",
+                            f"Storage @({sx},{sy}) -> {tip.name} (bag, {low_rar}) -> KEEP",
+                            level="muted",
+                        )
                         skipped.append((sx, sy))
                         attempts += 1
                         continue
+                    _say(
+                        self,
+                        "SELL",
+                        f"Storage @({sx},{sy}) -> {tip.name} (unplaceable {low_rar} bag, {unlocked_cnt_s} cells) -> SELLING",
+                        meta={"name": tip.name, "xy": [sx, sy]},
+                    )
                 else:
-                    is_protected_tier = low_rar in ("rare", "epic", "legendary", "mythic", "unique", "special")
                     is_protected_gear = policy.is_protected_storage(low_name)
                     is_excess_enoch_storage_pumpkin = (
-                        getattr(self, "_hero", "ronan") == "enoch"
+                        policy.hero == "enoch"
                         and "harvest pumpkin" in low_name
                         and self._tracker is not None
                         and sum(
@@ -681,11 +984,94 @@ class StorageOpsMixin:
                         )
                         >= 2
                     )
-                    is_excess_generated_overflow = (
-                        len(blobs) >= 5
+                    # PM-062: At R7+, allow selling SURPLUS common 1x1 base minerals in Dorf's
+                    # Storage (Rock/Pebble/Iron Ore/Lumps of Coal) ONLY when catalog-sanitized,
+                    # corroborated across frames (>=3 non-bag blobs), and Dorf already holds >=2
+                    # of that mineral (or >=4 total base minerals) on board. Never touches R1-R6
+                    # or Crystal Shard/Boulder/gems/bars.
+                    _dorf_min_slug_s = low_name.strip().replace(" ", "_")
+                    is_excess_dorf_storage_mineral = (
+                        policy.hero == "dorf"
+                        and (current_state.round_num or 1) >= 7
+                        and stable_non_bag_cnt >= 3
+                        and clean_s_tip is not None
+                        and low_rar == "common"
+                        and low_name.strip() in ("rock", "pebble", "iron ore", "lumps of coal", "coal")
+                        and self._tracker is not None
                         and (
-                            "water potion" in low_name
-                            or ("starbloom" in low_name and len(blobs) >= 7)
+                            sum(
+                                1
+                                for ti in self._tracker.placed_items
+                                if ti.item_id == _dorf_min_slug_s
+                            )
+                            >= 2
+                            or sum(
+                                1
+                                for ti in self._tracker.placed_items
+                                if ti.item_id in ("rock", "pebble", "iron_ore", "lumps_of_coal", "coal")
+                            )
+                            >= 4
+                        )
+                    )
+                    # Delegate Dorf mineral & saturation-purge allowlist checks exclusively to policy.
+                    is_excess_generated_overflow = (
+                        not policy.is_tier_s(low_name)
+                        and not policy.is_tier_a(low_name)
+                        and not is_protected_gear
+                        and (
+                            is_excess_dorf_storage_mineral
+                            # PM-054 + Opus R8b W8: Free-spawned 1x1 common Spores in Storage
+                            # (Mycella) choke Storage whenever >=2 non-bag items sit in Storage;
+                            # require catalog-sanitized tooltip + cross-frame count like PM-031.
+                            or (
+                                stable_non_bag_cnt >= 2
+                                and clean_s_tip is not None
+                                and low_rar == "common"
+                                and low_name.strip() == "spore"
+                            )
+                            or (
+                                non_bag_cnt_1 >= 4
+                                and (
+                                    "water potion" in low_name
+                                    or ("starbloom" in low_name and non_bag_cnt_1 >= 6)
+                                    or (
+                                        stable_non_bag_cnt >= 5
+                                        and clean_s_tip is not None
+                                        and low_rar in ("common", "uncommon")
+                                        and policy.is_purgeable_storage(low_name, tip.category)
+                                        and low_name.strip()
+                                        in (
+                                            "potato",
+                                            "bag of flour",
+                                            "dragonleaf",
+                                            "sunflower",
+                                            "poppy",
+                                            "manuka honey",
+                                            "carp",
+                                            "caterpillar",
+                                            "brown rat",
+                                            "ginseng root",
+                                            "coconut",
+                                            "silver sand",
+                                            "sheet metal",
+                                            "scrap metal",
+                                        )
+                                    )
+                                    or (
+                                        non_bag_cnt_1 >= 6
+                                        and low_rar in ("common", "uncommon")
+                                        and "cactus" in low_name
+                                    )
+                                    # PM-031 (hardened): Allowlist-only saturation purge corroborated across
+                                    # 2 frames (>=8 non-bag blobs) via HeroItemPolicy.is_purgeable_storage.
+                                    or (
+                                        stable_non_bag_cnt >= 8
+                                        and clean_s_tip is not None
+                                        and low_rar in ("common", "uncommon")
+                                        and policy.is_purgeable_storage(low_name, tip.category)
+                                    )
+                                )
+                            )
                         )
                     )
                     is_known_storage_junk = (
@@ -697,9 +1083,26 @@ class StorageOpsMixin:
                     # OCR read (e.g. "Unknown" or "Damage" on Knight's Aegis / Jagged Blade / Hooked Blade)
                     # can NEVER sell real carry gear out of Storage!
                     if is_protected_tier or is_protected_gear or not is_known_storage_junk:
+                        keep_why = (
+                            f"protected rarity {low_rar}"
+                            if is_protected_tier
+                            else ("protected core gear" if is_protected_gear else "not on Storage junk allowlist")
+                        )
+                        _say(
+                            self,
+                            "INSPECT",
+                            f"Storage @({sx},{sy}) -> {tip.name} ({low_rar}, {tip.category}) -> KEEP ({keep_why})",
+                            level="muted",
+                        )
                         skipped.append((sx, sy))
                         attempts += 1
                         continue
+                    _say(
+                        self,
+                        "SELL",
+                        f"Storage @({sx},{sy}) -> {tip.name} ({low_rar}) -> SELLING verified Storage clutter",
+                        meta={"name": tip.name, "rarity": low_rar, "xy": [sx, sy]},
+                    )
 
             before_count = len(blobs)
             before_gold = (
@@ -728,8 +1131,21 @@ class StorageOpsMixin:
                     for b in after_blobs
                 )
                 if gold_up or blob_gone:
+                    _say(
+                        self,
+                        "SELL",
+                        f"Confirmed sold {inspected_name} from Storage (gold {before_gold}g -> {after_gold}g)",
+                        level="ok",
+                        meta={"name": inspected_name, "gold_after": after_gold},
+                    )
                     sold += 1
                 else:
+                    _say(
+                        self,
+                        "SELL",
+                        f"Sell drag of {inspected_name} from Storage did not register — skipping",
+                        level="warn",
+                    )
                     skipped.append((sx, sy))
             else:
                 sold += 1
@@ -755,6 +1171,7 @@ class StorageOpsMixin:
             return last_frame
         fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
         close_btn = _button_center(cal, "storage_close") or (int(fw * 0.50), int(fh * 0.553))
+        _say(self, "ACTION", f"Storage drawer open — tapping close @({close_btn[0]},{close_btn[1]})")
         self._controller.click(*close_btn)
         executed_ops.append({"kind": "close_storage_drawer"})
         time.sleep(0.45)
@@ -765,16 +1182,41 @@ class StorageOpsMixin:
         last_frame: Any,
         executed_ops: list[dict[str, Any]],
     ) -> Any:
-        """Dismiss any dimmed popup/craft-recipe modal before inspecting or clicking Fight!."""
-        if self._settle_delay_s <= 0 or not _is_dimmed_modal_open(last_frame):
+        """Dismiss any Android ANR dialog (PM-057) or dimmed popup/craft-recipe modal cleanly."""
+        if self._settle_delay_s <= 0 or last_frame is None:
+            return last_frame
+        # PM-057: Check <0.2ms Android system ANR white-card overlay first so mid-shop ANR dialogs
+        # tap "Wait" immediately instead of dropping every slot tooltip or risking "Close app".
+        anr_hit = detect_android_anr_dismiss_point(
+            last_frame, getattr(self._recognizer, "ocr_fn", None)
+        )
+        if anr_hit is not None:
+            ax, ay, alabel = anr_hit
+            _say(
+                self,
+                "ALERT",
+                f"Android ANR dialog open mid-shop — tapping '{alabel}' @({ax},{ay})",
+                level="warn",
+            )
+            self._controller.click(ax, ay)
+            executed_ops.append({"kind": "dismiss_android_anr", "button": alabel})
+            time.sleep(0.60)
+            refreshed_anr = self._controller.screencap()
+            if refreshed_anr is not None:
+                last_frame = refreshed_anr
+        if not _is_dimmed_modal_open(last_frame):
             return last_frame
         fh, fw = int(last_frame.shape[0]), int(last_frame.shape[1])
         # First tap safe dimmed left margin; if modal remains open, tap its top-right X button.
+        _say(self, "ACTION", "Dimmed modal open — tapping safe left margin to dismiss")
         self._controller.click(int(fw * 0.05), int(fh * 0.22))
         executed_ops.append({"kind": "dismiss_dimmed_modal"})
         time.sleep(0.22)
         refreshed = self._controller.screencap()
-        if _is_dimmed_modal_open(refreshed):
+        # Opus R9 W4: Only tap the craft-recipe modal X button on genuinely dark craft modals
+        # (< 65.0); never tap the X coordinate on a 65-82 tooltip scrim!
+        if _is_dimmed_modal_open(refreshed, max_mean=65.0):
+            _say(self, "ACTION", "Modal still open — tapping top-right X to dismiss")
             self._controller.click(int(fw * 0.785), int(fh * 0.298))
             time.sleep(0.22)
             refreshed = self._controller.screencap()
@@ -809,13 +1251,23 @@ class StorageOpsMixin:
                 for b in gate_blobs
             )
             if (len(gate_blobs) >= 2 and len(gate_empty) >= 3) or has_fittable_bag:
+                has_combat_blobs = any(not b["is_likely_bag"] for b in gate_blobs)
+                gate_budget_s = min(30.0, max(14.0, len(gate_blobs) * 4.5))
+                _say(
+                    self,
+                    "RESCUE",
+                    f"Pre-Fight Storage Gate: rescuing {len(gate_blobs)} Storage blob(s) into {len(gate_empty)} empty cell(s) (budget={gate_budget_s:.0f}s)",
+                )
+                # When >=4 empty cells already exist alongside stranded combat items, seat combat
+                # items FIRST so an unsnappable Storage bag blob can never starve the board pre-Fight.
                 last_frame, current_state = self._rescue_storage_sweep(
                     last_frame,
                     current_state,
                     cal,
                     dy_off,
                     executed_ops,
-                    deadline_ts=time.monotonic() + 8.0,
+                    deadline_ts=time.monotonic() + gate_budget_s,
+                    skip_bags=(len(gate_empty) >= 4 and has_combat_blobs),
                 )
                 last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
                 last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
@@ -831,6 +1283,12 @@ class StorageOpsMixin:
 
         fight_btn = _button_center(cal, "fight")
         if fight_btn is not None:
+            _say(
+                self,
+                "ACTION",
+                f"Tapping Fight! @({fight_btn[0]},{fight_btn[1]}) · gold={current_state.gold}g · storage={prefight_storage_blobs} blob(s)",
+                meta={"gold": current_state.gold, "storage_blobs": prefight_storage_blobs},
+            )
             self._controller.click(*fight_btn)
             executed_ops.append({"kind": "fight"})
             if self._settle_delay_s > 0:
@@ -848,6 +1306,7 @@ class StorageOpsMixin:
                     self._handle_post_fight_popup(post_fight, executed_ops)
                 elif p_screen == ScreenState.SHOP:
                     # Slow SwiftShader frame or unconsumed Fight! tap — close any drawer/tooltip and retry once.
+                    _say(self, "ACTION", "Still on SHOP after Fight! — retrying Fight! tap", level="warn")
                     self._close_storage_drawer_if_open(post_fight, cal, executed_ops)
                     self._controller.click(*fight_btn)
                     executed_ops.append({"kind": "fight_retry"})
@@ -869,7 +1328,14 @@ class StorageOpsMixin:
         pbtn = _button_center(p_cal, "popup_fight")
         p_detect = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
         if p_detect is not None:
-            p_boxes = p_detect(post_fight)
+            # Crop to the center modal band on live full-res frames so confirmation OCR skips
+            # the rest of the screen while keeping exact full-frame coordinates via offset_xy.
+            if pfh >= 480 and type(self._recognizer.ocr_fn).__name__ == "RapidOcrEngine":
+                y0_p = int(pfh * 0.25)
+                y1_p = int(pfh * 0.68)
+                p_boxes = p_detect(post_fight[y0_p:y1_p, :], offset_xy=(0, y0_p))
+            else:
+                p_boxes = p_detect(post_fight)
             p_joined = " ".join(b.text.lower() for b in p_boxes)
             if "don't show" in p_joined or "gold unspent" in p_joined:
                 self._controller.click(int(pfw * 0.854), int(pfh * 0.538))
@@ -888,6 +1354,11 @@ class StorageOpsMixin:
             elif "gold unspent" in p_joined:
                 pbtn = (int(pfw * 0.67), int(pfh * 0.465))
         if pbtn is not None:
+            _say(
+                self,
+                "ACTION",
+                f"Confirming post-Fight popup -> tapping Fight! @({pbtn[0]},{pbtn[1]})",
+            )
             self._controller.click(*pbtn)
             executed_ops.append({"kind": "popup_fight"})
 

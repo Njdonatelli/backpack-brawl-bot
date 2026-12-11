@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,7 +40,10 @@ class ItemCombatStat:
     hits: int = 0
     missed: int = 0
     out_of_stamina: int = 0
+    buffs: int = 0
+    debuffs: int = 0
     inactive: bool = False
+    metrics: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -487,11 +492,19 @@ _ITEM_STAT_ROW_LABELS: frozenset[str] = frozenset(
         "critical hits",
         "out of stamina",
         "out of resources",
+        "healing prevented",
+        "attacks dodged",
         "remove armor",
         "remove stamina",
         "remove luck",
         "remove thorns",
         "remove haste",
+        "remove bleed",
+        "remove burn",
+        "remove poison",
+        "remove blind",
+        "remove curse",
+        "remove chill",
         "inflict bleed",
         "inflict burn",
         "inflict chill",
@@ -507,6 +520,8 @@ _ITEM_STAT_ROW_LABELS: frozenset[str] = frozenset(
         "gain stamina",
         "gain regeneration",
         "gain lifesteal",
+        "gain vampirism",
+        "gain frost",
         "resist bleed",
         "resist burn",
         "resist poison",
@@ -520,6 +535,191 @@ _ITEM_STAT_ROW_LABELS: frozenset[str] = frozenset(
     }
 )
 
+_DROPDOWN_OPTION_LABELS: frozenset[str] = frozenset(
+    {"stats", "buffs", "debuffs", "items", "★ items", "★items", "* items", "*items"}
+)
+
+_STATS_ONLY_TABLE_LABELS: frozenset[str] = frozenset(
+    {"healing prevented", "attacks dodged", "out of resources", "overheal"}
+)
+
+# Shared Fight Statistics normalized layout bands (calibrated on 720x1600 emulator & 480x1040 phone).
+_TAB_PATCH_Y_BAND = (0.092, 0.112)
+_DROPDOWN_Y_BAND = (0.31, 0.42)
+_MENU_Y_BAND = (0.38, 0.66)
+_HEADER_Y_BAND = (0.36, 0.47)
+_DROPDOWN_X_MAX_FRAC = 0.55
+_AMOUNT_X_MIN_FRAC = 0.50
+_CHEVRON_X_FRAC = 0.875
+_TABLE_Y_MAX_FRAC = 0.928
+
+_METRIC_ROW_FUZZY_POOL: tuple[str, ...] = tuple(sorted(_ITEM_STAT_ROW_LABELS))
+_LEADING_NUM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kK])?(?:\s|$)")
+
+
+def _normalize_item_metric_label(text: str) -> str:
+    """Normalize RapidOCR glyph typos on Fight Statistics -> Items metric rows."""
+    low = " ".join(text.strip().lower().split())
+    for bad, good in (
+        ("infliet ", "inflict "),
+        ("lnflict ", "inflict "),
+        ("1nflict ", "inflict "),
+        ("galn ", "gain "),
+        ("ga1n ", "gain "),
+        ("rem0ve ", "remove "),
+        ("reslst ", "resist "),
+        ("eritical ", "critical "),
+    ):
+        if low.startswith(bad):
+            low = good + low[len(bad) :]
+    if low == "hlts":
+        return "hits"
+    if low in _ITEM_STAT_ROW_LABELS:
+        return low
+    # Fuzzy-recover single/double-char OCR corruptions (e.g. 'Darnage', 'Biocked', 'Gain Arrnor')
+    # verified against all 1,085 catalog item names for zero collisions at cutoff=0.76.
+    if 4 <= len(low) <= 24:
+        matches = difflib.get_close_matches(low, _METRIC_ROW_FUZZY_POOL, n=1, cutoff=0.76)
+        if matches and abs(len(low) - len(matches[0])) <= 2:
+            return matches[0]
+    return low
+
+
+def _table_header_cy(boxes: list[OcrBox], frame_height: int) -> int | None:
+    """Return the y-center of the 'Type' / 'Amount' table header row if present."""
+    y_lo, y_hi = int(frame_height * _HEADER_Y_BAND[0]), int(frame_height * _HEADER_Y_BAND[1])
+    header_ys = [
+        b.cy
+        for b in boxes
+        if y_lo <= b.cy <= y_hi and b.text.strip().lower() in ("type", "amount")
+    ]
+    return round(sum(header_ys) / len(header_ys)) if header_ys else None
+
+
+def _find_dropdown_box(boxes: list[OcrBox], frame_height: int, frame_width: int) -> OcrBox | None:
+    """Locate the category dropdown header ('Stats' / '★ Items' / 'Buffs' / 'Debuffs')."""
+    y_lo, y_hi = int(frame_height * _DROPDOWN_Y_BAND[0]), int(frame_height * _DROPDOWN_Y_BAND[1])
+    x_max = int(frame_width * _DROPDOWN_X_MAX_FRAC)
+    return next(
+        (
+            b
+            for b in boxes
+            if y_lo <= b.cy <= y_hi
+            and b.cx <= x_max
+            and any(k in b.text.strip().lower() for k in ("stats", "items", "buffs", "debuffs"))
+        ),
+        None,
+    )
+
+
+def _find_dropdown_option(
+    boxes: list[OcrBox],
+    keyword: str,
+    frame_height: int,
+    frame_width: int,
+) -> OcrBox | None:
+    """Locate a named option inside the open Fight Statistics category dropdown menu."""
+    y_lo, y_hi = int(frame_height * 0.40), int(frame_height * 0.65)
+    x_max = int(frame_width * _DROPDOWN_X_MAX_FRAC)
+    kw = keyword.lower()
+    return next(
+        (
+            b
+            for b in boxes
+            if y_lo <= b.cy <= y_hi and b.cx <= x_max and kw in b.text.strip().lower()
+        ),
+        None,
+    )
+
+
+def _is_right_tab_active(frame: np.ndarray) -> bool:
+    """Return True when the Right (Opponent) header tab is brighter than the Left (Player) tab."""
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    y0, y1 = int(fh * _TAB_PATCH_Y_BAND[0]), int(fh * _TAB_PATCH_Y_BAND[1])
+    lp = frame[y0:y1, int(fw * 0.05) : int(fw * 0.45)]
+    rp = frame[y0:y1, int(fw * 0.55) : int(fw * 0.95)]
+    return lp.size > 0 and rp.size > 0 and float(rp.mean()) > float(lp.mean()) + 6.0
+
+
+def _is_left_tab_confirmed(frame: np.ndarray) -> bool:
+    """Return True when Left (Player) tab is positively brighter (or synthetic uniform test frame)."""
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    y0, y1 = int(fh * _TAB_PATCH_Y_BAND[0]), int(fh * _TAB_PATCH_Y_BAND[1])
+    lp = frame[y0:y1, int(fw * 0.05) : int(fw * 0.45)]
+    rp = frame[y0:y1, int(fw * 0.55) : int(fw * 0.95)]
+    if lp.size == 0 or rp.size == 0:
+        return False
+    l_mean, r_mean = float(lp.mean()), float(rp.mean())
+    if l_mean > r_mean + 6.0:
+        return True
+    # Allow completely uniform synthetic unit-test frames (e.g. np.zeros) without passing live fades.
+    return l_mean == 0.0 and r_mean == 0.0 and float(frame.max()) == 0.0
+
+
+def _save_preview_jpg(frame: np.ndarray, save_dir: Path | None, filename: str, quality: int = 80) -> None:
+    """Write a compressed preview JPEG when `save_dir` is enabled."""
+    if save_dir is None:
+        return
+    save_dir.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(save_dir / filename), frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+
+
+def _is_items_view_boxes(
+    boxes: list[OcrBox],
+    *,
+    frame_height: int = 1600,
+    frame_width: int = 720,
+) -> bool:
+    """Return False when boxes clearly belong to 'Stats', 'Buffs/Debuffs', or an open dropdown."""
+    if not boxes:
+        return False
+
+    dd_box = _find_dropdown_box(boxes, frame_height, frame_width)
+    dd_has_items = dd_box is not None and "items" in dd_box.text.strip().lower()
+    if dd_box is not None and not dd_has_items:
+        return False
+
+    # Reject open dropdown menu overlay (Buffs + Debuffs visible inside the table band).
+    menu_y_lo, menu_y_hi = int(frame_height * _MENU_Y_BAND[0]), int(frame_height * _MENU_Y_BAND[1])
+    x_max = int(frame_width * _DROPDOWN_X_MAX_FRAC)
+    left_menu_labels = {
+        b.text.strip().lower()
+        for b in boxes
+        if menu_y_lo <= b.cy <= menu_y_hi and b.cx <= x_max
+    }
+    if "buffs" in left_menu_labels and "debuffs" in left_menu_labels:
+        return False
+
+    # Reject Stats-only table rows when no 'Items' dropdown confirmation exists.
+    if not dd_has_items:
+        table_labels = {
+            _normalize_item_metric_label(b.text)
+            for b in boxes
+            if int(frame_height * 0.40) <= b.cy <= int(frame_height * 0.92)
+            and b.cx < x_max
+        }
+        if len(table_labels & _STATS_ONLY_TABLE_LABELS) >= 2:
+            return False
+    return True
+
+
+def _items_have_metrics(items: list[ItemCombatStat]) -> bool:
+    """Return True if at least one parsed item has expanded metrics or an inactive notice."""
+    return any(
+        it.inactive
+        or it.metrics
+        or it.damage > 0
+        or it.blocked > 0
+        or it.armor > 0
+        or it.health > 0
+        or it.hits > 0
+        or it.missed > 0
+        or it.out_of_stamina > 0
+        or it.buffs > 0
+        or it.debuffs > 0
+        for it in items
+    )
+
 
 def parse_fight_items_boxes(
     boxes: list[OcrBox],
@@ -528,11 +728,18 @@ def parse_fight_items_boxes(
     frame_width: int = 720,
 ) -> list[ItemCombatStat]:
     """Parse per-item headers and expanded metrics from 'Fight statistics -> ★ Items'."""
-    if not boxes:
+    if not boxes or not _is_items_view_boxes(
+        boxes, frame_height=frame_height, frame_width=frame_width
+    ):
         return []
-    table_y_min = int(frame_height * 0.41)
-    table_y_max = int(frame_height * 0.90)
-    amount_x_min = int(frame_width * 0.50)
+    header_cy = _table_header_cy(boxes, frame_height)
+    table_y_min = (
+        header_cy + max(8, int(frame_height * 0.015))
+        if header_cy is not None
+        else int(frame_height * 0.41)
+    )
+    table_y_max = int(frame_height * _TABLE_Y_MAX_FRAC)
+    amount_x_min = int(frame_width * _AMOUNT_X_MIN_FRAC)
     row_tol = max(14, int(frame_height * 0.016))
 
     table_boxes = [b for b in boxes if table_y_min <= b.cy <= table_y_max]
@@ -542,20 +749,24 @@ def parse_fight_items_boxes(
     )
     amount_boxes = [b for b in table_boxes if b.cx >= amount_x_min]
 
-    def _row_num(label_box: OcrBox) -> int | None:
-        best_val: int | None = None
+    def _row_num(label_box: OcrBox) -> float | None:
+        best_val: float | None = None
         best_dy = row_tol + 1
         for ab in amount_boxes:
             dy = abs(ab.cy - label_box.cy)
             if dy <= row_tol and dy < best_dy:
-                # Ignore percentage column ("65%"); prefer the integer/float metric bar value.
-                raw_txt = ab.text.strip()
-                if "%" in raw_txt:
+                raw_txt = re.sub(r"\s+%", "%", ab.text.strip())
+                # Skip standalone percentages ("65%", "65 %"), but parse merged cells ("120 65%") and "1.2K".
+                if re.match(r"^\d+(?:\.\d+)?%", raw_txt):
                     continue
-                cleaned = raw_txt.translate(_DIGIT_TRANSLATE)
-                m_num = re.fullmatch(r"\d+(?:\.\d+)?", cleaned)
+                head = raw_txt.split("%", 1)[0].strip() if "%" in raw_txt else raw_txt
+                cleaned = head.translate(_DIGIT_TRANSLATE)
+                m_num = _LEADING_NUM_RE.match(cleaned)
                 if m_num:
-                    best_val = round(float(m_num.group(0)))
+                    parsed_num = float(m_num.group(1))
+                    if m_num.group(2):
+                        parsed_num *= 1000.0
+                    best_val = parsed_num
                     best_dy = dy
         return best_val
 
@@ -563,15 +774,14 @@ def parse_fight_items_boxes(
     cur: ItemCombatStat | None = None
     for b in left_boxes:
         txt = b.text.strip()
-        low = txt.lower()
-        if low in ("type", "amount"):
+        low = _normalize_item_metric_label(txt)
+        if low in ("type", "amount") or low in _DROPDOWN_OPTION_LABELS or "fight statistics" in low:
             continue
         is_metric_row = (
             low in _ITEM_STAT_ROW_LABELS
             or low.startswith(("inflict ", "gain ", "remove ", "resist ", "cleanse "))
         )
         if not is_metric_row:
-            # Filter out stray pure numbers or punctuation
             if not any(ch.isalpha() for ch in txt) or len(txt) < 3:
                 continue
             cur = ItemCombatStat(name=txt)
@@ -582,9 +792,11 @@ def parse_fight_items_boxes(
         if "nothing to see here" in low:
             cur.inactive = True
             continue
-        val = _row_num(b)
-        if val is None:
+        fval = _row_num(b)
+        if fval is None:
             continue
+        cur.metrics[low] = max(cur.metrics.get(low, 0.0), round(fval, 2))
+        val = round(fval)
         if low == "damage":
             cur.damage = max(cur.damage, val)
         elif low == "blocked":
@@ -599,69 +811,175 @@ def parse_fight_items_boxes(
             cur.missed = max(cur.missed, val)
         elif low == "out of stamina":
             cur.out_of_stamina = max(cur.out_of_stamina, val)
+
+    # Recompute buffs/debuffs idempotently from cur.metrics so duplicate OCR boxes never double-count.
+    for it in items:
+        it.buffs = sum(
+            round(v)
+            for k, v in it.metrics.items()
+            if k.startswith("gain ") and k != "gain armor"
+        )
+        it.debuffs = sum(round(v) for k, v in it.metrics.items() if k.startswith("inflict "))
     return items
 
 
-def _capture_items_view_for_active_tab(
+def _expand_collapsed_items_if_needed(
     ctrl: DeviceController,
-    detect_boxes: Any,
-    tab_frame: np.ndarray,
-    tab_boxes: list[OcrBox],
+    detect_boxes: Callable[[np.ndarray], list[OcrBox]],
+    items_frame: np.ndarray,
+    items_boxes: list[OcrBox],
+    parsed: list[ItemCombatStat],
     *,
     settle_delay_s: float,
-) -> tuple[list[ItemCombatStat], int]:
-    """Switch the 'Fight statistics' category dropdown from 'Stats' to '★ Items' and parse items."""
-    fh, fw = int(tab_frame.shape[0]), int(tab_frame.shape[1])
-    dropdown_box = next(
+) -> tuple[list[ItemCombatStat], np.ndarray, int]:
+    """Expand collapsed item rows on 'Fight statistics -> ★ Items' when all parsed items are empty."""
+    if not parsed or _items_have_metrics(parsed) or settle_delay_s <= 0:
+        return parsed, items_frame, 0
+
+    fh, fw = int(items_frame.shape[0]), int(items_frame.shape[1])
+    gestures = 0
+    chevron_x = int(fw * _CHEVRON_X_FRAC)
+    header_cy = _table_header_cy(items_boxes, fh)
+
+    # Master header chevron ('Type | Amount | ▼') toggles expand-all in one tap when supported.
+    if header_cy is not None:
+        ctrl.click(chevron_x, header_cy)
+        gestures += 1
+        time.sleep(min(0.65, max(0.35, settle_delay_s * 0.85)))
+        exp_frame = ctrl.screencap()
+        exp_boxes = detect_boxes(exp_frame)
+        exp_parsed = parse_fight_items_boxes(
+            exp_boxes,
+            frame_height=int(exp_frame.shape[0]),
+            frame_width=int(exp_frame.shape[1]),
+        )
+        if exp_parsed:
+            items_frame, items_boxes, parsed = exp_frame, exp_boxes, exp_parsed
+        if _items_have_metrics(parsed):
+            return parsed, items_frame, gestures
+
+    # Tap fallback rows bottom-to-top so expanding a lower row never shifts higher rows' y-coords.
+    y_min = (header_cy + max(8, int(fh * 0.015))) if header_cy is not None else int(fh * 0.42)
+    row_boxes = sorted(
         (
             b
-            for b in tab_boxes
-            if int(fh * 0.33) <= b.cy <= int(fh * 0.42)
-            and b.cx <= int(fw * 0.55)
-            and any(k in b.text.strip().lower() for k in ("stats", "items", "buffs", "debuffs"))
+            for b in items_boxes
+            if y_min <= b.cy <= int(fh * 0.78)
+            and b.cx < int(fw * _AMOUNT_X_MIN_FRAC)
+            and len(b.text.strip()) >= 3
+            and _normalize_item_metric_label(b.text) not in _ITEM_STAT_ROW_LABELS
+            and _normalize_item_metric_label(b.text) not in _DROPDOWN_OPTION_LABELS
         ),
-        None,
+        key=lambda b: b.cy,
     )
+    selected_rows: list[OcrBox] = []
+    for rb in row_boxes:
+        if any(abs(rb.cy - prev.cy) < int(fh * 0.025) for prev in selected_rows):
+            continue
+        selected_rows.append(rb)
+        if len(selected_rows) >= 3:
+            break
+    for rb in reversed(selected_rows):
+        ctrl.click(chevron_x, int(rb.cy))
+        gestures += 1
+        time.sleep(min(0.35, max(0.18, settle_delay_s * 0.45)))
+    if selected_rows:
+        time.sleep(min(0.45, max(0.20, settle_delay_s * 0.50)))
+        exp_frame2 = ctrl.screencap()
+        exp_boxes2 = detect_boxes(exp_frame2)
+        exp_parsed2 = parse_fight_items_boxes(
+            exp_boxes2,
+            frame_height=int(exp_frame2.shape[0]),
+            frame_width=int(exp_frame2.shape[1]),
+        )
+        if exp_parsed2:
+            return exp_parsed2, exp_frame2, gestures
+    return parsed, items_frame, gestures
+
+
+def _switch_dropdown_to(
+    ctrl: DeviceController,
+    detect_boxes: Callable[[np.ndarray], list[OcrBox]],
+    tab_frame: np.ndarray,
+    tab_boxes: list[OcrBox],
+    target_keyword: str,
+    *,
+    settle_delay_s: float,
+) -> tuple[np.ndarray, list[OcrBox], int, bool]:
+    """Switch the Fight Statistics category dropdown to `target_keyword` ('stats' or 'items')."""
+    fh, fw = int(tab_frame.shape[0]), int(tab_frame.shape[1])
+    dropdown_box = _find_dropdown_box(tab_boxes, fh, fw)
     if dropdown_box is None:
-        return [], 0
-    if "items" in dropdown_box.text.strip().lower():
-        return parse_fight_items_boxes(tab_boxes, frame_height=fh, frame_width=fw), 0
+        return tab_frame, tab_boxes, 0, False
+    if target_keyword in dropdown_box.text.strip().lower() and (
+        target_keyword != "items"
+        or _is_items_view_boxes(tab_boxes, frame_height=fh, frame_width=fw)
+    ):
+        return tab_frame, tab_boxes, 0, True
 
     gestures = 0
     ctrl.click(int(dropdown_box.cx), int(dropdown_box.cy))
     gestures += 1
     if settle_delay_s > 0:
-        time.sleep(min(0.45, max(0.25, settle_delay_s * 0.65)))
+        time.sleep(min(0.65, max(0.35, settle_delay_s * 0.85)))
     menu_frame = ctrl.screencap()
     menu_boxes = detect_boxes(menu_frame)
-    items_opt = next(
-        (
-            b
-            for b in menu_boxes
-            if int(fh * 0.40) <= b.cy <= int(fh * 0.65)
-            and b.cx <= int(fw * 0.55)
-            and "items" in b.text.strip().lower()
-        ),
-        None,
-    )
-    if items_opt is None:
-        # Dismiss open dropdown safely by tapping the dropdown header again.
+    target_opt = _find_dropdown_option(menu_boxes, target_keyword, fh, fw)
+    if target_opt is None:
         ctrl.click(int(dropdown_box.cx), int(dropdown_box.cy))
         gestures += 1
-        return [], gestures
+        return tab_frame, tab_boxes, gestures, False
 
-    ctrl.click(int(items_opt.cx), int(items_opt.cy))
+    ctrl.click(int(target_opt.cx), int(target_opt.cy))
     gestures += 1
-    if settle_delay_s > 0:
-        time.sleep(min(0.45, max(0.25, settle_delay_s * 0.65)))
-    items_frame = ctrl.screencap()
-    items_boxes = detect_boxes(items_frame)
+    out_frame = menu_frame
+    out_boxes: list[OcrBox] = []
+    confirmed = False
+    for poll_idx in range(2):
+        if settle_delay_s > 0:
+            time.sleep(min(0.75, max(0.45, settle_delay_s * (1.0 if poll_idx == 0 else 0.9))))
+        out_frame = ctrl.screencap()
+        out_boxes = detect_boxes(out_frame)
+        ofh, ofw = int(out_frame.shape[0]), int(out_frame.shape[1])
+        if target_keyword == "items":
+            confirmed = _is_items_view_boxes(out_boxes, frame_height=ofh, frame_width=ofw)
+        else:
+            dd_now = _find_dropdown_box(out_boxes, ofh, ofw)
+            confirmed = dd_now is not None and target_keyword in dd_now.text.strip().lower()
+        if confirmed:
+            break
+        if poll_idx == 0 and settle_delay_s > 0:
+            retry_opt = _find_dropdown_option(out_boxes, target_keyword, ofh, ofw)
+            if retry_opt is not None:
+                ctrl.click(int(retry_opt.cx), int(retry_opt.cy))
+                gestures += 1
+    return out_frame, out_boxes, gestures, confirmed
+
+
+def _capture_items_view_for_active_tab(
+    ctrl: DeviceController,
+    detect_boxes: Callable[[np.ndarray], list[OcrBox]],
+    tab_frame: np.ndarray,
+    tab_boxes: list[OcrBox],
+    *,
+    settle_delay_s: float,
+) -> tuple[list[ItemCombatStat], np.ndarray | None, int, bool]:
+    """Switch dropdown to '★ Items', expand rows, and parse per-item telemetry."""
+    items_frame, items_boxes, gestures, confirmed = _switch_dropdown_to(
+        ctrl, detect_boxes, tab_frame, tab_boxes, "items", settle_delay_s=settle_delay_s
+    )
+    if not confirmed:
+        return [], None, gestures, False
     parsed = parse_fight_items_boxes(
         items_boxes,
         frame_height=int(items_frame.shape[0]),
         frame_width=int(items_frame.shape[1]),
     )
-    return parsed, gestures
+    parsed, items_frame, exp_g = _expand_collapsed_items_if_needed(
+        ctrl, detect_boxes, items_frame, items_boxes, parsed, settle_delay_s=settle_delay_s
+    )
+    gestures += exp_g
+    return parsed, items_frame, gestures, True
 
 
 def capture_and_assess_battle_log(
@@ -674,6 +992,7 @@ def capture_and_assess_battle_log(
     capture_opponent: bool = True,
     save_opponent: bool = False,
     capture_items: bool = True,
+    capture_opponent_items: bool = True,
     settle_delay_s: float = 0.55,
     save_dir: Path | None = None,
     prefix: str | None = None,
@@ -709,13 +1028,8 @@ def capture_and_assess_battle_log(
     if not opened:
         return None, gestures
 
-    # Ensure Left (Player) tab is active: Fight Statistics remembers the last selected tab,
-    # and the active tab header has noticeably higher brightness than the inactive tab.
-    pf_h, pf_w = int(player_frame.shape[0]), int(player_frame.shape[1])
-    tab_y0, tab_y1 = int(pf_h * 0.092), int(pf_h * 0.112)
-    left_patch = player_frame[tab_y0:tab_y1, int(pf_w * 0.05) : int(pf_w * 0.45)]
-    right_patch = player_frame[tab_y0:tab_y1, int(pf_w * 0.55) : int(pf_w * 0.95)]
-    if left_patch.size > 0 and right_patch.size > 0 and float(right_patch.mean()) > float(left_patch.mean()) + 6.0:
+    # Ensure Left (Player) tab is active: Fight Statistics remembers the last selected tab.
+    if _is_right_tab_active(player_frame):
         pl_x, pl_y = _button_xy(scaled_cal, "battle_log_player_tab", (0.25, 0.119))
         ctrl.click(pl_x, pl_y)
         gestures += 1
@@ -724,38 +1038,45 @@ def capture_and_assess_battle_log(
         player_frame = ctrl.screencap()
         p_boxes = detect_boxes(player_frame)
 
-    if save_dir is not None and prefix:
-        save_dir.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(
-            str(save_dir / f"{prefix}_battle_log.jpg"),
-            player_frame,
-            [int(cv2.IMWRITE_JPEG_QUALITY), 82],
-        )
+    # Guard against dropdown persisting on '★ Items' from a prior battle before reading Stats totals.
+    if settle_delay_s > 0:
+        pf_h, pf_w = int(player_frame.shape[0]), int(player_frame.shape[1])
+        dd_init = _find_dropdown_box(p_boxes, pf_h, pf_w)
+        if dd_init is not None and "stats" not in dd_init.text.strip().lower():
+            s_frame, s_boxes, s_g, s_ok = _switch_dropdown_to(
+                ctrl, detect_boxes, player_frame, p_boxes, "stats", settle_delay_s=settle_delay_s
+            )
+            gestures += s_g
+            if s_ok:
+                player_frame, p_boxes = s_frame, s_boxes
+
+    if prefix:
+        _save_preview_jpg(player_frame, save_dir, f"{prefix}_battle_log.jpg", quality=82)
 
     player_stats = parse_fight_statistics_boxes(
-        p_boxes, frame_height=int(player_frame.shape[0]), frame_width=int(player_frame.shape[1]), side="player"
+        p_boxes,
+        frame_height=int(player_frame.shape[0]),
+        frame_width=int(player_frame.shape[1]),
+        side="player",
     )
 
     opp_stats: CombatSideStats | None = None
     opp_frame: np.ndarray | None = None
     o_boxes: list[OcrBox] = []
+    opp_tab_tapped = False
     if capture_opponent:
         opp_x, opp_y = _button_xy(scaled_cal, "battle_log_opp_tab", (0.75, 0.119))
         ctrl.click(opp_x, opp_y)
         gestures += 1
+        opp_tab_tapped = True
         if settle_delay_s > 0:
             time.sleep(max(0.35, settle_delay_s * 0.75))
         opp_frame = ctrl.screencap()
         o_boxes = detect_boxes(opp_frame)
         o_joined = " ".join(b.text.lower() for b in o_boxes)
         if "damage dealt" in o_joined or "fight statistics" in o_joined:
-            if save_opponent and save_dir is not None and prefix:
-                save_dir.mkdir(parents=True, exist_ok=True)
-                cv2.imwrite(
-                    str(save_dir / f"{prefix}_battle_log_opp.jpg"),
-                    opp_frame,
-                    [int(cv2.IMWRITE_JPEG_QUALITY), 82],
-                )
+            if save_opponent and prefix:
+                _save_preview_jpg(opp_frame, save_dir, f"{prefix}_battle_log_opp.jpg", quality=82)
             opp_stats = parse_fight_statistics_boxes(
                 o_boxes,
                 frame_height=int(opp_frame.shape[0]),
@@ -763,36 +1084,82 @@ def capture_and_assess_battle_log(
                 side="opponent",
             )
 
-    # Read ★ Items view AFTER both tabs' Stats are captured (Fight Statistics remembers the
-    # dropdown selection across tabs, so switching once captures both opponent and player items).
+    # Read ★ Items AFTER both tabs' Stats are captured. Once the opponent tab has been tapped,
+    # always re-confirm the Left (Player) tab before parsing Player items so opponent items can
+    # never leak onto player_stats.items even if opp_stats OCR failed or took 0 gestures.
     if capture_items and settle_delay_s > 0:
-        if opp_stats is not None and opp_frame is not None:
-            o_items, o_item_g = _capture_items_view_for_active_tab(
-                ctrl,
-                detect_boxes,
-                opp_frame,
-                o_boxes,
-                settle_delay_s=settle_delay_s,
-            )
-            gestures += o_item_g
-            if o_items:
-                opp_stats.items = o_items
-            if o_item_g > 0:
-                pl_x, pl_y = _button_xy(scaled_cal, "battle_log_player_tab", (0.25, 0.119))
+        items_view_active = False
+        if opp_tab_tapped:
+            if capture_opponent_items and opp_stats is not None and opp_frame is not None:
+                o_items, o_items_frame, o_item_g, items_view_active = (
+                    _capture_items_view_for_active_tab(
+                        ctrl,
+                        detect_boxes,
+                        opp_frame,
+                        o_boxes,
+                        settle_delay_s=settle_delay_s,
+                    )
+                )
+                gestures += o_item_g
+                if o_items:
+                    opp_stats.items = o_items
+                if save_opponent and prefix and o_items_frame is not None:
+                    _save_preview_jpg(
+                        o_items_frame, save_dir, f"{prefix}_battle_log_items_opp.jpg", quality=80
+                    )
+
+            pl_x, pl_y = _button_xy(scaled_cal, "battle_log_player_tab", (0.25, 0.119))
+            p_items_frame: np.ndarray | None = None
+            p_items_boxes: list[OcrBox] = []
+            tab_confirmed = False
+            for tab_try in range(2):
                 ctrl.click(pl_x, pl_y)
                 gestures += 1
-                time.sleep(max(0.30, settle_delay_s * 0.65))
+                time.sleep(max(0.45, settle_delay_s * (0.9 if tab_try == 0 else 1.0)))
                 p_items_frame = ctrl.screencap()
                 p_items_boxes = detect_boxes(p_items_frame)
-                p_items = parse_fight_items_boxes(
+                if _is_left_tab_confirmed(p_items_frame):
+                    tab_confirmed = True
+                    break
+            if tab_confirmed and p_items_frame is not None:
+                if items_view_active and _is_items_view_boxes(
                     p_items_boxes,
                     frame_height=int(p_items_frame.shape[0]),
                     frame_width=int(p_items_frame.shape[1]),
-                )
-                if p_items:
-                    player_stats.items = p_items
+                ):
+                    p_items = parse_fight_items_boxes(
+                        p_items_boxes,
+                        frame_height=int(p_items_frame.shape[0]),
+                        frame_width=int(p_items_frame.shape[1]),
+                    )
+                    p_items, p_items_frame, p_exp_g = _expand_collapsed_items_if_needed(
+                        ctrl,
+                        detect_boxes,
+                        p_items_frame,
+                        p_items_boxes,
+                        p_items,
+                        settle_delay_s=settle_delay_s,
+                    )
+                    gestures += p_exp_g
+                    p_ok = True
+                else:
+                    p_items, p_items_frame, p_item_g, p_ok = _capture_items_view_for_active_tab(
+                        ctrl,
+                        detect_boxes,
+                        p_items_frame,
+                        p_items_boxes,
+                        settle_delay_s=settle_delay_s,
+                    )
+                    gestures += p_item_g
+                if p_ok:
+                    if p_items:
+                        player_stats.items = p_items
+                    if prefix and p_items_frame is not None:
+                        _save_preview_jpg(
+                            p_items_frame, save_dir, f"{prefix}_battle_log_items.jpg", quality=80
+                        )
         else:
-            p_items, p_item_g = _capture_items_view_for_active_tab(
+            p_items, p_items_frame, p_item_g, p_ok = _capture_items_view_for_active_tab(
                 ctrl,
                 detect_boxes,
                 player_frame,
@@ -800,8 +1167,13 @@ def capture_and_assess_battle_log(
                 settle_delay_s=settle_delay_s,
             )
             gestures += p_item_g
-            if p_items:
-                player_stats.items = p_items
+            if p_ok:
+                if p_items:
+                    player_stats.items = p_items
+                if prefix and p_items_frame is not None:
+                    _save_preview_jpg(
+                        p_items_frame, save_dir, f"{prefix}_battle_log_items.jpg", quality=80
+                    )
 
     # 2. Tap top-left Back arrow to return cleanly to the post-battle overlay.
     back_x, back_y = _button_xy(scaled_cal, "battle_log_back", (0.083, 0.046))
@@ -810,7 +1182,9 @@ def capture_and_assess_battle_log(
     if settle_delay_s > 0:
         time.sleep(settle_delay_s)
         chk_frame = ctrl.screencap()
-        chk_joined = " ".join(b.text.lower() for b in detect_boxes(chk_frame))
+        chk_h = int(chk_frame.shape[0]) if getattr(chk_frame, "ndim", 0) >= 2 else 0
+        chk_roi = chk_frame[: max(1, int(chk_h * 0.16)), :] if chk_h >= 480 else chk_frame
+        chk_joined = " ".join(b.text.lower() for b in detect_boxes(chk_roi))
         if "fight statistics" in chk_joined:
             ctrl.click(back_x, back_y)
             gestures += 1

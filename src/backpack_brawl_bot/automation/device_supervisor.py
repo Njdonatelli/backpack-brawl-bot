@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from backpack_brawl_bot.automation.controller import DeviceController, DryRunController
+from backpack_brawl_bot.automation.device_target import is_network_serial
 
 DEFAULT_APP_PACKAGE = "com.rapidfiregames.backpackbrawl"
 DEFAULT_APP_INTENT = "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
@@ -20,6 +21,7 @@ DEFAULT_EMULATOR_SCRIPT = (
 )
 _VALID_TASK_NAME_RE = re.compile(r"^[A-Za-z0-9 _.-]{1,80}$")
 _VALID_SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_EMULATOR_SERIAL_RE = re.compile(r"emulator-\d+")
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,50 @@ class DeviceSupervisor:
             ps_script,
         ]
 
+    def _recover_physical_device(
+        self, ctrl: DeviceController, serial: str, attempts: int, err_step1: str
+    ) -> RecoveryResult:
+        """Recover a real device: re-run ``adb connect`` for Wi-Fi serials, else give up.
+
+        Wi-Fi serials are ip:port or the mDNS ``adb-<id>._adb-tls-connect._tcp`` name.
+        A USB device that ADB cannot reach needs a human (cable, unlock, USB-debug prompt).
+        """
+        if not is_network_serial(serial) or not _VALID_SERIAL_RE.fullmatch(serial):
+            return RecoveryResult(
+                recovered=False,
+                action="physical_device_unrecoverable",
+                detail=(
+                    f"ADB reconnect to physical device {serial} failed "
+                    f"({err_step1 or 'forced'}); check cable, unlock and USB-debugging prompt."
+                ),
+                attempts_in_window=attempts,
+            )
+
+        rc, out = self._exec(["adb", "connect", serial])
+        ok, err = self._try_reconnect(ctrl)
+        if rc != 0 or not ok:
+            return RecoveryResult(
+                recovered=False,
+                action="network_reconnect_failed",
+                detail=f"adb connect {serial} failed (rc={rc}): {err or out}".strip(),
+                attempts_in_window=attempts,
+            )
+
+        ok_app, err_app = self._try_start_app(ctrl)
+        if not ok_app:
+            return RecoveryResult(
+                recovered=False,
+                action="app_relaunch_failed",
+                detail=f"Reconnected to {serial} but app relaunch failed: {err_app}",
+                attempts_in_window=attempts,
+            )
+        return RecoveryResult(
+            recovered=True,
+            action="network_reconnect",
+            detail=f"Re-ran adb connect {serial}, reconnected, and relaunched Backpack Brawl.",
+            attempts_in_window=attempts,
+        )
+
     def _build_emulator_restart_cmd(self, serial: str) -> list[str]:
         # Intentionally omit -GpuMode so start_emulator.ps1 preserves
         # -gpu swiftshader_indirect -memory 3072 -no-snapshot.
@@ -216,18 +262,30 @@ class DeviceSupervisor:
         *,
         min_uptime_s: float = 420.0,
         max_load_5m: float = 12.0,
-        max_swap_used_mb: float = 1650.0,
+        max_swap_used_mb: float = 1600.0,
         min_mem_available_mb: float = 350.0,
     ) -> GuestHealthStatus:
         """Inspect Android guest uptime, 5m loadavg, and swap pressure via ADB.
 
         Ignores the initial boot burst (`uptime_s < min_uptime_s`) so fresh cold boots
         never false-trigger a restart, while catching sustained SwiftShader/system_server
-        thrashing (`load_5m >= 12.0`) or heavy swap exhaustion (`swap_used_mb >= 1650`).
+        thrashing (`load_5m >= 12.0`) or heavy swap exhaustion (`swap_used_mb >= 1600`).
         """
         clean_serial = str(serial or "").strip()
         if not _VALID_SERIAL_RE.fullmatch(clean_serial):
             raise ValueError(f"Invalid ADB serial: {serial!r}")
+        # Thresholds are tuned for a 3 GB SwiftShader emulator. Real phones/tablets run
+        # GBs of zram swap (Samsung RAM Plus) by design, so they would false-trigger a relaunch.
+        if not _EMULATOR_SERIAL_RE.fullmatch(clean_serial):
+            return GuestHealthStatus(
+                healthy=True,
+                uptime_s=0.0,
+                load_1m=0.0,
+                load_5m=0.0,
+                mem_available_mb=0.0,
+                swap_used_mb=0.0,
+                reason="physical_device_skipped",
+            )
         shell_cmd = (
             "cat /proc/uptime; echo ---; cat /proc/loadavg; echo ---; "
             "grep -E 'MemAvailable|SwapTotal|SwapFree' /proc/meminfo"
@@ -373,6 +431,11 @@ class DeviceSupervisor:
                     ),
                     attempts_in_window=attempts,
                 )
+
+        # Physical phones/tablets must never fall through to Step 2: start_emulator.ps1
+        # would cold-boot emulator-5554 while the real device stays wedged.
+        if not _EMULATOR_SERIAL_RE.fullmatch(serial.strip()):
+            return self._recover_physical_device(ctrl, serial.strip(), attempts, err_step1)
 
         # Step 2: Cold-restart emulator via scripts/start_emulator.ps1 + reconnect + relaunch.
         emu_rc, emu_out = self._exec(self._build_emulator_restart_cmd(serial))

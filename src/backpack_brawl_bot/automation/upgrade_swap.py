@@ -1,0 +1,344 @@
+"""Upgrade swaps: replace a weak board item with a better shop offer when the board is full.
+
+The decision (`plan_upgrade_swap`) is pure so it can be tested without a device. It ranks every
+eligible board item by the board-value gain of `board - item + offer` (`board_ev.delta_ev`),
+keeps only swaps whose freed cells actually seat the offer, then decides the removed item's
+fate: Storage when it still has a use (a craft partner exists, or it is valuable enough to place
+back once a bag adds room), otherwise sell it for gold.
+
+`UpgradeSwapMixin._try_upgrade_swap` executes the removal on the device and verifies it. The
+existing buy-and-place flow in `BackpackShopTurnAction` then seats the offer in the freed cells.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from backpack_brawl_bot.automation.board_geometry import (
+    _footprint_center,
+    _sell_drop_xy,
+    _storage_center,
+)
+from backpack_brawl_bot.automation.storage_vision import _find_storage_item_blobs
+from backpack_brawl_bot.models import Coord, GameState
+from backpack_brawl_bot.models.catalog import Catalog
+from backpack_brawl_bot.solver.board_ev import delta_ev
+from backpack_brawl_bot.state import TrackedItem
+from backpack_brawl_bot.vision import CalibrationConfig
+
+# A swap costs two drags and real gold, so it must beat the current board by a clear margin.
+# For scale: on the 2026-12-10 Skara board (EV 202) swapping Wooden Sword for Carp scored +26.
+MIN_SWAP_DELTA_EV = 5.0
+MAX_SWAPS_PER_TURN = 3
+# Storage holds a handful of items before it starts to bury them; past this, sell instead of keep.
+STORAGE_KEEP_MAX_BLOBS = 4
+KEEP_RARITIES = frozenset({"epic", "legendary", "mythic"})
+NEVER_SWAP_RARITIES = frozenset({"relic", "unique"})
+
+
+@dataclass(frozen=True)
+class SwapPlan:
+    """One board item to remove so `offer_id` can be seated in the cells it frees."""
+
+    victim: TrackedItem
+    victim_cells: tuple[Coord, ...]
+    offer_id: str
+    delta_ev: float
+    keep_in_storage: bool
+    fate_reason: str
+    refund: int
+
+
+def _recipe_partners(catalog: Catalog, item_id: str) -> list[tuple[str, str]]:
+    """Return `(partner_id, result_id)` for every recipe that uses `item_id`."""
+    out: list[tuple[str, str]] = []
+    for rec in catalog.recipes.values():
+        a, b = rec.ingredients
+        if a == item_id:
+            out.append((b, rec.result_id))
+        elif b == item_id:
+            out.append((a, rec.result_id))
+    return out
+
+
+def _protected_instances(
+    placed: list[TrackedItem], catalog: Catalog, round_num: int
+) -> set[str]:
+    """Instances never offered as swap victims.
+
+    Bags, relic/unique items, the last weapon, items bought this round (no buy-then-dump churn),
+    and one instance of each craft pair already on the board.
+    """
+    protected: set[str] = set()
+    counts = Counter(ti.item_id for ti in placed)
+    weapons = [ti for ti in placed if ti.is_weapon(catalog)]
+    for ti in placed:
+        idef = catalog.items.get(ti.item_id)
+        if idef is None or idef.is_bag or idef.rarity.lower() in NEVER_SWAP_RARITIES or ti.acquired_round == round_num and ti.source == "shop":
+            protected.add(ti.instance_id)
+    if len(weapons) <= 1:
+        protected.update(ti.instance_id for ti in weapons)
+    paired: set[str] = set()
+    for rec in catalog.recipes.values():
+        a, b = rec.ingredients
+        if (a == b and counts[a] >= 2) or (a != b and counts[a] >= 1 and counts[b] >= 1):
+            paired.update((a, b))
+    seen: set[str] = set()
+    for ti in placed:
+        if ti.item_id in paired and ti.item_id not in seen:
+            protected.add(ti.instance_id)
+            seen.add(ti.item_id)
+    return protected
+
+
+def decide_victim_fate(
+    victim_id: str,
+    *,
+    catalog: Catalog,
+    board_ids: Iterable[str],
+    storage_ids: Iterable[str],
+    offer_id: str,
+    storage_blobs: int,
+) -> tuple[bool, str]:
+    """Return `(keep_in_storage, reason)` for a removed board item.
+
+    Keep it only when it has a later use: a craft partner is on the board, in Storage, or is
+    the offer being bought; or it is epic or better, worth placing back when a bag adds room.
+    A full Storage forces a sell either way.
+    """
+    if storage_blobs >= STORAGE_KEEP_MAX_BLOBS:
+        return False, f"storage_full({storage_blobs})"
+    have = Counter(board_ids)
+    have.update(storage_ids)
+    have[offer_id] += 1
+    for partner, result in _recipe_partners(catalog, victim_id):
+        # `have` excludes the victim, so one more copy is enough for a self-merge too.
+        if have[partner] >= 1:
+            return True, f"craft:{result}(+{partner})"
+    idef = catalog.items.get(victim_id)
+    rarity = idef.rarity.lower() if idef is not None else "common"
+    if rarity in KEEP_RARITIES:
+        return True, f"place_back_later({rarity})"
+    return False, "no_later_use"
+
+
+def plan_upgrade_swap(
+    *,
+    placed: list[TrackedItem],
+    storage_ids: list[str],
+    catalog: Catalog,
+    hero: str,
+    offer_id: str,
+    offer_cost: int,
+    gold: int,
+    round_num: int,
+    unlocked_cells: int,
+    storage_blobs: int,
+    can_fit: Callable[[TrackedItem, tuple[Coord, ...]], bool],
+    min_delta_ev: float = MIN_SWAP_DELTA_EV,
+) -> SwapPlan | None:
+    """Return the best board item to swap out for `offer_id`, or None if no swap pays off.
+
+    `can_fit(victim, victim_cells)` must say whether the offer fits once those cells are free.
+    Candidates are tried in falling EV-gain order, so the first that fits is the best usable one.
+    """
+    if offer_id not in catalog.items or not placed:
+        return None
+    board_ids = [ti.item_id for ti in placed]
+    protected = _protected_instances(placed, catalog, round_num)
+    ranked: list[tuple[float, TrackedItem]] = []
+    scored_ids: dict[str, float] = {}
+    for ti in placed:
+        if ti.instance_id in protected or ti.item_id not in catalog.items:
+            continue
+        if ti.item_id not in scored_ids:
+            move = delta_ev(
+                board_ids,
+                offer_id,
+                catalog,
+                drop_item_id=ti.item_id,
+                hero=hero,
+                gold_cost=max(1, int(offer_cost)),
+                round_num=round_num,
+                unlocked_cells=unlocked_cells,
+            )
+            scored_ids[ti.item_id] = move.delta_ev
+        gain = scored_ids[ti.item_id]
+        if gain >= min_delta_ev:
+            ranked.append((gain, ti))
+    ranked.sort(key=lambda pair: (-pair[0], pair[1].instance_id))
+
+    for gain, ti in ranked:
+        keep, reason = decide_victim_fate(
+            ti.item_id,
+            catalog=catalog,
+            board_ids=[b.item_id for b in placed if b.instance_id != ti.instance_id],
+            storage_ids=storage_ids,
+            offer_id=offer_id,
+            storage_blobs=storage_blobs,
+        )
+        refund = 0 if keep else max(0, int(catalog.items[ti.item_id].sell_value))
+        if gold + refund < offer_cost:
+            continue
+        cells = ti.occupied_cells(catalog)
+        if not can_fit(ti, cells):
+            continue
+        return SwapPlan(
+            victim=ti,
+            victim_cells=cells,
+            offer_id=offer_id,
+            delta_ev=round(gain, 2),
+            keep_in_storage=keep,
+            fate_reason=reason,
+            refund=refund,
+        )
+    return None
+
+
+class UpgradeSwapMixin:
+    """Executes `plan_upgrade_swap` on the device for `BackpackShopTurnAction`."""
+
+    def _try_upgrade_swap(
+        self,
+        *,
+        last_frame: Any,
+        cal: CalibrationConfig,
+        current_state: GameState,
+        offer_id: str,
+        offer_label: str,
+        offer_cost: int,
+        offer_score: float,
+        gold: int,
+        round_num: int,
+        occupied: set[Coord],
+        empty_cells: list[Coord],
+        fits_after_removal: Callable[[list[Coord], set[Coord], list[Any]], bool],
+        executed_ops: list[dict[str, Any]],
+        deadline_ts: float,
+    ) -> tuple[bool, Any, int]:
+        """Remove the weakest board item for `offer_id` when the swap pays off.
+
+        Returns `(removed, frame, gold)`. On `removed=True` the victim's cells are verified empty
+        and the tracker is updated, so the caller can recompute pockets and seat the offer.
+        """
+        tracker = getattr(self, "_tracker", None)
+        if (
+            tracker is None
+            or last_frame is None
+            or self._settle_delay_s <= 0
+            or getattr(self, "_upgrade_swaps_this_turn", 0) >= MAX_SWAPS_PER_TURN
+            or time.monotonic() > deadline_ts - 15.0
+        ):
+            return False, last_frame, gold
+
+        storage_blobs = len(_find_storage_item_blobs(last_frame, cal))
+        placed_items = list(current_state.grid.placed_items)
+
+        def _can_fit(victim: TrackedItem, cells: tuple[Coord, ...]) -> bool:
+            freed = set(cells)
+            # Tracker and vision must agree the victim is there, or the drag grabs something else.
+            if not freed <= occupied:
+                return False
+            hyp_empty = sorted(set(empty_cells) | freed, key=lambda c: (c.row, c.col))
+            hyp_occ = set(occupied) - freed
+            hyp_placed = [
+                p
+                for p in placed_items
+                if not (p.item_id == victim.item_id and p.origin == victim.origin)
+            ]
+            return fits_after_removal(hyp_empty, hyp_occ, hyp_placed)
+
+        plan = plan_upgrade_swap(
+            placed=list(tracker.placed_items),
+            storage_ids=list(tracker.storage_items),
+            catalog=self._catalog,
+            hero=getattr(self, "_hero", "ronan"),
+            offer_id=offer_id,
+            offer_cost=offer_cost,
+            gold=gold,
+            round_num=round_num,
+            unlocked_cells=tracker.unlocked_cell_count(),
+            storage_blobs=storage_blobs,
+            can_fit=_can_fit,
+        )
+        if plan is None:
+            self._think(
+                "SWAP",
+                f"Audit: no board item worth swapping for {offer_label} "
+                f"(needs EV gain >= {MIN_SWAP_DELTA_EV:g} and a fit in the freed cells)",
+                level="muted",
+            )
+            return False, last_frame, gold
+
+        victim = plan.victim
+        vdef = self._catalog.items.get(victim.item_id)
+        vname = vdef.name if vdef is not None else victim.item_id
+        fate = "Storage" if plan.keep_in_storage else f"sell (+{plan.refund}g)"
+        self._think(
+            "SWAP",
+            f"Audit: {vname} @({victim.origin.row},{victim.origin.col}) is subpar vs "
+            f"{offer_label} ({offer_cost}g, score {offer_score:+.1f}): board EV {plan.delta_ev:+.2f} "
+            f"-> removing to {fate} [{plan.fate_reason}]",
+            level="info",
+            meta={
+                "victim": victim.item_id,
+                "offer": offer_id,
+                "delta_ev": plan.delta_ev,
+                "keep_in_storage": plan.keep_in_storage,
+                "fate_reason": plan.fate_reason,
+            },
+        )
+
+        x1, y1 = _footprint_center(cal, victim.origin, vdef, victim.rotation)
+        if plan.keep_in_storage:
+            x2, y2 = _storage_center(cal, 0)
+        else:
+            x2, y2 = _sell_drop_xy(cal)
+        self._controller.drag(x1, y1, x2, y2, duration_ms=450)
+        time.sleep(0.35)
+        frame = self._controller.screencap()
+
+        still = self._recognizer.detect_occupied_cells(frame, current_state.grid.unlocked_mask)
+        cleared = [c for c in plan.victim_cells if c not in still]
+        if len(cleared) < len(plan.victim_cells):
+            self._think(
+                "SWAP",
+                f"Removal of {vname} not confirmed ({len(cleared)}/{len(plan.victim_cells)} cells cleared) "
+                "- keeping board as is",
+                level="warn",
+            )
+            return False, frame, gold
+
+        new_gold = gold
+        if plan.keep_in_storage:
+            tracker.record_storage_add(victim.item_id, instance_id=victim.instance_id)
+        else:
+            tracker.record_sell(instance_id=victim.instance_id, catalog=self._catalog)
+            hud = (
+                self._recognizer.parse_hud_int(frame, "gold")
+                if hasattr(self._recognizer, "parse_hud_int")
+                else None
+            )
+            new_gold = int(hud) if hud is not None and hud >= gold else gold + plan.refund
+            tracker.gold = new_gold
+        self._upgrade_swaps_this_turn = getattr(self, "_upgrade_swaps_this_turn", 0) + 1
+        executed_ops.append(
+            {
+                "kind": "upgrade_swap_out",
+                "item_id": victim.item_id,
+                "to": "storage" if plan.keep_in_storage else "sell",
+                "for": offer_id,
+                "delta_ev": plan.delta_ev,
+                "reason": plan.fate_reason,
+            }
+        )
+        self._think(
+            "SWAP",
+            f"Removed {vname} to {fate}; {len(cleared)} cell(s) free for {offer_label}",
+            level="ok",
+        )
+        return True, frame, new_gold

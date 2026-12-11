@@ -120,6 +120,53 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
         "luck": 3.0,
         "lifesteal": 2.5,
     },
+    # PM-049: Seed core mechanics for remaining playable heroes so hero_mech synergy fires cleanly.
+    "mycella": {
+        "poison": 5.0,
+        "regeneration": 4.0,
+        "steal_buff": 4.0,
+        "max_health": 3.5,
+        "lifesteal": 3.0,
+        "thorns": 2.5,
+        "haste": 2.5,
+        "luck": 2.0,
+    },
+    "dorf": {
+        "armor": 4.5,
+        "burn": 4.0,
+        "empower": 4.0,
+        "thorns": 3.5,
+        "haste": 3.0,
+        "regeneration": 2.5,
+        "luck": 2.5,
+    },
+    "skara": {
+        "bleed": 5.0,
+        "haste": 4.0,
+        "empower": 4.0,
+        "lifesteal": 3.5,
+        "armor": 3.5,
+        "thorns": 3.0,
+        "luck": 2.5,
+    },
+    "chana": {
+        "burn": 5.0,
+        "frost": 4.5,
+        "mana": 4.5,
+        "haste": 3.5,
+        "armor": 3.0,
+        "luck": 2.5,
+        "blind": 2.5,
+    },
+    "buzz": {
+        "poison": 4.5,
+        "thorns": 4.0,
+        "haste": 4.0,
+        "regeneration": 3.5,
+        "empower": 3.0,
+        "luck": 2.5,
+        "armor": 2.0,
+    },
 }
 
 _STAR_TYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (

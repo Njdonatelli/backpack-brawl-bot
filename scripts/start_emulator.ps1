@@ -89,9 +89,10 @@ if ($WaitForBoot -and (Test-Path $AdbExe)) {
         Start-Sleep -Seconds 2
     }
     if ($booted) {
-        # Post-boot SwiftShader hygiene: disable window/transition animations and stop idle launcher
-        # so surfaceflinger & projengmenu do not thrash CPU behind Unity.
-        & $AdbExe -s $Serial shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global stay_on_while_plugged_in 3; am force-stop com.spocky.projengmenu" 2>$null | Out-Null
+        # Post-boot SwiftShader hygiene + PM-037: disable window/transition animations, stop idle launcher,
+        # and throttle Google Play Store background auto-updates (YouTube/Docs/Music dex2oat storms eat
+        # ~1 GB swap and push load_5m>15 behind Unity; leaves Play Games/GMS cloud-save auth intact).
+        & $AdbExe -s $Serial shell "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; settings put global stay_on_while_plugged_in 3; cmd bluetooth_manager disable; cmd appops set com.android.vending RUN_IN_BACKGROUND ignore; cmd appops set com.android.vending RUN_ANY_IN_BACKGROUND ignore; cmd appops set com.google.android.apps.photos RUN_IN_BACKGROUND ignore; cmd appops set com.google.android.apps.photos RUN_ANY_IN_BACKGROUND ignore; cmd appops set com.google.android.googlequicksearchbox RUN_IN_BACKGROUND ignore; cmd appops set com.google.android.googlequicksearchbox RUN_ANY_IN_BACKGROUND ignore; am force-stop com.spocky.projengmenu; am force-stop com.android.vending; am force-stop com.google.android.apps.photos; am force-stop com.google.android.googlequicksearchbox; am force-stop com.google.android.youtube; am force-stop com.google.android.apps.docs; am force-stop com.google.android.apps.youtube.music" 2>$null | Out-Null
     }
     $ErrorActionPreference = $prevEap
 }

@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
 
+logger = logging.getLogger(__name__)
+
 from backpack_brawl_bot import __version__
 from backpack_brawl_bot.automation.actions import (
+    SHOP_TURN_MAX_S,
     BackpackShopTurnAction,
     _button_center,
     _recognize_game_state,
@@ -30,15 +35,32 @@ from backpack_brawl_bot.automation.device_supervisor import (
     DeviceHealthAdapter,
     DeviceSupervisor,
 )
+from backpack_brawl_bot.automation.device_target import (
+    boost_process_priority,
+    ensure_device_online,
+    is_emulator_serial,
+    prepare_physical_device,
+    resolve_device_serial,
+)
 from backpack_brawl_bot.automation.reassessment import (
     build_reassessment_report,
     save_reassessment_report,
 )
-from backpack_brawl_bot.automation.revenue_ledger import DailyRevenueState
+from backpack_brawl_bot.automation.revenue_ledger import (
+    DailyRevenueState,
+    parse_daily_reset_remaining_seconds,
+)
 from backpack_brawl_bot.automation.rewards import collect_home_rewards
-from backpack_brawl_bot.automation.storage_vision import _is_storage_drawer_open
+from backpack_brawl_bot.automation.storage_vision import (
+    _is_dimmed_modal_open,
+    _is_storage_drawer_open,
+)
+from backpack_brawl_bot.automation.storage_vision import (
+    detect_android_anr_dismiss_point as _detect_android_anr_dismiss_point,
+)
 from backpack_brawl_bot.automation.thought_feed import ThoughtFeed
 from backpack_brawl_bot.models import Catalog, HeroDef, ScreenState, load_heroes
+from backpack_brawl_bot.solver import PlacementSolver
 from backpack_brawl_bot.solver.ladder_scheduler import load_owned_heroes, recommend_ladder_hero
 from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.vision import (
@@ -155,52 +177,6 @@ def _send_trophy_milestone_sms(
     )
 
 
-def _detect_android_anr_dismiss_point(
-    frame: np.ndarray, ocr_fn: Any
-) -> tuple[int, int, str] | None:
-    """Detect a blocking Android system ANR/crash modal overlaid on any game screen.
-
-    Fast-gated (<0.2ms) by checking for a bright neutral-white Material card across the
-    center band so normal dark-UI gameplay frames pay zero OCR overhead.
-    """
-    if frame is None or frame.ndim != 3:
-        return None
-    fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    if fh < 100 or fw < 100:
-        return None
-    band = frame[int(fh * 0.42) : int(fh * 0.58), int(fw * 0.12) : int(fw * 0.88)]
-    if band.size == 0:
-        return None
-    min_c = band.min(axis=2)
-    max_c = band.max(axis=2)
-    white_frac = float(((min_c >= 215) & ((max_c - min_c) <= 25)).mean())
-    if white_frac < 0.55:
-        return None
-
-    detect_boxes = getattr(ocr_fn, "detect_boxes", None)
-    if detect_boxes is None:
-        return None
-    boxes = [b for b in detect_boxes(frame) if fh * 0.34 <= b.cy <= fh * 0.68]
-    if not boxes:
-        return None
-    joined = " ".join(b.text.strip().lower() for b in boxes)
-    is_anr = (
-        "isn't responding" in joined
-        or "not responding" in joined
-        or ("close app" in joined and "wait" in joined)
-        or "keeps stopping" in joined
-    )
-    if not is_anr:
-        return None
-
-    prefer = ("close app", "ok") if "keeps stopping" in joined else ("wait", "close app", "ok")
-    for target in prefer:
-        for b in boxes:
-            if b.text.strip().lower() == target or target in b.text.strip().lower():
-                return int(b.cx), int(b.cy), target
-    return None
-
-
 def _handle_unknown_screen(
     frame: np.ndarray,
     recognizer: BoardRecognizer,
@@ -208,6 +184,8 @@ def _handle_unknown_screen(
     idle_polls: int,
     hero: str = "ronan",
     allow_extra_heart: bool = True,
+    loading_elapsed_s: float = 0.0,
+    optional_update_dismiss_attempts: int = 0,
 ) -> tuple[str, bool, list[str]]:
     """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Extra Hearts, Relic picks, and modals.
 
@@ -292,13 +270,32 @@ def _handle_unknown_screen(
     )
 
     # 1. Splash / Loading / Connecting — never send BACK on the startup splash ("AZUR GAMES RAPIDFIRE"),
-    # and never force-relaunch on the passive "Stuck loading?" help footer before SwiftShader has had
-    # ~3 minutes (idle_polls >= 35) to finish unpacking Unity assets (~165s cold boot on swiftshader).
+    # never abort active "% Downloading..." asset fetches, and use wall-clock elapsed time (PM-035)
+    # alongside idle_polls so real ~60s/poll OCR cycles recover stuck GAIN12 loading in ~3.5 min
+    # instead of sitting hung for ~37 min waiting on idle_polls >= 35.
     is_splash = ("azur" in joined and "rapidfire" in joined) or ("rapidfire" in joined and "games" in joined)
-    if (is_splash or "loading" in joined or "connecting" in joined) and not any(
-        kw in joined for kw in ("get from cloud", "upload to cloud", "continue", "play", "claim")
+    has_play_btn = any(b.text.strip().lower() == "play" for b in boxes)
+    if (is_splash or "loading" in joined or "connecting" in joined) and not (
+        has_play_btn
+        or any(kw in joined for kw in ("get from cloud", "upload to cloud", "continue", "claim"))
     ):
-        if ("stuck loading" in joined and idle_polls >= 35) or idle_polls >= 50:
+        is_downloading = "downloading" in joined
+        has_stuck_cue = (
+            "stuck loading" in joined
+            or "contact support" in joined
+            or ("support" in joined and "loading" in joined)
+        )
+        if (
+            (is_downloading and loading_elapsed_s >= 900.0)
+            or (
+                not is_downloading
+                and (
+                    (has_stuck_cue and (idle_polls >= 20 or loading_elapsed_s >= 240.0))
+                    or idle_polls >= 40
+                    or loading_elapsed_s >= 320.0
+                )
+            )
+        ):
             if hasattr(ctrl, "stop_app"):
                 ctrl.stop_app("com.rapidfiregames.backpackbrawl")
                 time.sleep(1.0)
@@ -306,15 +303,18 @@ def _handle_unknown_screen(
             return "relaunch_app", False, texts
         return "loading_wait", False, texts
 
-    # 2. Cloud Sync (Choose Progress) — click the button, not the column header
+    # 2. Cloud Sync (Choose Progress) — click the button, not the column header.
+    # KI-01: only ever "Get from cloud". On a cleared app or a new device the local save is
+    # blank, and "Upload to cloud" would overwrite the real account. If Get is not readable,
+    # tap nothing so a human resolves the prompt.
     if "get from cloud" in joined or "upload to cloud" in joined or (
         "choose progress" in joined and "cloud" in joined
     ):
-        for btn_kw in ("upload to cloud", "get from cloud"):
-            for b in boxes:
-                if btn_kw in b.text.lower():
-                    ctrl.click(b.cx, b.cy)
-                    return f"cloud_sync:{b.text}", False, texts
+        for b in boxes:
+            if "get from cloud" in b.text.lower():
+                ctrl.click(b.cx, b.cy)
+                return f"cloud_sync:{b.text}", False, texts
+        return "cloud_sync_blocked_needs_human", False, texts
 
     # 2b. Select Hero screen — always lock onto target hero before Play
     if "select hero" in joined:
@@ -339,6 +339,52 @@ def _handle_unknown_screen(
         ctrl.click(int(w_sk * 0.93), int(h_sk * 0.032))
         return "dismiss_sidekick", False, texts
     if "backpack brawl" in joined and ("google play" in joined or "uninstall" in joined):
+        # PM-032 (hardened): Dismiss optional Google Play in-app Flexible Update bottom sheets
+        # ONLY when bottom-sheet geometry holds (Play + Update labels in bottom ~58%), no forced
+        # cue ("to use this app" / "required") appears, and either an explicit dismiss button
+        # ("no thanks" / "not now" / "later") exists or this is the first scrim-dismiss attempt
+        # (idle_polls <= 1). Forced updates fall straight through to ocr_tap:Update (zero loop!).
+        if (
+            "google play" in joined
+            and "uninstall" not in joined
+            and "update available" in joined
+            and "to use this app" not in joined
+            and "required" not in joined
+        ):
+            h_u, w_u = frame.shape[:2]
+            gp_box = next((b for b in boxes if "google play" in b.text.strip().lower()), None)
+            ua_box = next((b for b in boxes if "update available" in b.text.strip().lower()), None)
+            is_bottom_sheet = (
+                gp_box is not None
+                and ua_box is not None
+                and gp_box.cy >= h_u * 0.42
+                and ua_box.cy >= h_u * 0.42
+            )
+            close_b = next(
+                (
+                    b
+                    for b in boxes
+                    if (
+                        b.text.strip().lower() in ("no thanks", "not now", "later")
+                        and b.cy >= h_u * 0.42
+                    )
+                    or (
+                        b.text.strip().lower() in ("x", "×", "✕")
+                        and b.cx >= w_u * 0.78
+                        and h_u * 0.42 <= b.cy <= h_u * 0.72
+                    )
+                ),
+                None,
+            )
+            # PM-036: Use dedicated optional_update_dismiss_attempts counter (not idle_polls,
+            # which already reaches 5+ during normal boot Loading..) while still capping at 2
+            # so any stubborn/forced update falls cleanly through to ocr_tap:Update.
+            if is_bottom_sheet and optional_update_dismiss_attempts < 2:
+                if close_b is not None:
+                    ctrl.click(int(close_b.cx), int(close_b.cy))
+                else:
+                    ctrl.click(int(w_u * 0.50), int(h_u * 0.20))
+                return "dismiss_optional_update", False, texts
         upd_b = next((b for b in boxes if b.text.strip().lower() == "update"), None)
         if upd_b is not None:
             ctrl.click(int(upd_b.cx), int(upd_b.cy))
@@ -672,7 +718,7 @@ class BotRunner:
 
     def run_live(
         self,
-        device_address: str = "emulator-5554",
+        device_address: str | None = None,
         hero: str = "ronan",
         max_matches: int = 1,
         max_turns: int = 30,
@@ -700,6 +746,17 @@ class BotRunner:
             owned = load_owned_heroes(Path("data/unlocked_heroes.json"))
             recs = recommend_ladder_hero(owned, ledger_init.active_quests, preferred_hero="ronan")
             hero = recs[0].hero if recs else "ronan"
+        device_address = resolve_device_serial(device_address)
+        prep_report = None
+        if controller is None:
+            # Wi-Fi ADB drops when the tablet sleeps or wireless debugging restarts.
+            if not ensure_device_online(device_address):
+                raise RuntimeError(f"ADB device {device_address} is not online")
+            prep_report = prepare_physical_device(device_address)
+            if not is_emulator_serial(device_address):
+                boost_process_priority()
+            for note in prep_report.changed + prep_report.warnings:
+                logger.warning("Device prep (%s): %s", device_address, note)
         ctrl: DeviceController = controller or MaaAdbController(address=device_address)
         if not ctrl.connect():
             raise RuntimeError(f"Failed to connect to ADB device {device_address}")
@@ -742,6 +799,17 @@ class BotRunner:
             f"(reassess {reassess_every_matches}m/{reassess_every_turns}t)",
             meta={"device": device_address, "log_path": str(log_path)},
         )
+        if prep_report is not None and (prep_report.changed or prep_report.warnings):
+            self._append_jsonl(
+                log_path,
+                {
+                    "event": "device_prep",
+                    "changed": prep_report.changed,
+                    "warnings": prep_report.warnings,
+                },
+            )
+            for note in prep_report.warnings:
+                feed.emit("ALERT", f"Device: {note}", level="warn")
 
         tracker = self._new_tracker(hero, live_start=True)
         shop_action = BackpackShopTurnAction(
@@ -751,6 +819,9 @@ class BotRunner:
             controller=ctrl,
             max_shop_steps=14,
             settle_delay_s=0.3 if poll_delay_s > 0 else 0.0,
+            # Live turns now have up to 10 minutes, so give CP-SAT 6 s (was 1.5 s) to pack
+            # bigger late-game boards to OPTIMAL instead of settling for FEASIBLE.
+            solver=PlacementSolver(time_limit_s=6.0) if poll_delay_s > 0 else None,
             hero=hero,
             tracker=tracker,
             hero_def=self._get_hero_def(hero),
@@ -785,11 +856,36 @@ class BotRunner:
         static_battle_polls = 0
         last_unknown_act: str = ""
         same_unknown_act_streak = 0
+        loading_since_ts: float | None = None
+        optional_update_dismiss_attempts = 0
         consecutive_screencap_fails = 0
         consecutive_anr = 0
         anr_timestamps: list[float] = []
         healthy_screen_streak = 0
         last_shop_unlocked = 0
+        hero_select_attempts = 0
+        last_rule_sweep_ts = 0.0
+        rule_sweep_attempts: dict[str, int] = {}
+        last_recorded_ledger_match_idx = -1
+
+        def _record_match_to_ledger(trophies_val: int, m_idx: int) -> None:
+            """Opus R8b C2: Gate, deduplicate, and error-handle ranked ladder ledger writes."""
+            nonlocal last_recorded_ledger_match_idx
+            if (
+                not daily_revenue
+                or poll_delay_s <= 0
+                or isinstance(ctrl, DryRunController)
+                or last_recorded_ledger_match_idx == m_idx
+            ):
+                return
+            try:
+                ledger_p = self._runs_dir / "daily_revenue_state.json"
+                ledger_st = DailyRevenueState.load(ledger_p)
+                ledger_st.record_ranked_ladder(trophies_val)
+                ledger_st.save(ledger_p)
+                last_recorded_ledger_match_idx = m_idx
+            except (OSError, ValueError) as exc:
+                logger.warning("Failed to persist ranked ladder ledger for match %d: %s", m_idx, exc)
 
         # Proactive pre-run guest health guard: cold-reboot a wedged/thrashing emulator
         # BEFORE starting a match instead of discovering a 30-ANR storm 20 minutes later.
@@ -1016,6 +1112,14 @@ class BotRunner:
                         consecutive_anr = 0
                 else:
                     healthy_screen_streak = 0
+                if screen in (
+                    ScreenState.HOME,
+                    ScreenState.SHOP,
+                    ScreenState.BATTLE,
+                    ScreenState.POST_BATTLE,
+                    ScreenState.MATCH_END,
+                ):
+                    hero_select_attempts = 0
                 if screen.value != last_emitted_screen:
                     last_emitted_screen = screen.value
                     feed.emit(
@@ -1041,16 +1145,18 @@ class BotRunner:
                         if len(round_durations) >= 3
                         else max(max_avg_round_s, 60.0)
                     )
-                    limit_s = max(300.0, 2.2 * baseline_avg)
+                    # A shop turn may run SHOP_TURN_MAX_S (600 s); leave 180 s for the
+                    # Fight! transition, popups and screen reads before calling it stuck.
+                    limit_s = max(SHOP_TURN_MAX_S + 180.0, 2.2 * baseline_avg)
                     eff_limit_s = limit_s
                     if screen == ScreenState.BATTLE or (
                         saw_battle_this_round
                         and screen in (ScreenState.POST_BATTLE, ScreenState.MATCH_END, ScreenState.UNKNOWN)
                     ):
                         # SwiftShader battles (~230s) + Fight Statistics capture (~60s) + post-battle
-                        # transitions (~50s) can exceed 335s; grant a 420s ceiling so live post-battle
+                        # transitions (~50s) can exceed 420s; grant a 540s ceiling so live post-battle
                         # progress is never aborted on Next fight / Victory! / Defeat!.
-                        eff_limit_s = max(limit_s + 120.0, 420.0)
+                        eff_limit_s = max(limit_s + 120.0, 540.0)
                     if elapsed_s > eff_limit_s or (
                         consecutive_shop_turns >= 3 and screen != ScreenState.BATTLE
                     ):
@@ -1100,6 +1206,18 @@ class BotRunner:
                         )
                         if has_play_btn and "continue" not in home_txt:
                             matches += 1
+                            match_trophies = max(
+                                int(getattr(tracker, "trophies", 0) or 0),
+                                15 if match_outcome == "WIN" else 0,
+                            )
+                            rev_ledger_path = self._runs_dir / "daily_revenue_state.json"
+                            _record_match_to_ledger(match_trophies, match_idx)
+                            rev_ledger = None
+                            if daily_revenue and poll_delay_s > 0 and not isinstance(ctrl, DryRunController):
+                                try:
+                                    rev_ledger = DailyRevenueState.load(rev_ledger_path)
+                                except (OSError, ValueError):
+                                    rev_ledger = None
                             tracker.save_json(
                                 log_path.parent / f"{log_path.stem}_m{match_idx}_state.json"
                             )
@@ -1115,6 +1233,7 @@ class BotRunner:
                                     "event": "match_summary",
                                     "match_idx": match_idx,
                                     "outcome": match_outcome,
+                                    "trophies": match_trophies,
                                     "match_turns": match_turns,
                                     "matches_completed": matches,
                                     "wins": wins,
@@ -1122,6 +1241,45 @@ class BotRunner:
                                     "max_win_streak": max_win_streak,
                                 },
                             )
+                            should_stop_here = (
+                                (target_win_streak > 0 and consecutive_wins >= target_win_streak)
+                                or (target_win_streak == 0 and matches >= max_matches)
+                                or (reassess_every_matches > 0 and matches >= reassess_every_matches)
+                            )
+                            if (
+                                should_stop_here
+                                and collect_rewards
+                                and daily_revenue
+                                and poll_delay_s > 0
+                                and rev_ledger is not None
+                            ):
+                                reset_rem = parse_daily_reset_remaining_seconds(home_boxes, fh)
+                                full_trig, timer_trigs = rev_ledger.evaluate_collection_triggers(
+                                    reset_remaining_s=reset_rem
+                                )
+                                if full_trig is not None or timer_trigs:
+                                    rev_cfg = DailyRevenueConfig(
+                                        max_sweep_s=60.0,
+                                        settle_delay_s=0.65,
+                                        ledger_path=rev_ledger_path,
+                                    )
+                                    rev_res, frame, _ = collect_daily_revenue(
+                                        ctrl,
+                                        self._recognizer,
+                                        frame,
+                                        config=rev_cfg,
+                                        thought_feed=feed,
+                                    )
+                                    gestures += rev_res.gestures
+                                    if rev_res.surfaces_run or rev_res.claims_made:
+                                        self._append_jsonl(
+                                            log_path,
+                                            {
+                                                "event": "daily_revenue_sweep",
+                                                "match_idx": match_idx,
+                                                **rev_res.to_dict(),
+                                            },
+                                        )
                             if target_win_streak > 0 and consecutive_wins >= target_win_streak:
                                 stop_reason = f"target_win_streak_reached({consecutive_wins})"
                                 break
@@ -1149,16 +1307,46 @@ class BotRunner:
                             shop_action.set_tracker(tracker)
                     # Sweep due/badged Home revenue surfaces (Chests, Endless Riches, Quests, Yule/Advent,
                     # Store Free Gift + Coin Daily Deals, Wild Garden, Relic Mining, Events, Pass, Guilds)
-                    # at session start & between matches — strictly zero real-money / zero gem spend.
+                    # at session start, between matches, or whenever a bounded trophy/ladder/timer rule triggers.
+                    rev_rule_due = False
+                    active_rule_key = ""
+                    now_home_ts = time.monotonic()
+                    rule_backoff_ok = (now_home_ts - last_rule_sweep_ts) >= max(300.0, rewards_cooldown_s)
+                    if (
+                        collect_rewards
+                        and daily_revenue
+                        and poll_delay_s > 0
+                        and not isinstance(ctrl, DryRunController)
+                        and match_turns == 0
+                        and rule_backoff_ok
+                    ):
+                        try:
+                            detect_boxes_trig = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                            trig_boxes = detect_boxes_trig(frame) if detect_boxes_trig is not None else []
+                            trig_ledger = DailyRevenueState.load(self._runs_dir / "daily_revenue_state.json")
+                            full_trig_h, timer_trigs_h = trig_ledger.evaluate_collection_triggers(
+                                reset_remaining_s=parse_daily_reset_remaining_seconds(trig_boxes, fh)
+                            )
+                            if full_trig_h is not None or timer_trigs_h:
+                                active_rule_key = f"{full_trig_h or ''}:{','.join(sorted(str(t) for t in timer_trigs_h))}"
+                                rev_rule_due = rule_sweep_attempts.get(active_rule_key, 0) < 2
+                        except (OSError, ValueError) as exc:
+                            logger.warning("Skipping daily revenue trigger check: %s", exc)
                     if (
                         collect_rewards
                         and poll_delay_s > 0
                         and match_turns == 0
-                        and (time.monotonic() - last_rewards_sweep_ts) >= max(0.0, rewards_cooldown_s)
+                        and (
+                            rev_rule_due
+                            or (now_home_ts - last_rewards_sweep_ts) >= max(0.0, rewards_cooldown_s)
+                        )
                     ):
+                        if rev_rule_due and active_rule_key:
+                            last_rule_sweep_ts = now_home_ts
+                            rule_sweep_attempts[active_rule_key] = rule_sweep_attempts.get(active_rule_key, 0) + 1
                         if daily_revenue:
                             rev_cfg = DailyRevenueConfig(
-                                max_sweep_s=110.0,
+                                max_sweep_s=60.0,
                                 settle_delay_s=0.65,
                                 ledger_path=self._runs_dir / "daily_revenue_state.json",
                             )
@@ -1191,7 +1379,7 @@ class BotRunner:
                                 self._recognizer,
                                 frame,
                                 settle_delay_s=0.65,
-                                max_sweep_s=75.0,
+                                max_sweep_s=60.0,
                                 thought_feed=feed,
                             )
                             last_rewards_sweep_ts = time.monotonic()
@@ -1223,6 +1411,10 @@ class BotRunner:
                             None,
                         )
                         if hero_tile is not None:
+                            feed.emit(
+                                "ACTION",
+                                f"HOME -> selecting hero tile '{hero.title()}' @({int(hero_tile.cx)},{int(hero_tile.cy)})",
+                            )
                             ctrl.click(int(hero_tile.cx), int(hero_tile.cy))
                             gestures += 1
                             self._append_jsonl(
@@ -1238,6 +1430,10 @@ class BotRunner:
                             continue
                     btn = _button_center(cal, "play_ranked")
                     if btn is not None:
+                        feed.emit(
+                            "ACTION",
+                            f"HOME -> tapping Play/Continue @({btn[0]},{btn[1]})",
+                        )
                         ctrl.click(*btn)
                         gestures += 1
                     idle_polls += 1
@@ -1250,32 +1446,209 @@ class BotRunner:
                 elif screen == ScreenState.HERO_SELECT:
                     detect_boxes_hs = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
                     hs_boxes = detect_boxes_hs(frame) if detect_boxes_hs is not None else []
+                    hero_low = hero.lower().strip()
+
+                    def _matches_hero_label(text: str, target: str = hero_low) -> bool:
+                        tl = text.lower().strip()
+                        if not tl:
+                            return False
+                        if target in tl:
+                            return True
+                        if len(target) >= 5 and len(tl) >= 4:
+                            return SequenceMatcher(None, target, tl).ratio() >= 0.80
+                        return False
+
+                    active_hs_frame = frame
+                    active_hs_boxes = hs_boxes
                     top_hs_ok = any(
-                        hero.lower() in b.text.lower() for b in hs_boxes if b.cy < fh * 0.28
+                        _matches_hero_label(b.text) for b in active_hs_boxes if b.cy < fh * 0.28
                     )
                     if not top_hs_ok:
-                        ocr_tile = next(
+                        not_owned_box = next(
                             (
                                 b
-                                for b in hs_boxes
-                                if hero.lower() in b.text.lower() and b.cy >= fh * 0.35
+                                for b in active_hs_boxes
+                                if "not owned" in b.text.lower() and b.cy >= fh * 0.35
                             ),
                             None,
                         )
-                        if ocr_tile is not None:
-                            ctrl.click(int(ocr_tile.cx), int(ocr_tile.cy))
-                            gestures += 1
-                        else:
-                            hero_btn = _button_center(cal, f"hero_{hero.lower()}")
-                            if hero_btn is not None:
-                                ctrl.click(*hero_btn)
+                        hero_select_attempts += 1
+                        ocr_tile = next(
+                            (
+                                b
+                                for b in active_hs_boxes
+                                if _matches_hero_label(b.text) and b.cy >= fh * 0.35
+                            ),
+                            None,
+                        )
+                        hero_btn = _button_center(cal, f"hero_{hero_low}")
+                        # Opus R8b W2: Immediate skip on positive below-divider match; for an
+                        # off-screen unowned hero (ocr_tile is None below divider), corroborate
+                        # across 2 live polls so a 1-frame OCR miss retries instead of aborting.
+                        positive_below_not_owned = not_owned_box is not None and (
+                            (ocr_tile is not None and ocr_tile.cy > not_owned_box.cy)
+                            or (
+                                ocr_tile is None
+                                and hero_btn is not None
+                                and hero_btn[1] > not_owned_box.cy
+                            )
+                        )
+                        missing_above_not_owned = (
+                            not_owned_box is not None
+                            and ocr_tile is None
+                            and hero_btn is None
+                            and (hero_select_attempts >= 2 or poll_delay_s <= 0)
+                        )
+                        is_below_not_owned = positive_below_not_owned or missing_above_not_owned
+                        if is_below_not_owned:
+                            stop_reason = f"hero_unowned:{hero_low}"
+                            feed.emit(
+                                "ALERT",
+                                f"HERO_SELECT -> '{hero.title()}' is not owned — skipping cleanly (zero-gem guard)",
+                                level="warn",
+                            )
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "hero_unowned_skip",
+                                    "hero": hero,
+                                    "reason": stop_reason,
+                                },
+                            )
+                            if poll_delay_s > 0:
+                                ctrl.click(int(fw * 0.09), int(fh * 0.955))
                                 gestures += 1
+                                time.sleep(0.5)
+                            break
+                        # Prefer OCR tile on attempt 1, then calibrated tile (falling back to OCR tile
+                        # on retries for heroes without calibrated hero_<name> coordinates).
+                        if ocr_tile is not None and (hero_select_attempts == 1 or hero_btn is None):
+                            tile_x = int(ocr_tile.cx)
+                            tile_y = max(int(fh * 0.38), int(ocr_tile.cy - fh * 0.03))
+                            feed.emit(
+                                "ACTION",
+                                f"HERO_SELECT -> tapping '{hero.title()}' @({tile_x},{tile_y})",
+                            )
+                            ctrl.click(tile_x, tile_y)
+                            gestures += 1
+                        elif hero_btn is not None:
+                            feed.emit(
+                                "ACTION",
+                                f"HERO_SELECT -> tapping calibrated '{hero.title()}' @({hero_btn[0]},{hero_btn[1]})",
+                            )
+                            ctrl.click(*hero_btn)
+                            gestures += 1
                         if poll_delay_s > 0:
+                            time.sleep(0.85)
+                            active_hs_frame = ctrl.screencap()
+                            if active_hs_frame is None:
+                                hero_select_attempts = max(0, hero_select_attempts - 1)
+                                time.sleep(poll_delay_s)
+                                continue
+                            active_hs_boxes = (
+                                detect_boxes_hs(active_hs_frame)
+                                if detect_boxes_hs is not None
+                                else []
+                            )
+                            afh = int(active_hs_frame.shape[0])
+                            top_hs_ok = any(
+                                _matches_hero_label(b.text)
+                                for b in active_hs_boxes
+                                if b.cy < afh * 0.28
+                            )
+                            if not top_hs_ok:
+                                if hero_select_attempts >= 3:
+                                    stop_reason = f"hero_select_unconfirmed:{hero_low}"
+                                    feed.emit(
+                                        "ALERT",
+                                        f"HERO_SELECT failed to confirm '{hero.title()}' after 3 attempts — aborting safely (never tapping Play blindly)",
+                                        level="error",
+                                    )
+                                    self._append_jsonl(
+                                        log_path,
+                                        {
+                                            "event": "hero_select_abort",
+                                            "hero": hero,
+                                            "reason": stop_reason,
+                                        },
+                                    )
+                                    break
+                                feed.emit(
+                                    "THINK",
+                                    f"HERO_SELECT -> waiting for top banner to confirm '{hero.title()}' ({hero_select_attempts}/3)",
+                                    level="warn",
+                                )
+                                time.sleep(poll_delay_s)
+                                continue
+
+                    # Gem-spend / locked-hero safety guard: allow-list 'Play' in bottom 15% of
+                    # HERO_SELECT and hard-abort on any Unlock/Buy/price cue or missing 'Play' on live runs.
+                    afh_btn = int(active_hs_frame.shape[0])
+                    bottom_boxes = [b for b in active_hs_boxes if b.cy >= afh_btn * 0.85]
+                    bottom_texts = [b.text.strip().lower() for b in bottom_boxes]
+                    has_play_label = any(
+                        t == "play" or t.startswith("play ") or " play" in t for t in bottom_texts
+                    )
+                    has_purchase_cue = any(
+                        any(k in t for k in ("unlock", "unl0ck", "buy", "gem", "purchase"))
+                        or re.search(r"\btry\b", t) is not None
+                        or any(
+                            int(m.replace(",", "")) >= 50
+                            for m in re.findall(r"\d[\d,]*", t)
+                        )
+                        for t in bottom_texts
+                    )
+                    if has_purchase_cue or (
+                        (bottom_boxes or (poll_delay_s > 0 and bool(active_hs_boxes)))
+                        and not has_play_label
+                    ):
+                        stop_reason = f"hero_locked_or_not_play:{hero_low}"
+                        feed.emit(
+                            "ALERT",
+                            f"HERO_SELECT blocked Play tap for '{hero.title()}': bottom button texts={bottom_texts} (zero-gem guard)",
+                            level="error",
+                        )
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "hero_select_abort",
+                                "hero": hero,
+                                "reason": stop_reason,
+                                "bottom_texts": bottom_texts,
+                            },
+                        )
+                        if poll_delay_s > 0:
+                            ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                            gestures += 1
                             time.sleep(0.5)
+                        break
+
                     play_btn = _button_center(cal, "hero_play")
+                    play_ocr_box = next(
+                        (
+                            b
+                            for b in bottom_boxes
+                            if b.text.strip().lower() == "play"
+                            or b.text.strip().lower().startswith("play ")
+                            or " play" in b.text.strip().lower()
+                        ),
+                        None,
+                    )
+                    if (
+                        play_ocr_box is not None
+                        and play_btn is not None
+                        and abs(int(play_ocr_box.cx) - play_btn[0]) <= int(fw * 0.25)
+                        and abs(int(play_ocr_box.cy) - play_btn[1]) <= int(fh * 0.12)
+                    ):
+                        play_btn = (int(play_ocr_box.cx), int(play_ocr_box.cy))
                     if play_btn is not None:
+                        feed.emit(
+                            "ACTION",
+                            f"HERO_SELECT -> tapping Play @({play_btn[0]},{play_btn[1]})",
+                        )
                         ctrl.click(*play_btn)
                         gestures += 1
+                    hero_select_attempts = 0
                     idle_polls = 0
                     round_start_ts = time.monotonic()
                     self._append_jsonl(
@@ -1289,7 +1662,7 @@ class BotRunner:
                     was_after_battle = saw_battle_this_round
                     if saw_battle_this_round:
                         dur = time.monotonic() - round_start_ts
-                        if 3.0 <= dur <= 300.0:
+                        if 3.0 <= dur <= 540.0:
                             round_durations.append(dur)
                             cur_avg = sum(round_durations) / len(round_durations)
                             max_avg_round_s = max(max_avg_round_s, cur_avg)
@@ -1321,21 +1694,97 @@ class BotRunner:
                             int(fw * 0.50),
                             int(fh * 0.553),
                         )
+                        feed.emit(
+                            "ACTION",
+                            f"SHOP -> closing expanded Storage drawer @({close_btn[0]},{close_btn[1]})",
+                        )
                         ctrl.click(*close_btn)
                         gestures += 1
-                        time.sleep(0.6)
-                        closed_frame = ctrl.screencap()
-                        if closed_frame is not None:
-                            frame = closed_frame
+                        # PM-051: Poll up to 2x on live runs so the Storage drawer close animation
+                        # fully settles before parsing unlocked cells / gold.
+                        for _close_try in range(1 if isinstance(ctrl, DryRunController) else 2):
+                            time.sleep(0.75)
+                            closed_frame = ctrl.screencap()
+                            if closed_frame is not None:
+                                frame = closed_frame
+                                fh, fw = int(frame.shape[0]), int(frame.shape[1])
+                                cal = self._calibration.scale_to(fh, fw)
+                                if not _is_storage_drawer_open(frame):
+                                    break
+                    # PM-059: Dismiss stray dimmed item tooltips (e.g. from double-tapping Continue
+                    # onto the newly opened board) BEFORE parsing gold/unlocked mask so a tooltip
+                    # covering the gold pouch never turns a 34g turn into 1g!
+                    if (
+                        poll_delay_s > 0
+                        and not isinstance(ctrl, DryRunController)
+                        and _is_dimmed_modal_open(frame)
+                    ):
+                        feed.emit(
+                            "ACTION",
+                            "SHOP -> dimmed modal/tooltip open on entry — tapping safe margin to dismiss",
+                        )
+                        ctrl.click(int(fw * 0.05), int(fh * 0.22))
+                        gestures += 1
+                        time.sleep(0.35)
+                        cleared_frame = ctrl.screencap()
+                        if cleared_frame is not None:
+                            frame = cleared_frame
                             fh, fw = int(frame.shape[0]), int(frame.shape[1])
                             cal = self._calibration.scale_to(fh, fw)
-                    state = _recognize_game_state(self._recognizer, frame)
-                    if poll_delay_s > 0 and len(state.shop_offers) < 2:
+                    skip_grid_tmpls = getattr(shop_action, "_dinov2_matcher", None) is not None
+                    state = _recognize_game_state(
+                        self._recognizer, frame, skip_grid_templates=skip_grid_tmpls
+                    )
+                    is_live_ctrl = not isinstance(ctrl, DryRunController)
+                    cur_unlk_pre = sum(sum(r) for r in state.grid.unlocked_mask)
+                    stale_post_battle_gold = (
+                        is_live_ctrl
+                        and was_after_battle
+                        and state.gold is not None
+                        and tracker.gold is not None
+                        and state.gold <= tracker.gold
+                    )
+                    phantom_unlock_jump = (
+                        is_live_ctrl
+                        and last_shop_unlocked >= 10
+                        and cur_unlk_pre > last_shop_unlocked + 2
+                    )
+                    if poll_delay_s > 0 and (
+                        len(state.shop_offers) < 2
+                        or stale_post_battle_gold
+                        or phantom_unlock_jump
+                    ):
                         time.sleep(1.0)
                         retry_frame = ctrl.screencap()
                         if retry_frame is not None:
-                            retry_state = _recognize_game_state(self._recognizer, retry_frame)
-                            if retry_state.screen == ScreenState.SHOP and len(retry_state.shop_offers) >= len(state.shop_offers):
+                            retry_state = _recognize_game_state(
+                                self._recognizer, retry_frame, skip_grid_templates=skip_grid_tmpls
+                            )
+                            retry_unlk = sum(sum(r) for r in retry_state.grid.unlocked_mask)
+                            retry_gold_improved = (
+                                stale_post_battle_gold
+                                and retry_state.gold is not None
+                                and tracker.gold is not None
+                                and retry_state.gold > tracker.gold
+                            )
+                            retry_unlk_improved = (
+                                phantom_unlock_jump and retry_unlk < cur_unlk_pre
+                            )
+                            if retry_state.screen == ScreenState.SHOP and (
+                                len(retry_state.shop_offers) > len(state.shop_offers)
+                                or (
+                                    len(retry_state.shop_offers) >= len(state.shop_offers)
+                                    and (
+                                        not (stale_post_battle_gold or phantom_unlock_jump)
+                                        or retry_gold_improved
+                                        or retry_unlk_improved
+                                    )
+                                )
+                                or (
+                                    (retry_gold_improved or retry_unlk_improved)
+                                    and len(retry_state.shop_offers) >= 2
+                                )
+                            ):
                                 frame = retry_frame
                                 fh, fw = int(frame.shape[0]), int(frame.shape[1])
                                 cal = self._calibration.scale_to(fh, fw)
@@ -1370,7 +1819,9 @@ class BotRunner:
                                     frame = confirm_frame
                                     fh, fw = int(frame.shape[0]), int(frame.shape[1])
                                     cal = self._calibration.scale_to(fh, fw)
-                                    state = _recognize_game_state(self._recognizer, frame)
+                                    state = _recognize_game_state(
+                                        self._recognizer, frame, skip_grid_templates=skip_grid_tmpls
+                                    )
                                     cur_shop_unlocked = confirm_unlocked
                                 elif confirm_unlocked > cur_shop_unlocked:
                                     # Confirmation frame recovered from transient occlusion; adopt it so
@@ -1378,7 +1829,9 @@ class BotRunner:
                                     frame = confirm_frame
                                     fh, fw = int(frame.shape[0]), int(frame.shape[1])
                                     cal = self._calibration.scale_to(fh, fw)
-                                    state = _recognize_game_state(self._recognizer, frame)
+                                    state = _recognize_game_state(
+                                        self._recognizer, frame, skip_grid_templates=skip_grid_tmpls
+                                    )
                                     cur_shop_unlocked = confirm_unlocked
                         else:
                             confirm_trophies = _read_shop_trophies(frame, self._recognizer)
@@ -1484,6 +1937,24 @@ class BotRunner:
                         log_path,
                         {"turn": turns, "mode": "live", "conf": round(conf, 3), **summary},
                     )
+                    bought_list = ", ".join(summary.get("bought_names") or []) or "none"
+                    feed.emit(
+                        "THINK",
+                        f"Finished Shop T{turns} R{match_turns} · {summary.get('gold')}g left · "
+                        f"buys={summary.get('buys', 0)} [{bought_list}] · sells={summary.get('sells', 0)} · "
+                        f"rr={summary.get('rerolls', 0)} · board={summary.get('occupied_cells', 0)}/{summary.get('unlocked_cells', 0)} · "
+                        f"storage={summary.get('storage_blobs', 0)}",
+                        meta={
+                            "gold": summary.get("gold"),
+                            "occupied_cells": summary.get("occupied_cells"),
+                            "unlocked_cells": summary.get("unlocked_cells"),
+                            "storage_blobs": summary.get("storage_blobs"),
+                        },
+                    )
+                    if consecutive_shop_turns == 1:
+                        # Shop turn completed cleanly (Fight! tapped); reset the round timer so
+                        # the immediate Shop->Battle UNKNOWN transition never trips round_watchdog.
+                        round_start_ts = time.monotonic()
                     if round_dest:
                         pre_frame = (
                             shop_action.last_prefight_frame
@@ -1538,6 +2009,7 @@ class BotRunner:
                             boxes = detect_boxes(frame)
                             joined_p = " ".join(b.text.lower() for b in boxes)
                             if "play offline" in joined_p:
+                                feed.emit("ACTION", "POPUP -> tapping Play Offline OK")
                                 ctrl.click(int(fw * 0.72), int(fh * 0.58))
                                 gestures += 1
                                 idle_polls = 0
@@ -1552,10 +2024,63 @@ class BotRunner:
                                 if poll_delay_s > 0:
                                     time.sleep(1.5)
                                 continue
+                    # Opus R8b W3: Check for unowned trial "Buy hero" modal BEFORE idle_polls >= 5
+                    # falls back to _handle_unknown_screen so generic ocr_tap:Play can never launch
+                    # a free-rotation trial hero!
+                    if poll_delay_s > 0:
+                        detect_boxes_pre = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        if detect_boxes_pre is not None:
+                            pre_p_boxes = detect_boxes_pre(frame)
+                            pre_p_joined = " ".join(b.text.lower() for b in pre_p_boxes)
+                            if "buy hero" in pre_p_joined:
+                                hero_low_p = hero.lower().strip()
+                                stop_reason = f"hero_unowned_trial:{hero_low_p}"
+                                feed.emit(
+                                    "ALERT",
+                                    f"POPUP -> '{hero.title()}' is an unowned free-rotation trial hero ('Buy hero' modal) — skipping cleanly",
+                                    level="warn",
+                                )
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "hero_unowned_skip",
+                                        "hero": hero,
+                                        "reason": stop_reason,
+                                    },
+                                )
+                                ctrl.click(int(fw * 0.08), int(fh * 0.08))
+                                gestures += 1
+                                time.sleep(0.4)
+                                ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                                gestures += 1
+                                time.sleep(0.5)
+                                break
                     if idle_polls >= 5:
-                        action_tag, _ended_by_ocr, _texts = _handle_unknown_screen(
-                            frame, self._recognizer, ctrl, idle_polls, hero=hero
+                        # Opus R7 C1: Pass PM-035/PM-036 recovery state on POPUP_FALLBACK too so
+                        # forced updates never loop and wall-clock loading recovery stays consistent.
+                        pop_loading_elapsed = (
+                            (time.monotonic() - loading_since_ts)
+                            if loading_since_ts is not None
+                            else 0.0
                         )
+                        action_tag, _ended_by_ocr, _texts = _handle_unknown_screen(
+                            frame,
+                            self._recognizer,
+                            ctrl,
+                            idle_polls,
+                            hero=hero,
+                            loading_elapsed_s=pop_loading_elapsed,
+                            optional_update_dismiss_attempts=optional_update_dismiss_attempts,
+                        )
+                        if action_tag == "loading_wait":
+                            if loading_since_ts is None:
+                                loading_since_ts = time.monotonic()
+                        elif action_tag != "unmatched_ocr":
+                            loading_since_ts = None
+                        if action_tag == "dismiss_optional_update":
+                            optional_update_dismiss_attempts += 1
+                        elif action_tag != "loading_wait":
+                            optional_update_dismiss_attempts = 0
                         self._append_jsonl(
                             log_path,
                             {
@@ -1565,7 +2090,18 @@ class BotRunner:
                                 "action": action_tag,
                             },
                         )
-                        if action_tag.startswith("ocr_tap:"):
+                        if action_tag == "cloud_sync_blocked_needs_human":
+                            # KI-01: same hard stop on the POPUP fallback path.
+                            stop_reason = "cloud_sync_needs_human"
+                            feed.emit(
+                                "ALERT",
+                                "Choose Progress shown without a readable 'Get from cloud' button; stopping for a human (KI-01)",
+                                level="bad",
+                            )
+                            break
+                        if action_tag == "relaunch_app":
+                            idle_polls = 0
+                        elif action_tag.startswith(("ocr_tap:", "cloud_sync:", "select_hero:")):
                             gestures += 1
                             idle_polls = 0
                         else:
@@ -1586,6 +2122,16 @@ class BotRunner:
                                 ctrl.click(int(fw * 0.854), int(fh * 0.538))
                                 gestures += 1
                                 time.sleep(0.22)
+                            not_now_box = next(
+                                (
+                                    b
+                                    for b in p_boxes
+                                    if b.text.strip().lower() in ("not now", "no thanks", "later")
+                                    and ("available" in p_joined or "update" in p_joined)
+                                    and int(fh * 0.35) <= b.cy <= int(fh * 0.78)
+                                ),
+                                None,
+                            )
                             update_box = next(
                                 (
                                     b
@@ -1605,13 +2151,47 @@ class BotRunner:
                                 ),
                                 None,
                             )
-                            if update_box is not None:
+                            # Weekly free-rotation trial hero modal ("Buy hero" | "Play"):
+                            # Owned heroes NEVER show "Buy hero" — abort cleanly as unowned trial
+                            # without clicking Play or Buy hero (0 gems spent, 0 trial runs played).
+                            if "buy hero" in p_joined:
+                                hero_low_p = hero.lower().strip()
+                                stop_reason = f"hero_unowned_trial:{hero_low_p}"
+                                feed.emit(
+                                    "ALERT",
+                                    f"POPUP -> '{hero.title()}' is an unowned free-rotation trial hero ('Buy hero' modal) — skipping cleanly",
+                                    level="warn",
+                                )
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "hero_unowned_skip",
+                                        "hero": hero,
+                                        "reason": stop_reason,
+                                    },
+                                )
+                                if poll_delay_s > 0:
+                                    # Dismiss modal backdrop, then return Home via bottom-left Back.
+                                    ctrl.click(int(fw * 0.08), int(fh * 0.08))
+                                    gestures += 1
+                                    time.sleep(0.4)
+                                    ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                                    gestures += 1
+                                    time.sleep(0.5)
+                                break
+                            if not_now_box is not None and idle_polls <= 2:
+                                # PM-034: Dismiss optional in-game "New update! ... [Not now] [Update]"
+                                # popups via explicit "Not now" button; forced updates without "Not now"
+                                # still fall through to update_box below.
+                                btn = (int(not_now_box.cx), int(not_now_box.cy))
+                            elif update_box is not None:
                                 btn = (int(update_box.cx), int(update_box.cy))
                             elif fight_box is not None:
                                 btn = (int(fight_box.cx), int(fight_box.cy))
                             elif "gold unspent" in p_joined:
                                 btn = (int(fw * 0.67), int(fh * 0.465))
                     if btn is not None:
+                        feed.emit("ACTION", f"POPUP -> tapping confirm/Fight! @({btn[0]},{btn[1]})")
                         ctrl.click(*btn)
                         gestures += 1
                     idle_polls += 1
@@ -1637,6 +2217,11 @@ class BotRunner:
                         if static_battle_polls >= 2:
                             # An accidental tooltip popup during BATTLE pauses the fight; tap safe border to dismiss it.
                             fh_b, fw_b = int(frame.shape[0]), int(frame.shape[1])
+                            feed.emit(
+                                "ACTION",
+                                "BATTLE paused/static — tapping safe border to dismiss stray tooltip",
+                                level="warn",
+                            )
                             ctrl.click(int(fw_b * 0.04), int(fh_b * 0.14))
                             gestures += 1
                             static_battle_polls = 0
@@ -1666,7 +2251,8 @@ class BotRunner:
                             else ("LOSS" if "defeat" in pb_joined else "UNKNOWN")
                         )
                         is_pb_match_end = any(k in pb_joined for k in ("finish", "claim"))
-                        if poll_delay_s > 0:
+                        capture_full_diag = pb_out != "WIN" or is_pb_match_end
+                        if poll_delay_s > 0 and capture_full_diag:
                             end_frame, end_g = self._archive_fight_end(
                                 ctrl,
                                 save_dir=save_previews_dir,
@@ -1680,6 +2266,11 @@ class BotRunner:
                             gestures += end_g
                             if end_frame is not None:
                                 frame = end_frame
+                        feed.emit(
+                            "INSPECT",
+                            f"POST_BATTLE ({pb_out}) -> opening Fight Statistics"
+                            + (" & Items log" if capture_full_diag else " (fast Stats)"),
+                        )
                         assessment, log_g = capture_and_assess_battle_log(
                             ctrl,
                             self._recognizer,
@@ -1687,7 +2278,9 @@ class BotRunner:
                             self._calibration,
                             outcome=pb_out,
                             capture_opponent=True,
-                            save_opponent=True,
+                            save_opponent=capture_full_diag,
+                            capture_items=capture_full_diag,
+                            capture_opponent_items=False,
                             settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                             save_dir=save_previews_dir,
                             prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
@@ -1716,6 +2309,7 @@ class BotRunner:
                             )
                         if assessment is not None:
                             last_battle_summary = assessment.summary_line
+                            shop_action.record_battle_assessment(assessment.to_dict())
                             self._append_jsonl(
                                 log_path,
                                 {
@@ -1770,6 +2364,7 @@ class BotRunner:
                         continue
                     btn = _button_center(cal, "next_round")
                     if btn is not None:
+                        feed.emit("ACTION", f"POST_BATTLE -> tapping Next Round @({btn[0]},{btn[1]})")
                         ctrl.click(*btn)
                         gestures += 1
                     saw_battle_this_round = True
@@ -1805,6 +2400,7 @@ class BotRunner:
                             gestures += end_g
                             if end_frame is not None:
                                 frame = end_frame
+                        feed.emit("INSPECT", f"MATCH_END ({me_out}) -> opening Fight Statistics & Items log")
                         assessment, log_g = capture_and_assess_battle_log(
                             ctrl,
                             self._recognizer,
@@ -1813,6 +2409,8 @@ class BotRunner:
                             outcome=me_out,
                             capture_opponent=True,
                             save_opponent=True,
+                            capture_items=True,
+                            capture_opponent_items=False,
                             settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                             save_dir=save_previews_dir,
                             prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
@@ -1822,6 +2420,7 @@ class BotRunner:
                         gestures += log_g
                         if assessment is not None:
                             last_battle_summary = assessment.summary_line
+                            shop_action.record_battle_assessment(assessment.to_dict())
                             self._append_jsonl(
                                 log_path,
                                 {
@@ -1876,6 +2475,11 @@ class BotRunner:
                         continue
                     matches += 1
                     match_end_seen = True
+                    me_trophies = max(
+                        int(getattr(tracker, "trophies", 0) or 0),
+                        15 if match_outcome == "WIN" else 0,
+                    )
+                    _record_match_to_ledger(me_trophies, match_idx)
                     tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                     if save_previews_dir is not None:
                         _save_preview(
@@ -1883,6 +2487,7 @@ class BotRunner:
                         )
                     btn = _button_center(cal, "continue") or _button_center(cal, "claim")
                     if btn is not None:
+                        feed.emit("ACTION", f"MATCH_END -> tapping Continue/Claim @({btn[0]},{btn[1]})")
                         ctrl.click(*btn)
                         gestures += 1
                     self._append_jsonl(
@@ -1924,7 +2529,8 @@ class BotRunner:
                                 else "LOSS"
                             )
                             is_unk_match_end = any(k in pre_joined for k in ("finish", "claim"))
-                            if poll_delay_s > 0:
+                            capture_full_unk = pb_out != "WIN" or is_unk_match_end
+                            if poll_delay_s > 0 and capture_full_unk:
                                 end_frame, end_g = self._archive_fight_end(
                                     ctrl,
                                     save_dir=save_previews_dir,
@@ -1945,7 +2551,9 @@ class BotRunner:
                                 self._calibration,
                                 outcome=pb_out,
                                 capture_opponent=True,
-                                save_opponent=True,
+                                save_opponent=capture_full_unk,
+                                capture_items=capture_full_unk,
+                                capture_opponent_items=False,
                                 settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                                 save_dir=save_previews_dir,
                                 prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
@@ -1955,6 +2563,7 @@ class BotRunner:
                             gestures += log_g
                             if assessment is not None:
                                 last_battle_summary = assessment.summary_line
+                                shop_action.record_battle_assessment(assessment.to_dict())
                                 self._append_jsonl(
                                     log_path,
                                     {
@@ -1973,6 +2582,11 @@ class BotRunner:
                                 )
                                 frame = ctrl.screencap()
 
+                    loading_elapsed = (
+                        (time.monotonic() - loading_since_ts)
+                        if loading_since_ts is not None
+                        else 0.0
+                    )
                     act, is_end, ocr_texts = _handle_unknown_screen(
                         frame,
                         self._recognizer,
@@ -1980,7 +2594,32 @@ class BotRunner:
                         idle_polls + 1,
                         hero=hero,
                         allow_extra_heart=(extra_heart_taps_this_battle < 2),
+                        loading_elapsed_s=loading_elapsed,
+                        optional_update_dismiss_attempts=optional_update_dismiss_attempts,
                     )
+                    if act == "cloud_sync_blocked_needs_human":
+                        # KI-01: Stop instead of idling, so later fallback taps (neutral-bottom,
+                        # stuck-OCR back) can never land on "Upload to cloud".
+                        stop_reason = "cloud_sync_needs_human"
+                        self._append_jsonl(
+                            log_path,
+                            {"event": "cloud_sync_needs_human", "screen": "UNKNOWN", "ocr_texts": ocr_texts},
+                        )
+                        feed.emit(
+                            "ALERT",
+                            "Choose Progress shown without a readable 'Get from cloud' button; stopping for a human (KI-01)",
+                            level="bad",
+                        )
+                        break
+                    if act == "loading_wait":
+                        if loading_since_ts is None:
+                            loading_since_ts = time.monotonic()
+                    elif act != "unmatched_ocr":
+                        loading_since_ts = None
+                    if act == "dismiss_optional_update":
+                        optional_update_dismiss_attempts += 1
+                    elif act != "loading_wait":
+                        optional_update_dismiss_attempts = 0
                     if act.startswith("ocr_tap:"):
                         if act == last_unknown_act:
                             same_unknown_act_streak += 1
@@ -2003,6 +2642,25 @@ class BotRunner:
                     else:
                         last_unknown_act = ""
                         same_unknown_act_streak = 0
+                    if act and act != "unmatched_ocr" and not act.startswith("extra_heart:"):
+                        joined_low = " ".join(str(t).lower() for t in (ocr_texts or []))
+                        if any(k in joined_low for k in ("google play", "payment", "account")):
+                            ocr_preview = "[redacted]"
+                        else:
+                            safe_parts = [
+                                re.sub(
+                                    r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b",
+                                    "[email]",
+                                    re.sub(r"\d{4,}", "[num]", str(t)),
+                                )
+                                for t in (ocr_texts or [])[:5]
+                            ]
+                            ocr_preview = " | ".join(safe_parts)
+                        feed.emit(
+                            "ACTION",
+                            f"UNKNOWN screen -> {act}" + (f" (saw: {ocr_preview})" if ocr_preview else ""),
+                            meta={"action": act, "idle_polls": idle_polls + 1},
+                        )
                     if act.lower().startswith("ocr_tap:next fight"):
                         saw_battle_this_round = True
                     if act.startswith("extra_heart:"):
@@ -2046,6 +2704,12 @@ class BotRunner:
                         ctrl.start_app(
                             "com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity"
                         )
+                        # PM-058: Bump round_start_ts at most once when relaunching from Android
+                        # Launcher so the 130s Launcher wait doesn't starve Unity cold boot under
+                        # the 420s round_watchdog before PM-035 can fire.
+                        if idle_polls == 5 and relaunch_resets_this_round < 1:
+                            round_start_ts = time.monotonic()
+                            relaunch_resets_this_round += 1
                     if act.startswith(
                         (
                             "ocr_tap",

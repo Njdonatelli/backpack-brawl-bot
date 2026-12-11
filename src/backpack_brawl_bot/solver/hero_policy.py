@@ -7,6 +7,7 @@ for periodic architecture/data-health audits.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -89,6 +90,33 @@ class HeroItemPolicy:
     def is_protected_storage(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
         return _matches_any(low, self.protected_storage_words)
+
+    def is_purgeable_storage(self, name_or_id: str, category: str = "") -> bool:
+        """Allowlist-only saturation-purge check for Storage overflow (>=8 non-bag blobs).
+
+        Never approves Tier-S/A, protected board/storage gear, Dorf mining minerals,
+        weapons/armor/shields/bags, or empty/unknown categories.
+        """
+        low = self._norm(name_or_id)
+        if not low:
+            return False
+        if (
+            self.is_tier_s(low)
+            or self.is_tier_a(low)
+            or self.is_protected_storage(low)
+            or self.is_protected_board(low)
+        ):
+            return False
+        if self.hero == "dorf" and _matches_any(low, _DORF_MINERAL_PROTECTED_WORDS):
+            return False
+        # Opus R8c C1: Always reject empty/unknown and gear/weapon/bag categories BEFORE any
+        # junk short-circuit so an irreversible Storage purge can never destroy weapons or gear.
+        cat = category.lower().strip()
+        if cat in ("", "weapon", "armor", "shield", "helmet", "boots", "bag"):
+            return False
+        if self.is_junk_storage(low):
+            return True
+        return _matches_any(low, _SATURATION_PURGE_ALLOWLIST)
 
     def is_disposable_starter_weapon(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
@@ -800,10 +828,167 @@ _POLICIES: dict[str, HeroItemPolicy] = {
     "default": DEFAULT_POLICY,
 }
 
+_SYNTH_POLICY_CACHE: dict[str, HeroItemPolicy] = {}
+
+_DORF_MINERAL_PROTECTED_WORDS: tuple[str, ...] = (
+    "silver sand",
+    "sheet metal",
+    "scrap metal",
+    "iron ore",
+    "gold ore",
+    "copper ore",
+    "ore",
+    "coal",
+    "rock",
+    "pebble",
+    "boulder",
+    "stone",
+    "crystal",
+    "gem",
+    "mineral",
+    "ingot",
+)
+
+_SATURATION_PURGE_ALLOWLIST: tuple[str, ...] = (
+    "manuka honey",
+    "honey",
+    "carp",
+    "caterpillar",
+    "sunflower",
+    "poppy",
+    "dragonleaf",
+    "potato",
+    "bag of flour",
+    "water potion",
+    "starbloom",
+    "cactus",
+    "brown rat",
+    "ginseng root",
+    "coconut",
+    "wild rose",
+    "wooden stick",
+    "stinkbug",
+    "snowball",
+    "present",
+    "carrot",
+    "apple",
+    "donut",
+    "mild cheese",
+    "corny corn",
+    "spice",
+    "watermelon",
+    "fly agaric",
+    "marsh mushroom",
+    "spore",
+    "silver sand",
+    "sheet metal",
+    "scrap metal",
+)
+
+_UNIVERSAL_STORAGE_JUNK: tuple[str, ...] = (
+    "snowball",
+    "boulder",
+    "pebble",
+    "rock",
+    "coal",
+    "wooden stick",
+    "present",
+    "stinkbug",
+    "wild rose",
+    "witd rose",
+    "brown rat",
+)
+
+
+def _synthesize_policy_from_profile(hero_key: str) -> HeroItemPolicy | None:
+    """Build a contradiction-free HeroItemPolicy from HERO_PROFILES for non-Ronan/Enoch heroes."""
+    from backpack_brawl_bot.solver.hero_strategy import HERO_PROFILES
+
+    profile = HERO_PROFILES.get(hero_key)
+    if profile is None:
+        return None
+
+    tier_s = tuple(dict.fromkeys((*DEFAULT_POLICY.tier_s, *(t.lower().strip() for t in profile.tier_s if t.strip()))))
+    tier_s_set = set(tier_s)
+    tier_a = tuple(
+        dict.fromkeys(
+            t
+            for t in (*DEFAULT_POLICY.tier_a, *(x.lower().strip() for x in profile.tier_a if x.strip()))
+            if t and t not in tier_s_set
+        )
+    )
+    tier_a_set = set(tier_a)
+
+    # Protect hero's own Tier-S signature items on board & Storage (excluding overly broad single words).
+    hero_prot = tuple(t for t in tier_s if len(t) >= 4 and t != "unique")
+    prot_board = tuple(dict.fromkeys((*_SHARED_PROTECTED_BOARD_WORDS, *hero_prot)))
+    prot_storage = tuple(dict.fromkeys((*_SHARED_PROTECTED_STORAGE_WORDS, *hero_prot)))
+    protected_all = tier_s_set | tier_a_set | set(prot_board) | set(prot_storage)
+
+    # Keep mining/ore/coal safe for Dorf (mining hero).
+    mining_safe = {"rock", "pebble", "coal", "boulder"} if hero_key == "dorf" else set()
+    raw_junk = (
+        *DEFAULT_POLICY.junk_storage_words,
+        *_UNIVERSAL_STORAGE_JUNK,
+        *(x.lower().strip() for x in profile.junk_words if x.strip()),
+    )
+    clean_junk = tuple(
+        dict.fromkeys(
+            w
+            for w in raw_junk
+            if w
+            and len(w) >= 3
+            and w not in protected_all
+            and w not in mining_safe
+            and not any(_word_boundary_pattern(w).search(t) for t in tier_s)
+            and not any(_word_boundary_pattern(w).search(t) for t in tier_a)
+            and not any(_word_boundary_pattern(w).search(t) for t in prot_board)
+        )
+    )
+    avoid_always = tuple(w for w in DEFAULT_POLICY.avoid_always if w not in protected_all)
+    avoid_late = tuple(w for w in DEFAULT_POLICY.avoid_late if w not in protected_all and w not in mining_safe)
+    item_caps = {k: v for k, v in DEFAULT_POLICY.item_caps.items() if k not in mining_safe}
+    perm_caps = frozenset(k for k in DEFAULT_POLICY.permanent_cap_ids if k not in mining_safe)
+
+    synth = HeroItemPolicy(
+        hero=hero_key,
+        tier_s=tier_s,
+        tier_a=tier_a,
+        avoid_always=avoid_always,
+        avoid_late=avoid_late,
+        junk_shop_words=clean_junk,
+        junk_board_words=clean_junk,
+        junk_storage_words=clean_junk,
+        protected_board_words=prot_board,
+        protected_storage_words=prot_storage,
+        disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
+        item_caps=item_caps,
+        permanent_cap_ids=perm_caps,
+    )
+    contradictions = validate_hero_policy(synth)
+    if contradictions:
+        logging.getLogger(__name__).warning(
+            "Synthesized hero policy invalid for '%s'; falling back to DEFAULT_POLICY: %s",
+            hero_key,
+            contradictions,
+        )
+        return None
+    return synth
+
 
 def get_hero_policy(hero: str) -> HeroItemPolicy:
-    """Return canonical `HeroItemPolicy` for `hero` (falling back to generic `DEFAULT_POLICY`)."""
-    return _POLICIES.get(hero.strip().lower(), DEFAULT_POLICY)
+    """Return canonical `HeroItemPolicy` for `hero` (synthesizing from HERO_PROFILES when available)."""
+    key = hero.strip().lower()
+    if key in _POLICIES:
+        return _POLICIES[key]
+    cached = _SYNTH_POLICY_CACHE.get(key)
+    if cached is not None:
+        return cached
+    synth = _synthesize_policy_from_profile(key)
+    resolved = synth if synth is not None else DEFAULT_POLICY
+    # Opus R8c W3: Cache fallback too so failed synthesis never re-runs and floods warnings.
+    _SYNTH_POLICY_CACHE[key] = resolved
+    return resolved
 
 
 def validate_hero_policy(policy: HeroItemPolicy, catalog: Any | None = None) -> list[str]:

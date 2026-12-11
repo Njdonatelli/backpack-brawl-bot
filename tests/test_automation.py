@@ -205,6 +205,38 @@ def test_unknown_screen_ocr_recovery_and_match_completion(tmp_path: Path) -> Non
     assert is_end_c is False
     assert "Get from Cloud" in texts_c
 
+    class _UploadFirstOcr(_MockOcr):
+        def detect_boxes(
+            self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)
+        ) -> list[OcrBox]:
+            del image, offset_xy
+            return [
+                OcrBox(text="Choose Progress", score=0.99, x=200, y=200, w=200, h=60),
+                OcrBox(text="Upload to Cloud", score=0.98, x=150, y=900, w=200, h=80),
+                OcrBox(text="Get from Cloud", score=0.98, x=150, y=1000, w=200, h=80),
+            ]
+
+    rec_up = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_UploadFirstOcr())
+    act_u, _, _ = _handle_unknown_screen(frame, rec_up, ctrl, idle_polls=1)
+    assert act_u == "cloud_sync:Get from Cloud"
+    assert ctrl.gesture_log[-1]["y"] == 1040
+
+    class _UploadOnlyOcr(_MockOcr):
+        def detect_boxes(
+            self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)
+        ) -> list[OcrBox]:
+            del image, offset_xy
+            return [
+                OcrBox(text="Choose Progress", score=0.99, x=200, y=200, w=200, h=60),
+                OcrBox(text="Upload to Cloud", score=0.98, x=150, y=900, w=200, h=80),
+            ]
+
+    clicks_before = len(ctrl.gesture_log)
+    rec_only = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_UploadOnlyOcr())
+    act_o, _, _ = _handle_unknown_screen(frame, rec_only, ctrl, idle_polls=1)
+    assert act_o == "cloud_sync_blocked_needs_human"
+    assert len(ctrl.gesture_log) == clicks_before
+
     class _LoadOcr(_MockOcr):
         def detect_boxes(
             self, image: np.ndarray, offset_xy: tuple[int, int] = (0, 0)

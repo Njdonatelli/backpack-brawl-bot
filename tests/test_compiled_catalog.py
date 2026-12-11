@@ -283,3 +283,17 @@ def test_cli_build_catalog_exits_zero_and_writes_artifact(tmp_path: Path) -> Non
     assert loaded is not None
     assert len(loaded.items) >= 942
     assert len(loaded.recipes) >= 350
+
+
+def test_pm047_pm048_compiled_catalog_unique_cells_and_bag_tag_parity() -> None:
+    """PM-047 & PM-048 invariants: 0 duplicate item cells, exact Spore 1x1, and exact is_bag <-> bag tag parity on both live build and shipped artifact."""
+    compiled_cat = load_compiled_catalog()
+    assert compiled_cat is not None, "Expected shipped data/catalog_compiled.json to load"
+    for label, cat in (("compiled_artifact", compiled_cat), ("full_build", load_full_catalog())):
+        dups = [k for k, it in cat.items.items() if len(it.cells) != len(set(it.cells))]
+        bag_mismatch = [k for k, it in cat.items.items() if bool(it.is_bag) != ("bag" in it.tags)]
+        assert dups == [], f"{label}: duplicate cell coords found: {dups[:10]}"
+        assert bag_mismatch == [], f"{label}: is_bag/tag parity mismatch: {bag_mismatch[:10]}"
+        assert [(c.row, c.col) for c in cat.items["spore"].cells] == [(0, 0)]
+        assert cat.items["sporeweaver_s_sac"].is_bag is True
+        assert "bag" in cat.items["sporeweaver_s_sac"].tags

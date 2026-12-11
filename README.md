@@ -1,5 +1,7 @@
 # Backpack Brawl Bot
 
+> **Agents:** read [`AGENTS.md`](AGENTS.md) before running or editing the bot. Propose changes to it through [`docs/agent_addenda/`](docs/agent_addenda/README.md).
+
 Automated Android bot for **Backpack Brawl** using **MaaFramework**, **OpenCV**, and **OR-Tools CP-SAT**.
 
 ## Architecture

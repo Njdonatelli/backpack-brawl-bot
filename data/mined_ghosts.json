@@ -1,19 +1,19 @@
 {
   "summary": {
-    "total_log_files": 311,
-    "completed_runs_mined": 310,
+    "total_log_files": 316,
+    "completed_runs_mined": 315,
     "skipped_active_or_empty": 1,
     "skipped_lines": 1,
-    "total_shop_turns": 2882,
-    "total_battle_polls": 12513,
+    "total_shop_turns": 2909,
+    "total_battle_polls": 12596,
     "heroes_seen": {
-      "ronan": 156,
+      "ronan": 159,
       "enoch": 34,
       "chana": 6
     },
     "outcomes_seen": {
-      "WIN": 937,
-      "LOSS": 1333,
+      "WIN": 961,
+      "LOSS": 1362,
       "UNKNOWN": 3
     }
   },
@@ -338,38 +338,38 @@
   },
   "diagnostics": {
     "ocr_junk_items": {
-      "10": 1610,
-      "8": 971,
-      "0": 721,
-      "12": 710,
+      "10": 1628,
+      "8": 978,
+      "0": 726,
+      "12": 712,
       "13": 534,
       "14": 528,
       "X": 493,
-      "3": 450,
-      "9": 424,
-      "5": 369,
-      "6": 357,
-      "15": 311,
-      "11": 300,
-      "7": 279,
+      "3": 452,
+      "9": 431,
+      "5": 373,
+      "6": 359,
+      "15": 340,
+      "11": 302,
+      "7": 286,
       "1": 249,
       "103": 216,
       "4": 198,
       "330": 197,
-      "x1": 170,
-      "2": 151,
+      "x1": 171,
+      "2": 152,
       "\u5341": 130,
       "A": 102,
       "18": 92,
       "x0": 86,
+      "\u4e00": 80,
       "++": 80,
-      "x3": 78,
+      "x3": 79,
       "_": 75,
-      "\u4e00": 75,
       "29": 72,
       "185": 69
     },
-    "storage_bounce_outs_count": 309,
+    "storage_bounce_outs_count": 310,
     "storage_bounce_outs_sample": [
       {
         "run": "run_20261130_003720_340220.jsonl",
@@ -615,7 +615,7 @@
         "placed_count": 9
       }
     ],
-    "shop_droughts_count": 449,
+    "shop_droughts_count": 451,
     "shop_droughts_sample": [
       {
         "run": "run_20261129_065419_736640.jsonl",
@@ -738,7 +738,7 @@
         "gold": 11
       }
     ],
-    "round_duration_outliers_count": 1836,
+    "round_duration_outliers_count": 1891,
     "round_duration_outliers_sample": [
       {
         "run": "run_20261129_061925_353227.jsonl",
@@ -866,102 +866,102 @@
     "rank_range": "150-470",
     "by_round": {
       "1": {
-        "samples": 311,
-        "avg_occupied_cells": 9.8,
-        "avg_unlocked_cells": 18.24,
-        "avg_placed_count": 3.71,
+        "samples": 314,
+        "avg_occupied_cells": 9.81,
+        "avg_unlocked_cells": 18.21,
+        "avg_placed_count": 3.72,
         "avg_estimated_dps": 4.81
       },
       "2": {
-        "samples": 293,
-        "avg_occupied_cells": 12.03,
-        "avg_unlocked_cells": 20.61,
-        "avg_placed_count": 4.61,
-        "avg_estimated_dps": 5.43
+        "samples": 296,
+        "avg_occupied_cells": 12.04,
+        "avg_unlocked_cells": 20.58,
+        "avg_placed_count": 4.64,
+        "avg_estimated_dps": 5.47
       },
       "3": {
-        "samples": 277,
-        "avg_occupied_cells": 14.51,
-        "avg_unlocked_cells": 22.27,
-        "avg_placed_count": 5.13,
-        "avg_estimated_dps": 5.76
+        "samples": 280,
+        "avg_occupied_cells": 14.52,
+        "avg_unlocked_cells": 22.25,
+        "avg_placed_count": 5.16,
+        "avg_estimated_dps": 5.84
       },
       "4": {
-        "samples": 248,
-        "avg_occupied_cells": 16.38,
-        "avg_unlocked_cells": 24.67,
-        "avg_placed_count": 5.66,
-        "avg_estimated_dps": 5.88
+        "samples": 251,
+        "avg_occupied_cells": 16.37,
+        "avg_unlocked_cells": 24.61,
+        "avg_placed_count": 5.7,
+        "avg_estimated_dps": 5.93
       },
       "5": {
-        "samples": 231,
-        "avg_occupied_cells": 18.87,
-        "avg_unlocked_cells": 26.9,
-        "avg_placed_count": 6.21,
-        "avg_estimated_dps": 6.3
+        "samples": 234,
+        "avg_occupied_cells": 18.86,
+        "avg_unlocked_cells": 26.85,
+        "avg_placed_count": 6.24,
+        "avg_estimated_dps": 6.33
       },
       "6": {
-        "samples": 198,
-        "avg_occupied_cells": 21.71,
-        "avg_unlocked_cells": 30.13,
-        "avg_placed_count": 7.05,
-        "avg_estimated_dps": 6.73
+        "samples": 200,
+        "avg_occupied_cells": 21.78,
+        "avg_unlocked_cells": 30.14,
+        "avg_placed_count": 7.11,
+        "avg_estimated_dps": 6.86
       },
       "7": {
-        "samples": 173,
-        "avg_occupied_cells": 24.36,
-        "avg_unlocked_cells": 33.06,
-        "avg_placed_count": 7.83,
-        "avg_estimated_dps": 7.3
+        "samples": 175,
+        "avg_occupied_cells": 24.47,
+        "avg_unlocked_cells": 33.13,
+        "avg_placed_count": 7.93,
+        "avg_estimated_dps": 7.51
       },
       "8": {
-        "samples": 156,
-        "avg_occupied_cells": 27.37,
-        "avg_unlocked_cells": 36.47,
-        "avg_placed_count": 8.53,
-        "avg_estimated_dps": 8.0
+        "samples": 158,
+        "avg_occupied_cells": 27.46,
+        "avg_unlocked_cells": 36.53,
+        "avg_placed_count": 8.63,
+        "avg_estimated_dps": 8.21
       },
       "9": {
-        "samples": 139,
-        "avg_occupied_cells": 31.17,
-        "avg_unlocked_cells": 38.99,
-        "avg_placed_count": 9.3,
-        "avg_estimated_dps": 8.95
+        "samples": 140,
+        "avg_occupied_cells": 31.21,
+        "avg_unlocked_cells": 39.0,
+        "avg_placed_count": 9.32,
+        "avg_estimated_dps": 8.97
       },
       "10": {
-        "samples": 120,
-        "avg_occupied_cells": 33.25,
-        "avg_unlocked_cells": 40.84,
-        "avg_placed_count": 9.46,
-        "avg_estimated_dps": 8.82
+        "samples": 121,
+        "avg_occupied_cells": 33.24,
+        "avg_unlocked_cells": 40.81,
+        "avg_placed_count": 9.47,
+        "avg_estimated_dps": 8.85
       },
       "11": {
-        "samples": 106,
-        "avg_occupied_cells": 36.27,
-        "avg_unlocked_cells": 42.8,
-        "avg_placed_count": 9.98,
-        "avg_estimated_dps": 9.24
+        "samples": 107,
+        "avg_occupied_cells": 36.23,
+        "avg_unlocked_cells": 42.77,
+        "avg_placed_count": 10.0,
+        "avg_estimated_dps": 9.3
       },
       "12": {
-        "samples": 89,
-        "avg_occupied_cells": 38.25,
-        "avg_unlocked_cells": 44.21,
-        "avg_placed_count": 10.22,
-        "avg_estimated_dps": 9.75
+        "samples": 90,
+        "avg_occupied_cells": 38.22,
+        "avg_unlocked_cells": 44.18,
+        "avg_placed_count": 10.26,
+        "avg_estimated_dps": 9.77
       },
       "13": {
-        "samples": 76,
-        "avg_occupied_cells": 39.11,
+        "samples": 77,
+        "avg_occupied_cells": 39.1,
         "avg_unlocked_cells": 45.08,
-        "avg_placed_count": 10.5,
-        "avg_estimated_dps": 10.11
+        "avg_placed_count": 10.58,
+        "avg_estimated_dps": 10.23
       },
       "14": {
-        "samples": 72,
-        "avg_occupied_cells": 36.62,
-        "avg_unlocked_cells": 42.42,
-        "avg_placed_count": 9.97,
-        "avg_estimated_dps": 10.11
+        "samples": 73,
+        "avg_occupied_cells": 36.68,
+        "avg_unlocked_cells": 42.48,
+        "avg_placed_count": 10.05,
+        "avg_estimated_dps": 10.14
       },
       "15": {
         "samples": 50,

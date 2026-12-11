@@ -272,8 +272,8 @@ def _is_storage_drawer_open(frame: Any) -> bool:
     return upper.size > 0 and 10.0 < float(upper.mean()) < 72.0 and float(upper.std()) < 16.0
 
 
-def _is_dimmed_modal_open(frame: Any) -> bool:
-    """Return True if a dimmed popup/craft-recipe modal covers the Shop (mean ~33 vs ~136 normal)."""
+def _is_dimmed_modal_open(frame: Any, *, max_mean: float = 82.0) -> bool:
+    """Return True if a dimmed popup, item tooltip (~67-72), or craft-recipe modal (~33) covers the Shop (vs ~136 normal)."""
     if frame is None or not hasattr(frame, "shape") or frame.ndim < 3:
         return False
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
@@ -283,7 +283,9 @@ def _is_dimmed_modal_open(frame: Any) -> bool:
     left_strip = frame[int(fh * 0.18) : int(fh * 0.35), int(fw * 0.02) : int(fw * 0.10)]
     if top_right.size == 0 or left_strip.size == 0:
         return False
-    return 10.0 < float(top_right.mean()) < 65.0 and 10.0 < float(left_strip.mean()) < 65.0
+    # PM-059 + Opus R9 W4: Default max_mean=82.0 catches tooltip scrims (~67-72) while callers
+    # can pass max_mean=65.0 to gate craft-modal-only X button taps.
+    return 10.0 < float(top_right.mean()) < max_mean and 10.0 < float(left_strip.mean()) < max_mean
 
 
 def is_crafting_hammer_ready(frame: Any, cal: CalibrationConfig) -> bool:
@@ -343,3 +345,52 @@ def _safe_live_cpsat_slice(
                     continue
         idx += 1
     return selected
+
+
+def detect_android_anr_dismiss_point(
+    frame: np.ndarray, ocr_fn: Any
+) -> tuple[int, int, str] | None:
+    """Detect a blocking Android system ANR/crash modal overlaid on any game screen.
+
+    Fast-gated (<0.2ms) by checking for a bright neutral-white Material card across the
+    center band so normal dark-UI gameplay frames pay zero OCR overhead.
+    """
+    if frame is None or getattr(frame, "ndim", 0) != 3:
+        return None
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 100 or fw < 100:
+        return None
+    band = frame[int(fh * 0.42) : int(fh * 0.58), int(fw * 0.12) : int(fw * 0.88)]
+    if band.size == 0:
+        return None
+    min_c = band.min(axis=2)
+    max_c = band.max(axis=2)
+    white_frac = float(((min_c >= 215) & ((max_c - min_c) <= 25)).mean())
+    if white_frac < 0.55:
+        return None
+
+    detect_boxes = getattr(ocr_fn, "detect_boxes", None)
+    if detect_boxes is None:
+        return None
+    boxes = [b for b in detect_boxes(frame) if fh * 0.34 <= b.cy <= fh * 0.68]
+    if not boxes:
+        return None
+    joined = " ".join(b.text.strip().lower() for b in boxes)
+    is_anr = (
+        "isn't responding" in joined
+        or "not responding" in joined
+        or ("close app" in joined and "wait" in joined)
+        or "keeps stopping" in joined
+    )
+    if not is_anr:
+        return None
+
+    # Opus R9 C1: On an ANR ("isn't responding" / "not responding"), ONLY allow exact "wait"
+    # — never fall back to "close app" if OCR drops "Wait", which would kill the game mid-run.
+    # Only allow ("close app", "ok") on an actual crash ("keeps stopping"), using exact label matches.
+    prefer: tuple[str, ...] = ("close app", "ok") if "keeps stopping" in joined else ("wait",)
+    for target in prefer:
+        for b in boxes:
+            if b.text.strip().lower() == target:
+                return int(b.cx), int(b.cy), target
+    return None

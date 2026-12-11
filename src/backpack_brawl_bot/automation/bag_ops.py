@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
+
+import cv2
+import numpy as np
 
 from backpack_brawl_bot.automation.board_geometry import (
     _assess_drop_knockout,
@@ -30,6 +34,23 @@ from backpack_brawl_bot.solver import (
 from backpack_brawl_bot.vision import CalibrationConfig
 
 
+def _say(
+    owner: Any,
+    tag: str,
+    message: str,
+    *,
+    level: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> None:
+    """Emit a live thought if the host action exposes `_think`."""
+    fn = getattr(owner, "_think", None)
+    if callable(fn):
+        try:
+            fn(tag, message, level=level, meta=meta)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            logging.getLogger(__name__).debug("Thought emit failed (%s): %s", tag, exc)
+
+
 class BagOpsMixin:
     """Mixin supplying bag expansion, board-config verification, and item placement gestures."""
 
@@ -41,28 +62,75 @@ class BagOpsMixin:
         unlocked_mask: list[list[bool]],
         dy_off: int,
         before_gold: int | None = None,
+        bag_cost: int | None = None,
         min_w: int = 1,
         min_h: int = 1,
         max_attempts: int = 4,
         deadline_ts: float | None = None,
+        deadline_margin_s: float = 4.0,
+        before_frame: Any = None,
     ) -> tuple[bool, Any]:
         """Drag a bag onto up to `max_attempts` candidate locked pockets using pocket-matched rotation."""
         before_cnt = sum(sum(r) for r in unlocked_mask)
         plans = _bag_candidate_plans(cal, unlocked_mask, min_w=min_w, min_h=min_h)
         if not plans:
             return False, None
+        # PM-053 + Opus R8 C1(a): Refresh stale before_gold from before_frame ONLY when bounded
+        # tightly (<= max(8, 2*bag_cost) and <= +25g) or corroborated by tracker / 2nd live frame,
+        # so a single-frame OCR misread (e.g. 7->17 or 12->42) can never weaken PM-044.
+        if (
+            before_gold is not None
+            and before_frame is not None
+            and hasattr(self._recognizer, "parse_hud_int")
+        ):
+            live_pre_g = self._recognizer.parse_hud_int(before_frame, "gold")
+            if live_pre_g is not None and before_gold < live_pre_g <= before_gold + 25:
+                max_uncorroborated_delta = max(8, int(bag_cost) * 2) if bag_cost is not None else 8
+                tracker_g = (
+                    getattr(self._tracker, "gold", None)
+                    if getattr(self, "_tracker", None) is not None
+                    else None
+                )
+                corroborated = (
+                    (tracker_g is not None and tracker_g == live_pre_g)
+                    or (live_pre_g - before_gold <= max_uncorroborated_delta)
+                )
+                if (
+                    not corroborated
+                    and self._settle_delay_s > 0
+                    and type(self._controller).__name__ != "DryRunController"
+                ):
+                    second_pre = self._controller.screencap()
+                    if second_pre is not None:
+                        second_pre_g = self._recognizer.parse_hud_int(second_pre, "gold")
+                        corroborated = second_pre_g == live_pre_g
+                if corroborated:
+                    before_gold = live_pre_g
         cur_sx, cur_sy = sx, sy
         can_rotate = min_w != min_h and hasattr(self._controller, "drag_and_rotate")
         tap_x, tap_y = _rotate_tap_xy(cal)
         attempts = 0
         left_shop = False
         last_left_frame: Any = None
+        prev_frame: Any = before_frame
+        prev_flicker_cells: set[tuple[int, int]] | None = None
+        prev_flicker_pocket: frozenset[tuple[int, int]] | None = None
+        pre_storage_blobs = (
+            _find_storage_item_blobs(before_frame, cal) if before_frame is not None else []
+        )
+        bounced_blob_xy: tuple[int, int] | None = None
+        skip_r_bag = max(28, int(45 * cal.resolution.width / 720))
         for (dx, dy), pref_rot, target_cells in plans:
             rot_plan = (pref_rot, (pref_rot + 1) % 2) if can_rotate else (0,)
             for rot_steps in rot_plan:
                 if attempts >= max_attempts:
                     return False, (last_left_frame if left_shop else None)
-                if deadline_ts is not None and self._settle_delay_s > 0 and time.monotonic() >= deadline_ts - 4.0:
+                if (
+                    attempts >= 1
+                    and deadline_ts is not None
+                    and self._settle_delay_s > 0
+                    and time.monotonic() >= deadline_ts - deadline_margin_s
+                ):
                     return False, (last_left_frame if left_shop else None)
                 attempts += 1
                 eff_span_h = (
@@ -72,6 +140,13 @@ class BagOpsMixin:
                 )
                 eff_dy_off = _drag_offset_y(cal, eff_span_h) if (rot_steps > 0 or dy_off > 0) else dy_off
                 dst_y = min(cal.resolution.height - 110, dy + eff_dy_off)
+                _say(
+                    self,
+                    "PLACE",
+                    f"Dragging bag ({min_w}x{min_h}, rot={rot_steps * 90}°, try {attempts}/{max_attempts}) "
+                    f"@({cur_sx},{cur_sy}) -> ({dx},{dst_y})",
+                    level="info",
+                )
                 if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                     self._controller.drag_and_rotate(
                         cur_sx,
@@ -91,21 +166,223 @@ class BagOpsMixin:
                 new_mask = self._recognizer.detect_unlocked_mask(frame)
                 newly = _diff_newly_unlocked(unlocked_mask, new_mask)
                 if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
-                    return True, frame
-                # Only switch pickup to Storage if the bag left the shop (gold dropped) or came from Storage.
+                    if self._settle_delay_s > 0 and type(self._controller).__name__ != "DryRunController":
+                        # Wait for the bag-drop sparkle/flash animation to clear, then re-verify
+                        # unlock mask on the settled frame so phantom sparkles never confirm a snap.
+                        time.sleep(0.55)
+                        settled = self._controller.screencap()
+                        if settled is not None:
+                            frame = settled
+                            new_mask = self._recognizer.detect_unlocked_mask(frame)
+                            newly = _diff_newly_unlocked(unlocked_mask, new_mask)
+                    if 1 <= len(newly) <= 6 and sum(sum(r) for r in new_mask) > before_cnt:
+                        # PM-044: For paid Shop bags (not yet left_shop), require HUD gold to drop
+                        # when readable so drag-hover glow over locked stone never confirms a bounce.
+                        gold_confirmed = True
+                        if (
+                            not left_shop
+                            and before_gold is not None
+                            and (bag_cost is None or bag_cost > 0)
+                            and hasattr(self._recognizer, "parse_hud_int")
+                        ):
+                            snap_gold = self._recognizer.parse_hud_int(frame, "gold")
+                            if (
+                                snap_gold is not None
+                                and snap_gold >= before_gold
+                                and self._settle_delay_s > 0
+                                and type(self._controller).__name__ != "DryRunController"
+                            ):
+                                # Opus R7 W3: Re-poll gold once after HUD tween settles so a
+                                # delayed gold animation never false-rejects a real bag snap.
+                                time.sleep(0.45)
+                                recheck_f = self._controller.screencap()
+                                if recheck_f is not None:
+                                    frame = recheck_f
+                                    snap_gold = self._recognizer.parse_hud_int(frame, "gold")
+                            if snap_gold is not None and snap_gold >= before_gold:
+                                newly_set = {(c.row, c.col) for c in newly}
+                                cur_pocket = frozenset((c.row, c.col) for c in target_cells)
+                                # PM-053 + Opus R8 C1(b): Key persistence on pocket identity (never
+                                # drag coordinates, which shift on perpendicular rotation of the same
+                                # pocket!) AND require the Shop slot patch to visibly change when
+                                # before_frame is available.
+                                shop_slot_changed = True
+                                if (
+                                    before_frame is not None
+                                    and frame is not None
+                                    and hasattr(before_frame, "shape")
+                                    and hasattr(frame, "shape")
+                                    and before_frame.shape == frame.shape
+                                    and len(frame.shape) >= 2
+                                ):
+                                    fh_s, fw_s = int(frame.shape[0]), int(frame.shape[1])
+                                    r_s = max(16, int(24 * fw_s / 720))
+                                    y0_s, y1_s = max(0, sy - r_s), min(fh_s, sy + r_s)
+                                    x0_s, x1_s = max(0, sx - r_s), min(fw_s, sx + r_s)
+                                    if y1_s > y0_s and x1_s > x0_s:
+                                        slot_diff = float(
+                                            np.abs(
+                                                frame[y0_s:y1_s, x0_s:x1_s].astype(np.float32)
+                                                - before_frame[y0_s:y1_s, x0_s:x1_s].astype(np.float32)
+                                            ).mean()
+                                        )
+                                        shop_slot_changed = slot_diff >= 12.0
+                                if (
+                                    len(newly_set) >= 2
+                                    and shop_slot_changed
+                                    and prev_flicker_cells is not None
+                                    and newly_set == prev_flicker_cells
+                                    and prev_flicker_pocket is not None
+                                    and bool(cur_pocket)
+                                    and prev_flicker_pocket != cur_pocket
+                                ):
+                                    gold_confirmed = True
+                                else:
+                                    gold_confirmed = False
+                                    prev_flicker_cells = newly_set
+                                    prev_flicker_pocket = cur_pocket
+                                    _say(
+                                        self,
+                                        "PLACE",
+                                        f"Bag mask flickered (+{len(newly)}) but HUD gold stayed {snap_gold}g — treating as bounce",
+                                        level="muted",
+                                    )
+                        if gold_confirmed:
+                            _say(
+                                self,
+                                "PLACE",
+                                f"Bag placed cleanly (+{len(newly)} cells unlocked -> {sum(sum(r) for r in new_mask)} total)",
+                                level="ok",
+                            )
+                            return True, frame
+                # Only switch pickup to Storage if the full bag cost was deducted (or a real Storage
+                # bag blob appeared) — never overwrite before_gold so animated HUD drops accumulate.
                 if not left_shop and before_gold is not None and hasattr(self._recognizer, "parse_hud_int"):
                     after_gold = self._recognizer.parse_hud_int(frame, "gold")
                     if after_gold is not None and after_gold < before_gold:
-                        left_shop = True
+                        # Opus R7 W3 + PM-052a: Catch 50%-off SALE bags while rejecting stray
+                        # -1g reroll-animation drops on >=3g bags.
+                        gold_drop = before_gold - after_gold
+                        min_bag_drop = (
+                            max(2, int(bag_cost) // 2)
+                            if (bag_cost is not None and int(bag_cost) >= 3)
+                            else 1
+                        )
+                        if gold_drop >= min_bag_drop:
+                            left_shop = True
+                            _say(
+                                self,
+                                "PLACE",
+                                f"Bag bought ({before_gold}g -> {after_gold}g) but bounced into Storage — retrying from Storage",
+                                level="warn",
+                            )
                 if left_shop:
                     last_left_frame = frame
                     blobs = _find_storage_item_blobs(frame, cal)
                     bag_blob = next((b for b in blobs if b["is_likely_bag"]), None)
+                    if bag_blob is None and blobs:
+                        # PM-050 + Opus R8 C2: Metallic/colored bags (e.g. Armor Pack) can be detected
+                        # by YOLO-OBB with is_likely_bag=False; always enforce minimum bag cell area
+                        # so 1x1 consumables are never mistaken for a bounced bag.
+                        min_bag_cells = max(2, min_w * min_h)
+                        new_blobs = [
+                            b
+                            for b in blobs
+                            if (
+                                int(b.get("est_width_cells", 1)) * int(b.get("est_height_cells", 1))
+                                >= min_bag_cells
+                            )
+                            and not any(
+                                abs(int(b["x"]) - int(pb["x"])) <= skip_r_bag
+                                and abs(int(b["y"]) - int(pb["y"])) <= skip_r_bag
+                                for pb in pre_storage_blobs
+                            )
+                        ]
+                        if new_blobs:
+                            new_blobs.sort(
+                                key=lambda b: int(
+                                    b.get("area") or (int(b.get("w", 0)) * int(b.get("h", 0)))
+                                ),
+                                reverse=True,
+                            )
+                            bag_blob = new_blobs[0]
                     if bag_blob is not None:
                         cur_sx, cur_sy = int(bag_blob["x"]), int(bag_blob["y"])
+                        bounced_blob_xy = (cur_sx, cur_sy)
                     else:
-                        cur_sx = int(cal.resolution.width * 0.50)
-                        cur_sy = int(cal.resolution.height * 2220 / 2400)
+                        # PM-028 + Opus R8 C2: Locate seam-bounced floating bags via single connected
+                        # component over the board/seam band strictly ABOVE the Storage strip so
+                        # Storage item shifts/animations are never mistaken for a floating bag.
+                        found_float = False
+                        if (
+                            prev_frame is not None
+                            and frame is not None
+                            and hasattr(prev_frame, "shape")
+                            and hasattr(frame, "shape")
+                            and prev_frame.shape == frame.shape
+                            and len(frame.shape) >= 2
+                        ):
+                            fh_d, fw_d = int(frame.shape[0]), int(frame.shape[1])
+                            st_reg = getattr(cal, "storage_region", None)
+                            storage_top_y = (
+                                int(st_reg.y) - 6
+                                if st_reg is not None and int(getattr(st_reg, "y", 0)) > 0
+                                else int(fh_d * 0.80)
+                            )
+                            y0_d = int(fh_d * 0.50)
+                            y1_d = max(y0_d + 20, min(int(fh_d * 0.90), storage_top_y))
+                            diff_roi = np.abs(
+                                frame[y0_d:y1_d, :].astype(np.int16)
+                                - prev_frame[y0_d:y1_d, :].astype(np.int16)
+                            )
+                            diff_max = diff_roi.max(axis=2) if diff_roi.ndim == 3 else diff_roi
+                            diff_mask = (diff_max >= 28).astype(np.uint8)
+                            n_cc, _lbls, stats, centroids = cv2.connectedComponentsWithStats(diff_mask)
+                            min_cc_area = max(120, int(0.0004 * fw_d * fh_d))
+                            max_cc_area = max(min_cc_area + 1, int(0.12 * fw_d * fh_d))
+                            occ_cells_f = (
+                                self._recognizer.detect_occupied_cells(frame, unlocked_mask)
+                                if hasattr(self._recognizer, "detect_occupied_cells")
+                                else set()
+                            )
+                            cell_w_f = cal.board_grid.width / max(1, cal.board_grid.cols)
+                            cell_h_f = cal.board_grid.height / max(1, cal.board_grid.rows)
+                            half_cw = max(10, int(cell_w_f * 0.48))
+                            half_ch = max(10, int(cell_h_f * 0.48))
+                            occ_centers = [_cell_center(cal, c) for c in occ_cells_f]
+                            best_area = 0
+                            best_xy: tuple[int, int] | None = None
+                            for cc_i in range(1, n_cc):
+                                area = int(stats[cc_i, cv2.CC_STAT_AREA])
+                                if area < min_cc_area or area > max_cc_area or area <= best_area:
+                                    continue
+                                cx_f = round(float(centroids[cc_i][0]))
+                                cy_f = y0_d + round(float(centroids[cc_i][1]))
+                                hits_occ = any(
+                                    abs(cx_f - ocx) <= half_cw and abs(cy_f - ocy) <= half_ch
+                                    for ocx, ocy in occ_centers
+                                )
+                                if hits_occ:
+                                    continue
+                                best_area = area
+                                best_xy = (cx_f, cy_f)
+                            if best_xy is not None:
+                                cur_sx, cur_sy = best_xy
+                                found_float = True
+                        if not found_float:
+                            _say(
+                                self,
+                                "PLACE",
+                                "Floating bag location unconfirmed — aborting retry to protect board items",
+                                level="muted",
+                            )
+                            return False, last_left_frame
+                prev_frame = frame
+        if left_shop and bounced_blob_xy is not None:
+            bounced_list = getattr(self, "_turn_bounced_bag_xy", None)
+            if isinstance(bounced_list, list):
+                bounced_list.append((bounced_blob_xy[0], bounced_blob_xy[1], min_w, min_h))
+        _say(self, "PLACE", f"Bag placement did not snap after {attempts} attempt(s)", level="warn")
         return False, (last_left_frame if left_shop else None)
 
     def _find_fitting_target_plans_for_item(
@@ -203,6 +480,11 @@ class BagOpsMixin:
         )
         toggled = False
         opened = False
+        _say(
+            self,
+            "REPACK",
+            f"Bag reconfig: opening Storage + Backpack Layer to move empty bag ({move.reason}, rot={move.rotation_steps * 90}°)",
+        )
         try:
             # 1. Open Storage drawer
             self._controller.click(*open_btn)
@@ -264,6 +546,7 @@ class BagOpsMixin:
             }
         )
         if ok:
+            _say(self, "REPACK", f"Bag reconfig succeeded ({old_cnt}->{new_cnt} cells unlocked)", level="ok")
             if self._tracker is not None:
                 self._tracker.unlocked_mask = [list(r) for r in new_mask]
                 current_state = self._tracker.to_game_state(
@@ -273,6 +556,7 @@ class BagOpsMixin:
             else:
                 current_state.grid.unlocked_mask = new_mask
             return True, after_frame, current_state
+        _say(self, "REPACK", "Bag reconfig did not unlock target pocket", level="warn")
         return False, after_frame, current_state
 
     def _confirm_and_optimize_board_config(
@@ -419,8 +703,10 @@ class BagOpsMixin:
         before_gold: int | None = None,
         target_cells_list: list[tuple[Coord, ...]] | None = None,
         placed_items: list[PlacedItem] | None = None,
+        item_label: str | None = None,
     ) -> tuple[bool, Any, Coord | None]:
         """Drag an item onto verified empty pockets (with 4-way rotation), checking exact landing & knock-outs."""
+        lbl = item_label or (item_def.name if item_def is not None else "item")
         norm_cands: list[tuple[tuple[int, int], Rotation, tuple[Coord, ...] | None]] = []
         if preferred_targets is not None:
             for c_idx, item in enumerate(preferred_targets):
@@ -474,7 +760,29 @@ class BagOpsMixin:
                 if overlap:
                     continue
             safe_cands.append(cand_entry)
+        if (
+            not safe_cands
+            and before_frame is not None
+            and raw_before_occ
+            and len(before_occ_set) > len(raw_before_occ)
+        ):
+            # PM-029: Fall back to pure visual occupancy only when the visual detector actually
+            # observed occupied cells (never on empty/failed reads); live post-drop Storage-growth
+            # check in _assess_drop_knockout reverts any invisible-item knock-out.
+            for cand_entry in norm_cands:
+                _xy, _rot, t_cells = cand_entry
+                if t_cells is not None and any(c in raw_before_occ for c in t_cells):
+                    continue
+                safe_cands.append(cand_entry)
+        filtered_ko = len(norm_cands) - len(safe_cands)
         norm_cands = safe_cands
+        if filtered_ko > 0:
+            _say(
+                self,
+                "PLACE",
+                f"Pre-drop guard filtered {filtered_ko} overlapping pocket(s) for {lbl} ({len(norm_cands)} safe left)",
+                level="muted",
+            )
         if not norm_cands:
             return False, None, None
 
@@ -512,6 +820,18 @@ class BagOpsMixin:
                 else dy_off
             )
             dst_y = min(fh - 110, dy + eff_dy_off)
+            tgt_desc = (
+                f"({min(c.row for c in expected_target_cells)},{min(c.col for c in expected_target_cells)})"
+                if expected_target_cells
+                else f"@({dx},{dst_y})"
+            )
+            _say(
+                self,
+                "PLACE",
+                f"Dragging {lbl} to {tgt_desc} rot={eff_rot}° (try {idx + 1}/{min(3, len(norm_cands))})",
+                level="info",
+                meta={"name": lbl, "rot": eff_rot, "try": idx + 1},
+            )
             if rot_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                 self._controller.drag_and_rotate(
                     cur_sx,
@@ -580,6 +900,14 @@ class BagOpsMixin:
                     )
                     self._last_landed_rotation = eff_rot
                     self._last_landed_cells = set(expected_tset or new_cells)
+                    _say(
+                        self,
+                        "PLACE",
+                        f"Seated {lbl} at ({origin.row},{origin.col}) rot={eff_rot}° (+{len(new_cells)} cells, 0 knock-outs)"
+                        if origin is not None
+                        else f"Seated {lbl} cleanly (+{len(new_cells)} cells, 0 knock-outs)",
+                        level="ok",
+                    )
                     return True, frame, origin
                 # Cleanly seated slightly shifted (0 knock-outs, 0 Storage increase): accept and track actual cells.
                 if (
@@ -597,6 +925,14 @@ class BagOpsMixin:
                     )
                     self._last_landed_rotation = eff_rot
                     self._last_landed_cells = set(new_cells)
+                    _say(
+                        self,
+                        "PLACE",
+                        f"Seated {lbl} slightly shifted at ({origin.row},{origin.col}) rot={eff_rot}° (+{len(new_cells)} cells, 0 knock-outs)"
+                        if origin is not None
+                        else f"Seated {lbl} slightly shifted (+{len(new_cells)} cells)",
+                        level="ok",
+                    )
                     return True, frame, origin
                 # Knock-out detected!
                 if knocked_out:
@@ -612,11 +948,23 @@ class BagOpsMixin:
                             allow_blind_fallback=(self._settle_delay_s <= 0),
                         )
                         if rev_xy is not None:
+                            _say(
+                                self,
+                                "PLACE",
+                                f"Knock-out placing {lbl} (occ {before_occ}->{len(occ_now_set)}, displaced={len(displaced_cells)}) — pulling back to Storage",
+                                level="warn",
+                            )
                             self._controller.drag(rev_xy[0], rev_xy[1], int(fw * 0.50), y_bot, duration_ms=260)
                             if self._settle_delay_s > 0:
                                 time.sleep(0.28)
                             reverted = self._controller.screencap()
                             return False, reverted, None
+                        _say(
+                            self,
+                            "PLACE",
+                            f"Knock-out placing {lbl} (occ {before_occ}->{len(occ_now_set)}) — no safe revert cell, handing to Storage rescue",
+                            level="warn",
+                        )
                         return False, frame, None
                     if len(new_cells) >= min_occ_delta and len(occ_now_set) >= before_occ:
                         origin = (
@@ -629,6 +977,12 @@ class BagOpsMixin:
                         )
                         self._last_landed_rotation = eff_rot
                         self._last_landed_cells = set(new_cells)
+                        _say(
+                            self,
+                            "PLACE",
+                            f"Seated {lbl} but displaced {len(displaced_cells)} cell(s) (occ {before_occ}->{len(occ_now_set)}) — keeping & rescuing displaced",
+                            level="warn",
+                        )
                         return True, frame, origin
             else:
                 self._last_landed_rotation = eff_rot
@@ -663,6 +1017,12 @@ class BagOpsMixin:
                                 else dy_off
                             )
                             alt_dst_y = min(fh - 110, ady + alt_dy_off)
+                            _say(
+                                self,
+                                "PLACE",
+                                f"{lbl} bounced to Storage ({before_gold}g -> {after_gold}g) — retrying perpendicular rot={alt_rot_deg}° from Storage",
+                                level="info",
+                            )
                             if alt_steps > 0 and hasattr(self._controller, "drag_and_rotate"):
                                 self._controller.drag_and_rotate(
                                     int(b_st["x"]),
@@ -724,6 +1084,12 @@ class BagOpsMixin:
                                     )
                                     self._last_landed_rotation = alt_rot_deg
                                     self._last_landed_cells = set(alt_tcells or new_cells)
+                                    _say(
+                                        self,
+                                        "PLACE",
+                                        f"Seated {lbl} on perpendicular retry rot={alt_rot_deg}° (+{len(new_cells)} cells)",
+                                        level="ok",
+                                    )
                                     return True, retry_frame, origin
                                 frame = retry_frame
                     return False, frame, None
@@ -732,6 +1098,12 @@ class BagOpsMixin:
                     # nudge attempt #2 deeper onto the sprite body away from the top-left coin badge.
                     cur_sx = min(fw - 10, sx + max(14, int(26 * fw / 1080)))
                     cur_sy = min(int(fh * 0.50), sy + max(14, int(26 * fh / 2400)))
+                    _say(
+                        self,
+                        "PLACE",
+                        f"Pickup missed {lbl} (gold stayed {after_gold}g) — nudging pickup deeper @({cur_sx},{cur_sy})",
+                        level="warn",
+                    )
             if idx == 0:
                 # Retry once slightly lower on the shop sprite in case it is tall (1x2/1x3).
                 cur_sx, cur_sy = sx, sy + max(12, round(25 * fh / 2400))

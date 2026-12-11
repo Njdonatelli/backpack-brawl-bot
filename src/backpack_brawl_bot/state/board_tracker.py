@@ -136,6 +136,26 @@ def _center_4x4_mask(rows: int = DEFAULT_ROWS, cols: int = DEFAULT_COLS) -> list
     return mask
 
 
+# Two sightings in a row before a bag cell is demoted to open floor, so one odd frame
+# (a bag mid-drag, a fade) cannot shrink the bag.
+OPEN_FLOOR_CONFIRMATIONS = 2
+
+
+def live_mask_has_center(mask: list[list[bool]]) -> bool:
+    """True when any cell in the board centre (rows 1..4, cols 2..6) reads as bag.
+
+    The old check needed (2, 4) itself to be bag. Players move bags, so (2, 4) can be open
+    floor; that rejected every live reading and froze the stale starting-bag cells in the
+    tracker, and the bot kept dropping items onto open floor.
+    """
+    for r in range(1, min(5, len(mask))):
+        row = mask[r]
+        for c in range(2, min(7, len(row))):
+            if row[c]:
+                return True
+    return False
+
+
 def _cells_are_adjacent(cells_a: Iterable[Coord], cells_b: Iterable[Coord]) -> bool:
     """Return True if any cell in `cells_a` is orthogonally adjacent to any cell in `cells_b`."""
     set_b = set(cells_b)
@@ -215,6 +235,7 @@ class PersistentBoardTracker:
             if unlocked_mask is not None
             else _center_4x4_mask(rows, cols)
         )
+        self._open_floor_votes: dict[tuple[int, int], int] = {}
         self.bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] = (
             dict(bag_bonuses) if bag_bonuses is not None else {}
         )
@@ -759,13 +780,17 @@ class PersistentBoardTracker:
         trust_live_mask: bool = False,
         visual_authoritative: bool = False,
         storage_scanned: bool = False,
+        open_floor_cells: set[Coord] | None = None,
     ) -> dict[str, int]:
         """Reconcile a live vision observation with persistent multi-turn board state.
 
         - When `trust_live_mask=True` and the live mask is a clean board reading (`10..48`
-          unlocked cells with center `(2, 4)` unlocked), syncs directly so mid-match resumes
+          unlocked cells, at least one in the board centre), syncs directly so mid-match resumes
           and bag moves never carry phantom locked cells or miss newly added bags.
         - Otherwise monotonically unions `unlocked_mask` (never shrinks on transient occlusion).
+        - `open_floor_cells` (empty cells that positively read as stone floor) demote tracked
+          bag cells after `OPEN_FLOOR_CONFIRMATIONS` sightings in a row, so cells a bag left
+          stop being placement targets.
         - Preserves tracked items across turns while their cells remain occupied.
         - Removes tracked items whose cells have all cleared.
         - Adds newly recognized items from `observed_grid.placed_items`.
@@ -778,11 +803,7 @@ class PersistentBoardTracker:
             for c in range(min(self.cols, len(observed_grid.unlocked_mask[r])))
             if observed_grid.unlocked_mask[r][c]
         )
-        anchor_ok = (
-            obs_rows > 2
-            and len(observed_grid.unlocked_mask[2]) > 4
-            and observed_grid.unlocked_mask[2][4]
-        )
+        anchor_ok = live_mask_has_center(observed_grid.unlocked_mask)
         if trust_live_mask and 10 <= obs_cnt <= 48 and anchor_ok:
             prev_cnt = self.unlocked_cell_count()
             synced = [[False for _ in range(self.cols)] for _ in range(self.rows)]
@@ -836,6 +857,8 @@ class PersistentBoardTracker:
                     for r, c in cand_new:
                         self.unlocked_mask[r][c] = True
                     newly_unlocked = len(cand_new)
+
+        open_floor_demoted = self._demote_open_floor(open_floor_cells)
 
         for coord_key, bonus in observed_grid.bag_bonuses.items():
             self.bag_bonuses.setdefault(coord_key, bonus)
@@ -924,6 +947,7 @@ class PersistentBoardTracker:
 
         return {
             "newly_unlocked": newly_unlocked,
+            "open_floor_demoted": open_floor_demoted,
             "preserved": preserved,
             "removed": removed,
             "added": added,
@@ -933,6 +957,28 @@ class PersistentBoardTracker:
     # ------------------------------------------------------------------
     # Query & Export Helpers
     # ------------------------------------------------------------------
+
+    def _demote_open_floor(self, open_floor_cells: set[Coord] | None) -> int:
+        """Drop bag cells seen as empty open floor twice in a row. Returns cells demoted."""
+        if open_floor_cells is None:
+            return 0
+        seen = {
+            (c.row, c.col)
+            for c in open_floor_cells
+            if 0 <= c.row < self.rows and 0 <= c.col < self.cols
+        }
+        # A sighting streak breaks as soon as the cell stops reading as open floor.
+        self._open_floor_votes = {
+            k: self._open_floor_votes.get(k, 0) + 1 for k in seen if self.unlocked_mask[k[0]][k[1]]
+        }
+        demoted = 0
+        for (r, c), votes in list(self._open_floor_votes.items()):
+            if votes >= OPEN_FLOOR_CONFIRMATIONS:
+                self.unlocked_mask[r][c] = False
+                self.bag_bonuses.pop((r, c), None)
+                del self._open_floor_votes[(r, c)]
+                demoted += 1
+        return demoted
 
     def unlocked_cell_count(self) -> int:
         """Return total number of unlocked cells on the board."""

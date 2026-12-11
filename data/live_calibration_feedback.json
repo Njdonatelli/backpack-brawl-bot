@@ -1,268 +1,28 @@
 {
-  "generated_at": "2026-12-05T13:57:35.631810+00:00",
+  "generated_at": "2026-12-11T04:47:33.062445+00:00",
   "hero": "ronan",
   "round_normalized": true,
   "min_bot_version": "0.9.19",
-  "runs_analyzed": 24,
-  "shop_turns": 443,
-  "battles_observed": 425,
-  "live_round_win_rate": 0.4918,
-  "round_baseline_win_rates": {
-    "1": 0.8333,
-    "2": 0.7222,
-    "3": 0.6875,
-    "4": 0.6061,
-    "5": 0.5,
-    "6": 0.5172,
-    "7": 0.3226,
-    "8": 0.6,
-    "9": 0.3793,
-    "10": 0.2593,
-    "11": 0.52,
-    "12": 0.3846,
-    "13": 0.1429,
-    "14": 0.3077,
-    "15": 0.1,
-    "16": 0.125,
-    "17": 0.6667,
-    "18": 0.0,
-    "19": 0.0,
-    "20": 0.0
-  },
-  "avg_cell_utilization": 0.7804,
-  "avg_stamina_utilization": 0.8035,
-  "live_placement_failure_rate": 0.0722,
-  "shop_drought_rate": 0.149,
-  "planned_craft_turn_rate": 0.6953,
-  "item_score_deltas": {
-    "armor_kit": 0.57,
-    "bite_trap": -0.73,
-    "burning_water": 0.88,
-    "cactrio": 0.74,
-    "ethereal_cloak": -0.8,
-    "gloves_of_power": 0.54,
-    "jagged_blade": -0.68,
-    "knight_s_sigil": -0.58,
-    "platemail": 0.66,
-    "rune_of_r_lyeh": -0.56,
-    "tournament_lance": -0.76,
-    "training_blade": -0.68,
-    "treasure_chest": 0.81
-  },
-  "item_stats": {
-    "ancient_vessel": {
-      "samples": 3,
-      "win_rate": 0.0,
-      "round_norm_lift": 0.0
-    },
-    "armor_kit": {
-      "samples": 45,
-      "win_rate": 0.3778,
-      "round_norm_lift": 0.0715
-    },
-    "banana": {
-      "samples": 283,
-      "win_rate": 0.424,
-      "round_norm_lift": -0.0133
-    },
-    "berserker_helmet": {
-      "samples": 43,
-      "win_rate": 0.3721,
-      "round_norm_lift": 0.0466
-    },
-    "bite_trap": {
-      "samples": 4,
-      "win_rate": 0.0,
-      "round_norm_lift": -0.2736
-    },
-    "bloodletter": {
-      "samples": 1,
-      "win_rate": 0.0,
-      "round_norm_lift": -0.125
-    },
-    "burning_water": {
-      "samples": 21,
-      "win_rate": 0.4286,
-      "round_norm_lift": 0.1098
-    },
-    "cactrio": {
-      "samples": 9,
-      "win_rate": 0.4444,
-      "round_norm_lift": 0.1238
-    },
-    "cactus": {
-      "samples": 259,
-      "win_rate": 0.4479,
-      "round_norm_lift": -0.0064
-    },
-    "cleansing_crown": {
-      "samples": 6,
-      "win_rate": 0.1667,
-      "round_norm_lift": 0.0109
-    },
-    "dagger": {
-      "samples": 125,
-      "win_rate": 0.408,
-      "round_norm_lift": 0.0117
-    },
-    "defender_s_shield": {
-      "samples": 6,
-      "win_rate": 0.3333,
-      "round_norm_lift": 0.001
-    },
-    "emerald_scarab": {
-      "samples": 1,
-      "win_rate": 0.0,
-      "round_norm_lift": 0.0
-    },
-    "ethereal_cloak": {
-      "samples": 17,
-      "win_rate": 0.2353,
-      "round_norm_lift": -0.0998
-    },
-    "fanged_axe": {
-      "samples": 198,
-      "win_rate": 0.4798,
-      "round_norm_lift": 0.0426
-    },
-    "frost_cleaver": {
-      "samples": 1,
-      "win_rate": 0.0,
-      "round_norm_lift": -0.6667
-    },
-    "gloves_of_power": {
-      "samples": 6,
-      "win_rate": 0.3333,
-      "round_norm_lift": 0.1358
-    },
-    "hooked_blade": {
-      "samples": 10,
-      "win_rate": 0.4,
-      "round_norm_lift": 0.0515
-    },
-    "iron_bar": {
-      "samples": 127,
-      "win_rate": 0.4016,
-      "round_norm_lift": -0.0169
-    },
-    "jagged_blade": {
-      "samples": 42,
-      "win_rate": 0.2857,
-      "round_norm_lift": -0.0852
-    },
-    "knight_s_aegis": {
-      "samples": 8,
-      "win_rate": 0.375,
-      "round_norm_lift": 0.025
-    },
-    "knight_s_sigil": {
-      "samples": 17,
-      "win_rate": 0.2353,
-      "round_norm_lift": -0.0731
-    },
-    "leather_armor": {
-      "samples": 97,
-      "win_rate": 0.3814,
-      "round_norm_lift": 0.0138
-    },
-    "leather_boots": {
-      "samples": 134,
-      "win_rate": 0.3582,
-      "round_norm_lift": -0.0352
-    },
-    "lucky_clover": {
-      "samples": 258,
-      "win_rate": 0.469,
-      "round_norm_lift": 0.0498
-    },
-    "platemail": {
-      "samples": 24,
-      "win_rate": 0.375,
-      "round_norm_lift": 0.0825
-    },
-    "rune_of_r_lyeh": {
-      "samples": 6,
-      "win_rate": 0.1667,
-      "round_norm_lift": -0.1399
-    },
-    "skull_cap": {
-      "samples": 84,
-      "win_rate": 0.369,
-      "round_norm_lift": -0.0058
-    },
-    "speed_essence": {
-      "samples": 25,
-      "win_rate": 0.24,
-      "round_norm_lift": -0.0606
-    },
-    "steadfast_boots": {
-      "samples": 2,
-      "win_rate": 0.5,
-      "round_norm_lift": 0.2747
-    },
-    "tournament_lance": {
-      "samples": 33,
-      "win_rate": 0.3333,
-      "round_norm_lift": -0.0953
-    },
-    "training_blade": {
-      "samples": 81,
-      "win_rate": 0.3457,
-      "round_norm_lift": -0.0848
-    },
-    "treasure_chest": {
-      "samples": 5,
-      "win_rate": 0.4,
-      "round_norm_lift": 0.2417
-    },
-    "tusk": {
-      "samples": 264,
-      "win_rate": 0.4508,
-      "round_norm_lift": 0.0135
-    },
-    "water_potion": {
-      "samples": 159,
-      "win_rate": 0.434,
-      "round_norm_lift": -0.0174
-    },
-    "whetstone": {
-      "samples": 166,
-      "win_rate": 0.3855,
-      "round_norm_lift": 0.007
-    },
-    "wing_clipper": {
-      "samples": 28,
-      "win_rate": 0.3214,
-      "round_norm_lift": -0.0477
-    },
-    "wooden_buckler": {
-      "samples": 234,
-      "win_rate": 0.4231,
-      "round_norm_lift": 0.0032
-    },
-    "wooden_sword": {
-      "samples": 238,
-      "win_rate": 0.521,
-      "round_norm_lift": 0.0614
-    }
-  },
-  "extra_hearts_used": 62,
+  "runs_analyzed": 1,
+  "shop_turns": 0,
+  "battles_observed": 0,
+  "live_round_win_rate": 0.5,
+  "round_baseline_win_rates": {},
+  "avg_cell_utilization": 0.0,
+  "avg_stamina_utilization": 0.0,
+  "live_placement_failure_rate": 0.0,
+  "shop_drought_rate": 0.0,
+  "planned_craft_turn_rate": 0.0,
+  "item_score_deltas": {},
+  "item_stats": {},
+  "extra_hearts_used": 0,
   "battle_log_telemetry": {
-    "battle_logs_assessed": 425,
-    "avg_player_dps": 14.46,
-    "avg_opponent_dps": 17.97,
-    "avg_out_of_stamina": 2.46,
-    "avg_items_value_delta": -13.6,
-    "avg_miss_rate": 0.173,
-    "bottleneck_counts": {
-      "accuracy_blind": 34,
-      "buff_debuff_gap": 56,
-      "close_fight": 25,
-      "dominant_win": 86,
-      "economy_deficit": 65,
-      "low_defense": 2,
-      "low_dps": 87,
-      "stamina_starvation": 70
-    }
+    "battle_logs_assessed": 0,
+    "avg_player_dps": 0.0,
+    "avg_opponent_dps": 0.0,
+    "avg_out_of_stamina": 0.0,
+    "avg_items_value_delta": 0.0,
+    "avg_miss_rate": 0.0,
+    "bottleneck_counts": {}
   }
 }

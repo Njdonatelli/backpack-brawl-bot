@@ -555,6 +555,12 @@ class Dinov2ItemMatcher:
             if top.item_id not in self._catalog.items:
                 continue
             if d.region == "board":
+                # PM-056: Bags live in the board's bag layer under items, never as placed items;
+                # skip board detections whose top DINOv2 match is a bag (e.g. Sporeweaver's Sac)
+                # while keeping bags enabled in d.region == "storage".
+                cat_top = self._catalog.items[top.item_id]
+                if cat_top.is_bag or "bag" in cat_top.tags:
+                    continue
                 if top.score >= board_min_score:
                     board_pairs.append((top.score, d, top))
             elif d.region == "storage" and top.score >= storage_min_score:

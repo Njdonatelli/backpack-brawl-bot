@@ -13,6 +13,11 @@ from backpack_brawl_bot.automation.actions import (
     _safe_live_cpsat_slice,
     is_crafting_hammer_ready,
 )
+from backpack_brawl_bot.automation.board_geometry import (
+    _banish_drop_xy,
+    _drag_offset_y,
+    _item_row_span,
+)
 from backpack_brawl_bot.automation.controller import DryRunController
 from backpack_brawl_bot.models import (
     Coord,
@@ -365,3 +370,127 @@ def test_strategic_rarity_pool_banishing_skips_commons_and_prioritizes_high_rari
         mythic_offer, cal, gold=25, executed_ops=ops, rarity="mythic", item_name="Mars Flytrap"
     )
     assert ok is True and cost == 4
+
+
+def test_banish_drag_applies_drag_offset_by_item_row_span() -> None:
+    """Banishing drags compensate for in-game 'Enable drag offset' using item row span."""
+    cat = load_full_catalog()
+    cal = load_calibration()
+    fh = cal.resolution.height
+    ctrl = DryRunController(frames=[np.zeros((fh, cal.resolution.width, 3), dtype=np.uint8)])
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), catalog=cat)
+    action = BackpackShopTurnAction(
+        recognizer=rec, catalog=cat, calibration=cal, controller=ctrl, settle_delay_s=0.0
+    )
+
+    one_row_id = next(iid for iid, idef in cat.items.items() if _item_row_span(idef, 0) == 1)
+    # Must differ from the 2-row unknown fallback so tooltip-name lookup is provably exercised.
+    three_row_id = next(iid for iid, idef in cat.items.items() if _item_row_span(idef, 0) == 3)
+    three_row_name = cat.items[three_row_id].name
+
+    ops: list[dict[str, object]] = []
+    ok1, _ = action._try_banish_junk(
+        ShopOffer(slot_index=0, item_id=one_row_id, cost=4, drag_xy=(300, 700)),
+        cal,
+        gold=30,
+        executed_ops=ops,
+        rarity="rare",
+        item_name=cat.items[one_row_id].name,
+    )
+    assert ok1 is True
+
+    ok2, _ = action._try_banish_junk(
+        ShopOffer(slot_index=1, item_id="unknown", cost=4, drag_xy=(540, 700)),
+        cal,
+        gold=30,
+        executed_ops=ops,
+        rarity="epic",
+        item_name=three_row_name,
+    )
+    assert ok2 is True
+
+    ok3, _ = action._try_banish_junk(
+        ShopOffer(slot_index=2, item_id="not_in_catalog_xyz", cost=9, drag_xy=(700, 700)),
+        cal,
+        gold=30,
+        executed_ops=ops,
+        rarity="legendary",
+        item_name="Mystery Relic",
+    )
+    assert ok3 is True
+
+    drags = [g for g in ctrl.gesture_log if g["op"] == "drag"]
+    assert len(drags) == 3
+    assert (drags[0]["x2"], drags[0]["y2"]) == _banish_drop_xy(cal, 1)
+    assert (drags[1]["x2"], drags[1]["y2"]) == _banish_drop_xy(cal, 3)
+    assert (drags[2]["x2"], drags[2]["y2"]) == _banish_drop_xy(cal, 2)
+    # Guard against regression back to un-offset 0.66*H vortex center.
+    assert drags[1]["y2"] > drags[2]["y2"] > drags[0]["y2"] > int(fh * 0.66)
+    assert drags[2]["y2"] == int(fh * 0.66) + _drag_offset_y(cal, 2)
+
+
+def test_pm041_ronan_stamina_starvation_rejects_extra_heavy_epic_weapon() -> None:
+    """PM-041: Under active stamina_starvation, Ronan with carry weapons rejects heavy epic weapons."""
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.solver.hero_strategy import score_hero_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    cat = load_catalog()
+    axe_tip = ItemTooltip(
+        name="Woodsman's Axe",
+        rarity="epic",
+        category="weapon",
+        stamina_cost=1.6,
+        is_bag=False,
+        has_craft=False,
+    )
+    score, reason = score_hero_offer(
+        "ronan",
+        axe_tip,
+        "woodsman_s_axe",
+        cost=8,
+        on_sale=False,
+        round_num=13,
+        unlocked_cells=46,
+        weapons_count=3,
+        empty_cells=3,
+        board_item_ids=["bloodletter", "soulstealer", "hooked_blade", "banana"],
+        catalog=cat,
+        max_stamina_ratio=0.95,
+        stamina_overdraft_penalty=24.0,
+        gold=18,
+    )
+    assert score < 0.0, f"Expected negative score under stamina starvation, got {score} ({reason})"
+
+
+def test_pm043_ronan_common_fanged_axe_does_not_suppress_endgame_carry_upgrade() -> None:
+    """PM-043: Holding common Fanged Axe at R8+ must NOT count as endgame carry or block Bloodletter."""
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.solver.hero_strategy import score_hero_offer
+    from backpack_brawl_bot.vision.tooltip import ItemTooltip
+
+    cat = load_catalog()
+    bl_tip = ItemTooltip(
+        name="Bloodletter",
+        rarity="legendary",
+        category="weapon",
+        stamina_cost=1.0,
+        is_bag=False,
+        has_craft=False,
+    )
+    score, reason = score_hero_offer(
+        "ronan",
+        bl_tip,
+        "bloodletter",
+        cost=10,
+        on_sale=False,
+        round_num=9,
+        unlocked_cells=40,
+        weapons_count=2,
+        empty_cells=4,
+        board_item_ids=["fanged_axe", "fanged_axe", "banana", "spiked_shield"],
+        catalog=cat,
+        gold=18,
+    )
+    assert "upgrade_to_carry_weapon" in reason or "upgrade_endgame_carry" in reason
+    assert score >= 40.0, f"Expected strong upgrade score for Bloodletter over Fanged Axe, got {score} ({reason})"

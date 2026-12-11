@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from backpack_brawl_bot.automation.board_geometry import (
     _find_item_origin,
     _footprint_center,
     _has_contiguous_pocket,
+    _has_placement_room,
     _item_row_span,
     _live_footprint_item_def,
     _rotate_tap_xy,
@@ -56,6 +58,7 @@ from backpack_brawl_bot.automation.turn_phases import (
     ScoredOffer,
     ShopPlanner,
 )
+from backpack_brawl_bot.automation.upgrade_swap import UpgradeSwapMixin
 from backpack_brawl_bot.automation.user_feedback import item_directive_delta
 from backpack_brawl_bot.models import (
     Catalog,
@@ -86,8 +89,14 @@ from backpack_brawl_bot.solver.enoch_strategy import (
 )
 from backpack_brawl_bot.solver.hero_policy import HeroItemPolicy, get_hero_policy
 from backpack_brawl_bot.solver.hero_strategy import get_hero_profile, score_hero_offer
+from backpack_brawl_bot.solver.macro_director import (
+    MacroDirective,
+    MacroDirector,
+    priority_score_bonus,
+)
 from backpack_brawl_bot.solver.synergy import get_dynamic_craft_partners
 from backpack_brawl_bot.state import PersistentBoardTracker
+from backpack_brawl_bot.state.board_tracker import live_mask_has_center
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
 from backpack_brawl_bot.vision.board_matcher import BoardItemRecognizer
 from backpack_brawl_bot.vision.dinov2_item_matcher import (
@@ -128,17 +137,41 @@ __all__ = [
 ]
 
 
-def _recognize_game_state(recognizer: BoardRecognizer, image: Any) -> GameState:
+def _recognize_game_state(
+    recognizer: BoardRecognizer,
+    image: Any,
+    *,
+    skip_grid_templates: bool = False,
+    gold_only_hud: bool = False,
+    previous_state: GameState | None = None,
+) -> GameState:
     """Assemble a full GameState from BoardRecognizer sub-parsers."""
     screen, _ = recognizer.classify_screen(image)
-    hud = recognizer.parse_hud(image)
+    is_real_rec = type(recognizer) is BoardRecognizer
+    if is_real_rec and gold_only_hud and previous_state is not None:
+        hud = recognizer.parse_hud(
+            image,
+            gold_only=True,
+            previous_hud={
+                "round": previous_state.round_num,
+                "lives": previous_state.lives,
+                "trophies": previous_state.trophies,
+            },
+        )
+    else:
+        hud = recognizer.parse_hud(image)
+    grid = (
+        recognizer.parse_grid(image, skip_item_templates=skip_grid_templates)
+        if is_real_rec and skip_grid_templates
+        else recognizer.parse_grid(image)
+    )
     return GameState(
         screen=screen,
         round_num=hud.get("round"),
         gold=hud.get("gold"),
         lives=hud.get("lives"),
         trophies=hud.get("trophies"),
-        grid=recognizer.parse_grid(image),
+        grid=grid,
         shop_offers=recognizer.parse_shop(image),
     )
 
@@ -219,7 +252,19 @@ class BackpackStateRecognition(CustomRecognition):
         )
 
 
-class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomAction):
+# Live shop turn ceiling and step cap (Nick, 2026-12-10). The runner's round watchdog
+# is sized from SHOP_TURN_MAX_S, so change them together.
+SHOP_TURN_MAX_S = 600.0
+SHOP_TURN_MAX_STEPS = 40
+# Live turns reroll up to this many times so the 600 s budget gets used. Cost is
+# 1g each for rerolls 1-5 and 2g for 6-10 (15g for all 10); the planner's gold floor
+# (4g in rounds 1-2, 6g later) still stops rerolls first when gold runs low.
+SHOP_LIVE_MAX_REROLLS = 10
+
+
+class BackpackShopTurnAction(
+    BagOpsMixin, StorageOpsMixin, ShopOpsMixin, UpgradeSwapMixin, CustomAction
+):
     """CustomAction that runs vision -> shop policy -> CP-SAT solver -> gestures."""
 
     def __init__(
@@ -239,6 +284,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         shop_matcher: ShopMatcher | None = None,
         board_matcher: BoardItemRecognizer | None = None,
         thought_feed: ThoughtFeed | None = None,
+        macro_director: MacroDirector | None = None,
     ) -> None:
         super().__init__()
         self._recognizer = recognizer
@@ -334,6 +380,13 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             hero=self._hero,
             opt_max_rerolls=int(self._opt_strategy.get("max_rerolls_per_round", 1)),
         )
+        self._macro_director: MacroDirector | None = (
+            macro_director
+            if macro_director is not None
+            else (MacroDirector.from_env(self._catalog) if settle_delay_s > 0 else None)
+        )
+        self._active_macro_directive: MacroDirective | None = None
+        self._last_battle_assessment: dict[str, Any] | None = None
 
     def _think(
         self,
@@ -378,6 +431,53 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         self._hammer_uses = 0
         self._banish_uses = 0
         self._locked_item_names.clear()
+        self._active_macro_directive = None
+        self._last_battle_assessment = None
+        if self._macro_director is not None:
+            self._macro_director.reset_match()
+
+    def record_battle_assessment(self, assessment: dict[str, Any] | None) -> None:
+        """Store the latest post-battle diagnostic payload for optional mid-game macro audit."""
+        self._last_battle_assessment = dict(assessment) if isinstance(assessment, dict) else None
+
+    def _maybe_run_midgame_macro_audit(self, current_state: GameState) -> MacroDirective | None:
+        """Invoke at most 1 post-loss mid-game macro audit per match (round >= 7)."""
+        if self._macro_director is None or self._last_battle_assessment is None:
+            return None
+        round_now = int(current_state.round_num or 1)
+        if self._active_macro_directive is not None and self._active_macro_directive.round_num == round_now:
+            return None
+        board_ids = (
+            tuple(ti.item_id for ti in self._tracker.placed_items)
+            if self._tracker is not None
+            else tuple(p.item_id for p in current_state.grid.placed_items)
+        )
+        storage_ids = (
+            tuple(self._tracker.storage_items)
+            if self._tracker is not None
+            else tuple(current_state.grid.storage_items)
+        )
+        directive = self._macro_director.advise_midgame_audit(
+            hero=self._hero,
+            round_num=int(current_state.round_num or 1),
+            gold=int(current_state.gold or 0),
+            lives=int(current_state.lives or 5),
+            board_item_ids=board_ids,
+            storage_item_ids=storage_ids,
+            recent_battle=self._last_battle_assessment,
+        )
+        if directive is not None:
+            self._active_macro_directive = directive
+            self._think(
+                "MACRO",
+                f"Mid-game macro audit ({directive.latency_s:.2f}s): sell={list(directive.force_sell_board_ids)}, tags={list(directive.priority_tags[:4])}",
+                level="ok",
+                meta={
+                    "force_sell": list(directive.force_sell_board_ids),
+                    "priority_tags": list(directive.priority_tags[:4]),
+                },
+            )
+        return directive
 
     def _free_storage_or_board_xy(
         self,
@@ -438,11 +538,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             for c in range(min(cols, len(observed.grid.unlocked_mask[r])))
             if observed.grid.unlocked_mask[r][c]
         )
-        anchor_ok = (
-            obs_rows > 2
-            and len(observed.grid.unlocked_mask[2]) > 4
-            and observed.grid.unlocked_mask[2][4]
-        )
+        anchor_ok = live_mask_has_center(observed.grid.unlocked_mask)
         use_live_mask = self._settle_delay_s > 0 and 10 <= obs_cnt <= 54 and anchor_ok
         if use_live_mask:
             union_mask = [[False] * cols for _ in range(rows)]
@@ -556,6 +652,13 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
             trust_live_mask=use_live_mask,
             visual_authoritative=visual_authoritative,
             storage_scanned=storage_scanned,
+            open_floor_cells=(
+                self._recognizer.detect_open_floor_cells(frame)
+                if self._settle_delay_s > 0
+                and frame is not None
+                and hasattr(self._recognizer, "detect_open_floor_cells")
+                else None
+            ),
         )
         merged = self._tracker.to_game_state(
             screen=observed.screen,
@@ -601,27 +704,45 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         bought_slots: set[int] = set()
         slot_tooltips: dict[int, ItemTooltip | None] = {}
         scanned_board_cells: set[Coord] = set()
+        self._turn_skipped_storage_xy: list[tuple[int, int]] = []
+        self._turn_bounced_bag_xy: list[tuple[int, int, int, int]] = []
+        board_carve_exhausted = False
+        self._upgrade_swaps_this_turn = 0
 
-        # Dismiss dimmed modals (e.g. Craft Recipe) & close expanded Storage drawer at start of turn.
-        if last_frame is not None and _is_dimmed_modal_open(last_frame):
+        # Fast mid-turn refresh helper: round/lives/trophies never change mid-shop, and
+        # CUDA DINOv2 supersedes legacy parse_grid templates when loaded.
+        def _fast_refresh(frame_in: Any) -> GameState:
+            return _recognize_game_state(
+                self._recognizer,
+                frame_in,
+                skip_grid_templates=(self._dinov2_matcher is not None),
+                gold_only_hud=(current_state.round_num is not None),
+                previous_state=current_state,
+            )
+
+        # Dismiss Android ANR dialogs (PM-057), dimmed modals (e.g. Craft Recipe) & expanded Storage drawer at start of turn.
+        if last_frame is not None:
+            pre_modal_ops = len(executed_ops)
             last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
-            refreshed_m = _recognize_game_state(self._recognizer, last_frame)
-            if refreshed_m.screen == ScreenState.SHOP:
-                current_state = refreshed_m
+            if len(executed_ops) > pre_modal_ops:
+                refreshed_m = _fast_refresh(last_frame)
+                if refreshed_m.screen == ScreenState.SHOP:
+                    current_state = refreshed_m
         if last_frame is not None and _is_storage_drawer_open(last_frame):
             last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
-            refreshed_st = _recognize_game_state(self._recognizer, last_frame)
+            refreshed_st = _fast_refresh(last_frame)
             if refreshed_st.screen == ScreenState.SHOP:
                 current_state = refreshed_st
 
         # Tooltip-open safety guard: if <6 unlocked cells detected, dismiss stray overlay.
         if last_frame is not None and sum(sum(r) for r in current_state.grid.unlocked_mask) < 6:
             fw_g, fh_g = int(last_frame.shape[1]), int(last_frame.shape[0])
+            self._think("ACTION", "Board occluded (<6 unlocked cells visible) — tapping safe margin to dismiss stray tooltip")
             self._controller.click(int(fw_g * 0.05), int(fh_g * 0.22))
             if self._settle_delay_s > 0:
                 time.sleep(0.4)
             last_frame = self._controller.screencap()
-            refreshed_g = _recognize_game_state(self._recognizer, last_frame)
+            refreshed_g = _fast_refresh(last_frame)
             if refreshed_g.screen == ScreenState.SHOP:
                 current_state = refreshed_g
 
@@ -667,6 +788,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         last_frame, current_state, weapons_bought = self._handle_preturn_relic_or_boon(
             last_frame, current_state, cal, weapons_bought, executed_ops, _recognize_game_state
         )
+        self._maybe_run_midgame_macro_audit(current_state)
 
         init_gold = current_state.gold if current_state.gold is not None else 0
         # Measure live screencap latency once (cached EMA) so headless SwiftShader (~3.5-4.1s/screencap)
@@ -679,13 +801,26 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 last_frame = _probe
             prev_ema = float(getattr(self, "_screencap_s", 0.0))
             self._screencap_s = _sc_dur if prev_ema <= 0.0 else (0.5 * prev_ema + 0.5 * _sc_dur)
-            self._latency_scale = min(1.6, max(1.0, self._screencap_s / 1.2))
+            # PM-072: Raise latency scale cap 1.6 -> 2.2 so SwiftShader (~11-15s/action) has
+            # enough budget to buy & spend 30g+ after snapping bags (still strictly < 360s watchdog).
+            self._latency_scale = min(2.2, max(1.0, self._screencap_s / 1.2))
         else:
             self._latency_scale = 1.0
         lat_scale = float(getattr(self, "_latency_scale", 1.0))
-        base_budget_s = 90.0 if init_gold >= 30 else (68.0 if init_gold >= 20 else 48.0)
+        base_budget_s = (
+            90.0
+            if init_gold >= 30
+            else (72.0 if init_gold >= 20 else (62.0 if init_gold >= 12 else 48.0))
+        )
         turn_budget_s = base_budget_s * lat_scale
-        turn_deadline = time.monotonic() + turn_budget_s if self._settle_delay_s > 0 else float("inf")
+        if self._settle_delay_s > 0:
+            # Nick, 2026-12-10: live shop turns may run up to SHOP_TURN_MAX_S so the bot finishes
+            # buys, sells, rerolls and repacks instead of cutting off at 48-90 s. The loop still
+            # ends early when ShopPlanner says "end shop phase", so short turns stay short.
+            turn_budget_s = max(turn_budget_s, SHOP_TURN_MAX_S)
+        turn_start_ts = time.monotonic()
+        turn_deadline = turn_start_ts + turn_budget_s if self._settle_delay_s > 0 else float("inf")
+        rich_grace_used = False
         if self._thought_feed is not None:
             self._thought_feed.set_context(round_num=current_state.round_num or 1)
             unlk_now = sum(sum(r) for r in current_state.grid.unlocked_mask)
@@ -695,12 +830,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 meta={"gold": init_gold, "unlocked_cells": unlk_now, "weapons": weapons_bought, "lat_scale": round(lat_scale, 2)},
             )
 
-        # Hard pre-shop wall-clock budget cap (<=25% of turn budget, max 22s * lat_scale)
-        # so pre-shop storage/board sweeps never burn 70s+ and starve Pass 1 shop scanning.
+        # Hard pre-shop wall-clock budget cap (<=20% of turn budget, floored at 4s*lat_scale
+        # and capped at 16s*lat_scale) so pre-shop storage sweeps work on every turn without
+        # starving Pass 1 shop scanning or collapsing negative on <20g turns.
+        pre_shop_budget = max(4.0 * lat_scale, min(turn_budget_s * 0.20, 16.0 * lat_scale))
         pre_shop_deadline = (
             min(
-                turn_deadline - 20.0 * lat_scale,
-                time.monotonic() + min(turn_budget_s * 0.25, 22.0 * lat_scale),
+                turn_deadline - max(25.0, turn_budget_s * 0.72),
+                time.monotonic() + pre_shop_budget,
             )
             if self._settle_delay_s > 0
             else float("inf")
@@ -719,10 +856,36 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
         ):
             pre_st_blobs = _find_storage_item_blobs(last_frame, cal)
             pre_sell_blob_cnt = len(pre_st_blobs)
-            if pre_sell_blob_cnt >= 3:
-                pre_sell_dl = min(pre_shop_deadline, time.monotonic() + 4.5 * lat_scale)
+            # PM-042: Only run pre-shop Storage sell when Storage is actually filling (>=6 blobs)
+            # or when gold is tight (<10g); defer small 3-5 blob sells on rich turns to post-shop
+            # so Pass 1 + Reroll #1 never time out with unspent gold.
+            if pre_sell_blob_cnt >= 6 or (pre_sell_blob_cnt >= 3 and init_gold < 10):
+                # PM-031: Scale pre-shop Storage sell budget when Storage is saturated (>=8 blobs)
+                # so high-spawn heroes (e.g. Buzz) drain faster than they spawn without starving Pass 1.
+                if pre_sell_blob_cnt >= 8:
+                    pre_max_sells = 5
+                    pre_sell_dl = min(
+                        pre_shop_deadline,
+                        max(time.monotonic() + 8.0, turn_deadline - 25.0 * lat_scale),
+                        time.monotonic() + 45.0,
+                    )
+                elif pre_sell_blob_cnt >= 5:
+                    pre_max_sells = 3
+                    pre_sell_dl = min(pre_shop_deadline, time.monotonic() + max(18.0, 6.0 * lat_scale))
+                else:
+                    pre_max_sells = 2
+                    pre_sell_dl = min(pre_shop_deadline, time.monotonic() + 4.5 * lat_scale)
+                self._think(
+                    "THINK",
+                    f"Pre-shop Storage sweep: {pre_sell_blob_cnt} blobs in Storage — selling up to {pre_max_sells} clutter item(s) before rescue",
+                )
                 last_frame, current_state, pre_sells = self._sell_storage_sweep(
-                    last_frame, current_state, cal, executed_ops, deadline_ts=pre_sell_dl
+                    last_frame,
+                    current_state,
+                    cal,
+                    executed_ops,
+                    max_sells=pre_max_sells,
+                    deadline_ts=pre_sell_dl,
                 )
                 ran_pre_sell = True
                 storage_sells += pre_sells
@@ -799,6 +962,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     pre_shop_deadline,
                     time.monotonic() + (8.0 if cramped_late else 6.0) * lat_scale,
                 )
+                self._think(
+                    "THINK",
+                    f"Board cramped ({len(init_empty)} empty cells, {init_gold}g, {len(non_bag_storage_pre)} Storage items) — checking weak cells to carve space",
+                )
                 purged_any = False
                 for _purge_i in range(2 if cur_round_pre >= 8 or cramped_late else 1):
                     if time.monotonic() >= purge_dl or (
@@ -842,23 +1009,70 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     )
                     last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
-        # Ensure shop_offers are populated from the latest settled frame before Pass 1 shopping.
-        if last_frame is not None and not current_state.shop_offers:
-            refreshed_pre = _recognize_game_state(self._recognizer, last_frame)
-            if refreshed_pre.screen == ScreenState.SHOP and refreshed_pre.shop_offers:
+        # PM-065 + PM-070: Ensure all 5 actionable priced shop_offers (cost & drag_xy present)
+        # are populated before Pass 1 so staggered post-Relic/Boon slide-ins (e.g. 4/5 missing
+        # the 5th top-right L-Bag) are caught with zero cost when all 5 are already visible.
+        cur_priced_pre = sum(
+            1 for o in current_state.shop_offers if o.cost is not None and o.drag_xy is not None
+        )
+        if last_frame is not None and cur_priced_pre < 5:
+            if self._settle_delay_s > 0 and type(self._controller).__name__ != "DryRunController":
+                fresh_pre = self._controller.screencap()
+                if fresh_pre is not None:
+                    last_frame = fresh_pre
+            refreshed_pre = _fast_refresh(last_frame)
+            ref_priced_pre = sum(
+                1 for o in refreshed_pre.shop_offers if o.cost is not None and o.drag_xy is not None
+            )
+            if refreshed_pre.screen == ScreenState.SHOP and ref_priced_pre > cur_priced_pre:
                 current_state = current_state.model_copy(update={"shop_offers": refreshed_pre.shop_offers})
 
         banishes = 0
         repacks_this_turn = 0
         stuck_rerolls = 0
+        left_shop_mid_turn = False
+        left_shop_screen: str | None = None
+        pre_rr_frame: Any = None
+        pre_rr_sig: tuple[tuple[int, int | None, str | None], ...] = ()
+        announced_skips: set[tuple[int, str]] = set()
         eff_shop_steps = (
             max(self._max_shop_steps, 14)
             if init_gold >= 20
             else (max(self._max_shop_steps, 11) if init_gold >= 12 else self._max_shop_steps)
         )
+        if self._settle_delay_s > 0:
+            # With a 10-minute budget, time (not a step count) is the limit on live turns.
+            eff_shop_steps = max(eff_shop_steps, SHOP_TURN_MAX_STEPS)
         for _ in range(eff_shop_steps):
             if time.monotonic() >= turn_deadline:
-                break
+                # PM-072: Grant a single +45s rich-gold grace extension (capped at 245s total shop
+                # time, safely below runner's 360s watchdog) if >=18g remains with <3 buys so
+                # snapping a bag never immediately cuts off the turn before spending newly opened space.
+                cur_g_chk = (
+                    self._tracker.gold
+                    if self._tracker is not None
+                    else (current_state.gold if current_state.gold is not None else 0)
+                )
+                elapsed_shop_s = time.monotonic() - turn_start_ts
+                if (
+                    self._settle_delay_s > 0
+                    and not rich_grace_used
+                    and cur_g_chk >= 18
+                    and buys < 3
+                    and elapsed_shop_s < 200.0
+                ):
+                    rich_grace_used = True
+                    ext_s = min(45.0, max(15.0, 245.0 - elapsed_shop_s))
+                    turn_deadline = time.monotonic() + ext_s
+                    self._think(
+                        "THINK",
+                        f"Rich-gold grace extension (+{ext_s:.0f}s): {cur_g_chk}g left with only {buys} buy(s)",
+                        level="info",
+                        meta={"gold": cur_g_chk, "buys": buys, "ext_s": round(ext_s, 1)},
+                    )
+                else:
+                    self._think("THINK", "Turn time budget reached — moving to CP-SAT & Fight!", level="warn")
+                    break
             obs_board = self._board_observer.observe(
                 last_frame,
                 current_state,
@@ -1053,6 +1267,70 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     if self._tracker is not None
                     else [p.item_id for p in current_state.grid.placed_items]
                 )
+                # Batch-match all uncached shop slots via already-loaded CUDA DINOv2 (~70ms total,
+                # zero ADB taps!) gated on score >= 0.70, top2 margin >= 0.09, and cost sanity.
+                dinov2_shop_hits: dict[int, tuple[str, float]] = {}
+                if self._dinov2_matcher is not None and last_frame is not None:
+                    fh_d, fw_d = int(last_frame.shape[0]), int(last_frame.shape[1])
+                    win_d = max(64, int(170 * fw_d / 1080))
+                    dino_offers = [
+                        o
+                        for o in current_state.shop_offers
+                        if o.slot_index not in tried_slots
+                        and o.slot_index not in slot_tooltips
+                        and o.item_id is None
+                        and o.drag_xy is not None
+                        and o.cost is not None
+                    ]
+                    if dino_offers:
+                        dino_crops = []
+                        valid_dino_offers = []
+                        for o in dino_offers:
+                            sx_d, sy_d = int(o.drag_xy[0]), int(o.drag_xy[1])  # type: ignore[index]
+                            crop_d = last_frame[
+                                max(0, sy_d - win_d // 2) : min(fh_d, sy_d + win_d // 2),
+                                max(0, sx_d - win_d // 2) : min(fw_d, sx_d + win_d // 2),
+                            ]
+                            if crop_d.size > 0:
+                                dino_crops.append(crop_d)
+                                valid_dino_offers.append(o)
+                        if dino_crops:
+                            try:
+                                batch_cands = self._dinov2_matcher.identify_crops(
+                                    dino_crops, hero=self._hero, top_k=2
+                                )
+                                for o_d, cands in zip(valid_dino_offers, batch_cands, strict=True):
+                                    if not cands:
+                                        continue
+                                    if len(cands) < 2:
+                                        continue
+                                    top1 = cands[0]
+                                    margin = top1.score - cands[1].score
+                                    if (
+                                        top1.score < 0.70
+                                        or margin < 0.09
+                                        or top1.item_id not in self._catalog.items
+                                    ):
+                                        continue
+                                    cat_d = self._catalog.get_item(top1.item_id)
+                                    # PM-052b + Opus R8 W4: Require >=0.82 confidence for bags,
+                                    # >=2 candidates for margin, positive catalog cost, and tight
+                                    # price sanity (<=1g delta on non-sale offers).
+                                    if cat_d.is_bag and top1.score < 0.82:
+                                        continue
+                                    if o_d.cost is not None and (
+                                        cat_d.cost <= 0
+                                        or (not o_d.on_sale and abs(cat_d.cost - o_d.cost) > 1)
+                                        or (o_d.on_sale and o_d.cost > cat_d.cost)
+                                    ):
+                                        continue
+                                    dinov2_shop_hits[o_d.slot_index] = (
+                                        top1.item_id,
+                                        float(top1.score),
+                                    )
+                            except (OSError, RuntimeError, ValueError, IndexError, TypeError, AttributeError):
+                                dinov2_shop_hits.clear()
+
                 for o in current_state.shop_offers:
                     if (
                         o.slot_index in tried_slots
@@ -1069,15 +1347,28 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         and gold >= (1 + self._banish_uses) + 3
                     )
                     if not is_affordable and o.cost > gold + 5 and not can_banish_probe:
+                        if (o.slot_index, "too_expensive") not in announced_skips:
+                            announced_skips.add((o.slot_index, "too_expensive"))
+                            self._think(
+                                "SKIP",
+                                f"Ignoring shop slot #{o.slot_index} ({o.cost}g > {gold}g; outside 5g Lock & Banish window)",
+                                level="muted",
+                                meta={"slot": o.slot_index, "cost": o.cost, "gold": gold},
+                            )
                         continue
                     tip: ItemTooltip | None = None
                     if o.item_id is None and last_frame is not None:
                         if o.slot_index in slot_tooltips:
                             tip = slot_tooltips[o.slot_index]
                         else:
-                            # Fast path: try catalog-filtered ShopMatcher (zero ADB taps!) before tooltip OCR.
+                            # Fast path: CUDA DINOv2 batch hit or ShopMatcher (zero ADB taps!) before tooltip OCR.
                             matched_id: str | None = None
-                            if self._shop_matcher is not None and self._shop_matcher.template_count > 0:
+                            matched_conf: float = 0.0
+                            matched_src: str = "sprite_match"
+                            if o.slot_index in dinov2_shop_hits:
+                                matched_id, matched_conf = dinov2_shop_hits[o.slot_index]
+                                matched_src = "dinov2_shop"
+                            elif self._shop_matcher is not None and self._shop_matcher.template_count > 0:
                                 fh_s, fw_s = int(last_frame.shape[0]), int(last_frame.shape[1])
                                 sx_m, sy_m = int(o.drag_xy[0]), int(o.drag_xy[1])
                                 win_m = max(64, int(140 * fw_s / 1080))
@@ -1088,6 +1379,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 m_res = self._shop_matcher.match_slot(crop_m)
                                 if m_res.is_confident and m_res.item_id in self._catalog.items:
                                     matched_id = m_res.item_id
+                                    matched_conf = float(getattr(m_res, "score", 0.0) or 0.0)
                             if matched_id is not None:
                                 cat_m = self._catalog.get_item(matched_id)
                                 tags_m = {t.lower() for t in cat_m.tags}
@@ -1097,11 +1389,18 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     else (
                                         "weapon"
                                         if "weapon" in tags_m
-                                        else ("armor" if "armor" in tags_m else "accessory")
+                                        else (
+                                            "armor"
+                                            if "armor" in tags_m
+                                            else ("food" if "food" in tags_m else "accessory")
+                                        )
                                     )
                                 )
                                 has_craft_m = any(
                                     matched_id in r.ingredients for r in self._catalog.recipes.values()
+                                ) or any(
+                                    matched_id in m_ings
+                                    for m_ings, _ in getattr(self._catalog, "multi_recipes", ())
                                 )
                                 tip = ItemTooltip(
                                     name=cat_m.name,
@@ -1112,6 +1411,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     has_craft=has_craft_m,
                                 )
                                 slot_tooltips[o.slot_index] = tip
+                                self._think(
+                                    "INSPECT",
+                                    f"Observed slot #{o.slot_index} ({o.cost}g, {matched_src} {matched_conf:.2f}) -> "
+                                    f"{tip.name} ({tip.rarity}, {tip.category}, stam={tip.stamina_cost:g}"
+                                    f"{', craft' if tip.has_craft else ''})",
+                                    meta={
+                                        "slot": o.slot_index,
+                                        "cost": o.cost,
+                                        "name": tip.name,
+                                        "rarity": tip.rarity,
+                                        "source": matched_src,
+                                    },
+                                )
                             elif is_affordable:
                                 tip = inspect_shop_offer_tooltip(
                                     self._controller,
@@ -1121,10 +1433,21 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     self._tooltip_cache,
                                     cache_path=self._tooltip_cache_path,
                                     catalog=self._catalog,
+                                    slot_index=o.slot_index,
+                                    cost=o.cost,
+                                    on_event=self._think,
                                 )
                                 slot_tooltips[o.slot_index] = tip
                             else:
                                 # Skip OCR tap on unaffordable uncached slots to preserve round speed.
+                                if (o.slot_index, "unaffordable_uncached") not in announced_skips:
+                                    announced_skips.add((o.slot_index, "unaffordable_uncached"))
+                                    self._think(
+                                        "SKIP",
+                                        f"Skipping OCR tap on unaffordable slot #{o.slot_index} ({o.cost}g vs {gold}g; no sprite match)",
+                                        level="muted",
+                                        meta={"slot": o.slot_index, "cost": o.cost, "gold": gold},
+                                    )
                                 continue
                     elif o.item_id is not None and o.item_id in self._catalog.items:
                         cat_it = self._catalog.get_item(o.item_id)
@@ -1153,10 +1476,48 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         chk_id = self._resolve_catalog_item_id(None, tip.name)
                         t_name = tip.name.strip()
                         t_low = t_name.lower()
+                        # PM-069: If tooltip OCR captures a battle-end banner ("Defeat!",
+                        # "Victory!", "Fight statistics"), we are no longer in SHOP — abort
+                        # immediately before executing any drags or post-shop Fight! taps.
+                        raw_tip_joined = " ".join(tip.raw_texts[:4]).lower()
+                        if t_low in ("defeat!", "defeat", "victory!", "victory", "match over") or any(
+                            kw in raw_tip_joined
+                            for kw in ("defeat!", "victory!", "match over", "fight statistics")
+                        ):
+                            left_shop_mid_turn = True
+                            left_shop_screen = "battle_end"
+                            self._think(
+                                "SCREEN",
+                                f"Detected non-SHOP screen ('{t_name}') during tooltip scan — aborting shop turn immediately",
+                                level="warn",
+                            )
+                            break
                         if t_low in ("", "unknown"):
+                            # PM-057: If a shop tooltip reads empty/unknown mid-pass, check whether
+                            # an Android ANR dialog popped over the Shop and tap "Wait" immediately.
+                            if last_frame is not None and self._settle_delay_s > 0:
+                                pre_anr_n = len(executed_ops)
+                                anr_chk_f = self._controller.screencap()
+                                if anr_chk_f is not None:
+                                    last_frame = self._dismiss_dimmed_modal_if_open(
+                                        anr_chk_f, executed_ops
+                                    )
+                                    if (
+                                        len(executed_ops) > pre_anr_n
+                                        and executed_ops[-1].get("kind") == "dismiss_android_anr"
+                                    ):
+                                        continue
                             drop_unknown_cnt += 1
                             if len(unknown_samples) < 2:
                                 unknown_samples.append(list(tip.raw_texts[:4]))
+                            if (o.slot_index, "drop_unknown") not in announced_skips:
+                                announced_skips.add((o.slot_index, "drop_unknown"))
+                                self._think(
+                                    "SKIP",
+                                    f"Dropped slot #{o.slot_index} ({o.cost}g): tooltip name unknown (raw={list(tip.raw_texts[:3])})",
+                                    level="warn",
+                                    meta={"slot": o.slot_index, "cost": o.cost},
+                                )
                             continue
                         _ui_noise = (
                             "inventory",
@@ -1285,8 +1646,69 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     "clipper",
                                 )
                             )
+                            and not any(
+                                re.search(rf"\b{re.escape(k)}\b", t_name)
+                                for k in (
+                                    "wand",
+                                    "staff",
+                                    "tome",
+                                    "scroll",
+                                    "crystal",
+                                    "hive",
+                                    "honey",
+                                    "wasp",
+                                    "vine",
+                                    "flower",
+                                    "arrow",
+                                    "quiver",
+                                    "bracer",
+                                    "pickaxe",
+                                    "tongs",
+                                    "anvil",
+                                    "candle",
+                                    "spoon",
+                                    "flour",
+                                    "butter",
+                                    "cheese",
+                                    "soup",
+                                    "steak",
+                                    "spice",
+                                    "gear",
+                                    "spring",
+                                    "bolts",
+                                    "wrench",
+                                    "drill",
+                                    "mushroom",
+                                    "spore",
+                                    "toadstool",
+                                    "slug",
+                                    "familiar",
+                                    "croaker",
+                                    "dragon",
+                                    "talisman",
+                                    "laurel",
+                                    "purse",
+                                    "scarab",
+                                    "beetle",
+                                    "turban",
+                                    "shamshir",
+                                    "scimitar",
+                                    "sphere",
+                                    "lamp",
+                                    "focus",
+                                    "shard",
+                                )
+                            )
                         ):
                             drop_unlisted_cnt += 1
+                            if (o.slot_index, "drop_unlisted") not in announced_skips:
+                                announced_skips.add((o.slot_index, "drop_unlisted"))
+                                self._think(
+                                    "SKIP",
+                                    f"Dropped slot #{o.slot_index} ({o.cost}g): '{t_name}' not in catalog/allowlist",
+                                    level="muted",
+                                    meta={"slot": o.slot_index, "name": t_name, "cost": o.cost},
+                                )
                             continue
                     chk_lbl = (tip.name if tip is not None else None) or o.item_id or ""
                     chk_res = self._resolve_catalog_item_id(o.item_id, chk_lbl)
@@ -1307,6 +1729,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             )
                             if _cnt_chk >= max_cap:
                                 drop_capped_cnt += 1
+                                if (o.slot_index, "drop_capped") not in announced_skips:
+                                    announced_skips.add((o.slot_index, "drop_capped"))
+                                    self._think(
+                                        "SKIP",
+                                        f"Capped slot #{o.slot_index}: {chk_lbl or chk_res} ({o.cost}g) — already at {_cnt_chk}/{max_cap}",
+                                        level="muted",
+                                        meta={"slot": o.slot_index, "name": chk_lbl or chk_res, "cost": o.cost},
+                                    )
                                 continue
 
                     hero_prof = get_hero_profile(self._hero)
@@ -1349,6 +1779,14 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 min_h=bag_min_h,
                             )
                         ):
+                            if (o.slot_index, "bag_full") not in announced_skips:
+                                announced_skips.add((o.slot_index, "bag_full"))
+                                self._think(
+                                    "SKIP",
+                                    f"Skipping bag slot #{o.slot_index}: {chk_lbl} ({o.cost}g) — {unlocked_cnt} cells unlocked / {len(empty_cells)} empty / no {bag_min_w}x{bag_min_h} locked pocket",
+                                    level="muted",
+                                    meta={"slot": o.slot_index, "name": chk_lbl, "cost": o.cost},
+                                )
                             continue
 
                     eff_weapons = weapons_bought
@@ -1410,6 +1848,19 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         if nd_reason is not None:
                             sc = nd_delta if nd_delta < 0 else sc + nd_delta
                             reason = f"{reason}, {nd_reason}"
+                    if self._active_macro_directive is not None:
+                        m_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                        m_bonus, m_reason = priority_score_bonus(
+                            item_id=chk_res,
+                            item_text=m_lbl,
+                            directive=self._active_macro_directive,
+                            catalog=self._catalog,
+                            base_score=sc,
+                            base_reason=reason,
+                        )
+                        if m_bonus > 0.0 and m_reason is not None:
+                            sc += m_bonus
+                            reason = f"{reason}, {m_reason}"
                     if (
                         self._tracker is not None
                         and sc > -15.0
@@ -1451,8 +1902,8 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     )
                     planned_scored_offers.append(scored_entry)
                     offer_meta_by_slot[int(o.slot_index)] = (o, tip, offer_lbl, offer_rar)
+                    _offer_lbl = offer_lbl or f"slot#{o.slot_index}"
                     if is_affordable:
-                        _offer_lbl = offer_lbl or f"slot#{o.slot_index}"
                         if self._shop_planner.qualifies_for_buy(obs_board, scored_entry):
                             self._think(
                                 "OFFER",
@@ -1466,7 +1917,17 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 level="muted",
                                 meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
                             )
+                    elif (o.slot_index, "unaffordable_scored") not in announced_skips:
+                        announced_skips.add((o.slot_index, "unaffordable_scored"))
+                        self._think(
+                            "OFFER" if sc >= 18.0 else "SKIP",
+                            f"Unaffordable ({o.cost}g > {gold}g) {sc:+.1f} · {reason} (evaluating Lock/Banish)",
+                            level="info" if sc >= 18.0 else "muted",
+                            meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
+                        )
 
+                if left_shop_mid_turn:
+                    break
                 total_silent_drops = drop_unknown_cnt + drop_unlisted_cnt + drop_capped_cnt
                 if self._settle_delay_s > 0 and total_silent_drops >= 2 and not planned_scored_offers:
                     sample_note = f" sample={unknown_samples}" if unknown_samples else ""
@@ -1702,6 +2163,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             elif (
                                 last_frame is not None
                                 and self._settle_delay_s > 0
+                                and not board_carve_exhausted
+                                and not (
+                                    gold >= 15
+                                    and rerolls == 0
+                                    and (turn_deadline - time.monotonic()) < 45.0
+                                )
                                 and (
                                     len(empty_cells) <= 2
                                     or (
@@ -1717,12 +2184,16 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 for carve_i in range(max_carves):
                                     if (sells - storage_sells) >= sell_weak_cap or time.monotonic() >= item_dl - 10.0:
                                         break
+                                    scanned_before_carve = len(scanned_board_cells)
                                     sold_vis, last_frame = self._sell_untracked_weak_board_cell(
                                         last_frame,
                                         cal,
                                         occupied,
                                         round_num=round_num,
                                         offer_rarity=offer_rarity,
+                                        offer_category=(
+                                            tip.category if tip is not None else ""
+                                        ),
                                         executed_ops=executed_ops,
                                         reason_label=f"make_room_for:{resolved_id}",
                                         preferred_cell=(
@@ -1735,8 +2206,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                         empty_cells=empty_cells,
                                         already_scanned=scanned_board_cells,
                                         max_inspect=(4 if (turn_deadline - time.monotonic()) < 18.0 else 5),
+                                        deadline_ts=item_dl - 10.0,
                                     )
                                     if not sold_vis:
+                                        if len(scanned_board_cells) > scanned_before_carve:
+                                            board_carve_exhausted = True
                                         break
                                     sells += 1
                                     sold_room = True
@@ -1872,9 +2346,97 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                                 fit_targets = [(rp_xy, rp_deg)]
                                                 fit_target_cells = []
 
+                    # Upgrade swap: still no pocket, so audit the board. If removing one weak item
+                    # for this offer raises board EV enough and the offer fits the freed cells,
+                    # move that item to Storage (craft partner / worth placing back) or sell it.
+                    if (
+                        self._settle_delay_s > 0
+                        and not is_bag_offer
+                        and place_item is not None
+                        and resolved_id in self._catalog.items
+                        and fit_targets is not None
+                        and not fit_targets
+                        and self._tracker is not None
+                        and last_frame is not None
+                    ):
+                        # Called right away inside this iteration; defaults pin this offer's values.
+                        def _fits_after_removal(
+                            hyp_empty: list[Coord],
+                            hyp_occ: set[Coord],
+                            hyp_placed: list[Any],
+                            _mask: list[list[bool]] = current_state.grid.unlocked_mask,
+                            _item: Any = place_item,
+                            _partners: set[Coord] | None = p_cells or None,
+                            _bonuses: Any = current_state.grid.bag_bonuses,
+                        ) -> bool:
+                            return bool(
+                                self._find_fitting_target_plans_for_item(
+                                    cal,
+                                    _mask,
+                                    hyp_empty,
+                                    _item,
+                                    partner_cells=_partners,
+                                    placed_items=hyp_placed,
+                                    occupied_cells=hyp_occ,
+                                    bag_bonuses=_bonuses,
+                                )
+                            )
+
+                        swapped, last_frame, gold = self._try_upgrade_swap(
+                            last_frame=last_frame,
+                            cal=cal,
+                            current_state=current_state,
+                            offer_id=resolved_id,
+                            offer_label=label,
+                            offer_cost=int(go.cost or 1),
+                            offer_score=_sc,
+                            gold=gold,
+                            round_num=round_num,
+                            occupied=set(occupied),
+                            empty_cells=list(empty_cells),
+                            fits_after_removal=_fits_after_removal,
+                            executed_ops=executed_ops,
+                            deadline_ts=turn_deadline,
+                        )
+                        if swapped:
+                            current_state = self._tracker.to_game_state(
+                                screen=current_state.screen,
+                                shop_offers=current_state.shop_offers,
+                            )
+                            current_state.gold = gold
+                            weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
+                            occupied = _verified_occupied_cells(
+                                self._recognizer.detect_occupied_cells(
+                                    last_frame, current_state.grid.unlocked_mask
+                                ),
+                                current_state.grid.placed_items,
+                                self._catalog,
+                                current_state.grid.unlocked_mask,
+                            )
+                            empty_cells = _find_empty_unlocked_cells(
+                                current_state.grid.unlocked_mask, occupied
+                            )
+                            fit_plans = self._find_fitting_target_plans_for_item(
+                                cal,
+                                current_state.grid.unlocked_mask,
+                                empty_cells,
+                                place_item,
+                                partner_cells=p_cells or None,
+                                placed_items=current_state.grid.placed_items,
+                                occupied_cells=occupied,
+                                bag_bonuses=current_state.grid.bag_bonuses,
+                            )
+                            fit_targets = [(xy, rot) for xy, rot, _ in fit_plans]
+                            fit_target_cells = [cells for _, _, cells in fit_plans]
+
                     landed_origin: Coord | None = None
                     if is_bag_offer:
                         bm_w, bm_h = _bag_min_dims(label, cat_item)
+                        self._think(
+                            "THINK",
+                            f"Buying bag {label} ({go.cost}g, score {_sc:+.1f}) -> searching for {bm_w}x{bm_h} locked pocket",
+                            meta={"slot": go.slot_index, "name": label, "cost": go.cost, "score": round(_sc, 2)},
+                        )
                         ok, after_frame = self._try_place_bag(
                             sx,
                             sy,
@@ -1882,12 +2444,22 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             current_state.grid.unlocked_mask,
                             bag_dy_off,
                             before_gold=gold,
+                            bag_cost=go.cost,
                             min_w=bm_w,
                             min_h=bm_h,
                             max_attempts=4,
-                            deadline_ts=turn_deadline,
+                            deadline_ts=min(
+                                turn_deadline + 6.0 * lat_scale,
+                                max(turn_deadline, time.monotonic() + 12.0),
+                            ),
+                            before_frame=last_frame,
                         )
                     elif fit_targets is not None and not fit_targets:
+                        self._think(
+                            "THINK",
+                            f"No direct board pocket for {label} ({go.cost}g, score {_sc:+.1f}) — checking Storage rescue threshold",
+                            meta={"slot": go.slot_index, "name": label, "cost": go.cost, "score": round(_sc, 2)},
+                        )
                         # High-priority carry weapon (e.g. Bloodletter, Fanged Axe, Jagged Blade, Tournament Lance):
                         # buy into Storage when Storage isn't crowded (<3 blobs) so end-of-turn CP-SAT repacking
                         # or next-turn bag expansion seats it instead of losing it on reroll!
@@ -1942,6 +2514,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             and (len(empty_cells) >= 2 or gold >= 12 or is_core_shield)
                         ):
                             st_x, st_y = _storage_center(cal, 0)
+                            self._think(
+                                "PLACE",
+                                f"Dragging high-priority {label} ({go.cost}g) directly into Storage @({st_x},{st_y}) for later repack",
+                                meta={"name": label, "cost": go.cost},
+                            )
                             self._controller.drag(sx, sy, st_x, st_y, duration_ms=260)
                             time.sleep(0.30)
                             st_frame = self._controller.screencap()
@@ -1968,10 +2545,26 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                     level="info",
                                 )
                             else:
+                                self._think(
+                                    "PLACE",
+                                    f"Storage drag of {label} did not deduct gold — skipping slot #{go.slot_index}",
+                                    level="warn",
+                                )
                                 ok, after_frame = False, None
                         else:
+                            self._think(
+                                "SKIP",
+                                f"Cannot seat {label} ({go.cost}g, score {_sc:+.1f}): no board pocket & Storage bypass not eligible (storage={cur_st_blobs}, empty={len(empty_cells)})",
+                                level="muted",
+                                meta={"slot": go.slot_index, "name": label, "cost": go.cost},
+                            )
                             ok, after_frame = False, None
                     elif empty_cells:
+                        self._think(
+                            "THINK",
+                            f"Buying {label} ({go.cost}g, score {_sc:+.1f}) -> {len(fit_targets) if fit_targets is not None else len(empty_cells)} target pocket(s) ready",
+                            meta={"slot": go.slot_index, "name": label, "cost": go.cost, "score": round(_sc, 2)},
+                        )
                         pre_place_st_cnt = (
                             len(_find_storage_item_blobs(last_frame, cal))
                             if self._settle_delay_s > 0 and last_frame is not None
@@ -1992,6 +2585,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             before_gold=gold,
                             target_cells_list=fit_target_cells or None,
                             placed_items=current_state.grid.placed_items,
+                            item_label=label,
                         )
                         # Immediate displacement recovery (Nick rule #15/#16): whether ok is True or False,
                         # if placing the bought item knocked existing board items out into Storage (or displaced
@@ -2158,6 +2752,56 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             )
                         elif new_mask is not None:
                             current_state.grid.unlocked_mask = new_mask
+                        # PM-061: When a bag unlocks fresh cells while a Relic/Unique/Epic+ item
+                        # sits in Storage, immediately rescue it before cheap common shop items
+                        # steal the new pocket.
+                        if (
+                            is_bag_offer
+                            and self._settle_delay_s > 0
+                            and last_frame is not None
+                            and time.monotonic() < turn_deadline - 6.0 * lat_scale
+                        ):
+                            st_check_ids = list(current_state.grid.storage_items or ())
+                            if not st_check_ids and self._tracker is not None:
+                                st_check_ids = list(
+                                    getattr(self._tracker, "storage_items", ()) or ()
+                                )
+                            has_high_st = any(
+                                (
+                                    (c_st := self._catalog.items.get(sid)) is not None
+                                    and (
+                                        str(c_st.rarity).lower()
+                                        in ("relic", "unique", "special", "mythic", "legendary", "epic")
+                                        or bool(
+                                            {str(t).lower() for t in getattr(c_st, "tags", ())}
+                                            & {"relic", "unique"}
+                                        )
+                                    )
+                                )
+                                for sid in st_check_ids
+                            )
+                            if has_high_st:
+                                self._think(
+                                    "RESCUE",
+                                    "Fresh bag unlocked with Relic/Unique/Epic+ in Storage — rescuing priority item now",
+                                )
+                                bag_st_dl = min(
+                                    turn_deadline - 4.0 * lat_scale,
+                                    time.monotonic() + 8.0 * lat_scale,
+                                )
+                                last_frame, current_state = self._rescue_storage_sweep(
+                                    last_frame,
+                                    current_state,
+                                    cal,
+                                    dy_off,
+                                    executed_ops,
+                                    max_items=2,
+                                    skip_bags=True,
+                                    deadline_ts=bag_st_dl,
+                                )
+                                last_frame = self._close_storage_drawer_if_open(
+                                    last_frame, cal, executed_ops
+                                )
                         did_shop_op = True
                         break
 
@@ -2198,10 +2842,12 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
 
                 # 2. Strategic rarity-pool thinning via ShopPlanner (banish Mythic > Legendary > Epic > Rare
                 # BEFORE rerolling so subsequent rerolls hit a tighter high-rarity pool).
+                # PM-027: Don't let slow Banish (~25-31s) starve Reroll #1 when gold >= 4.
+                banish_margin_s = 40.0 if (rerolls == 0 and gold >= 4) else 15.0
                 can_banish_now = (
                     initial_frame is not None
                     and bool(post_buy_offers)
-                    and (self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - 6.0)
+                    and (self._settle_delay_s <= 0 or time.monotonic() < turn_deadline - banish_margin_s)
                 )
                 if can_banish_now:
                     did_banish = False
@@ -2250,7 +2896,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                             current_state.gold = max(0, current_state.gold - b_cost)
                         frame_b = self._controller.screencap()
                         last_frame = frame_b
-                        refreshed_b = _recognize_game_state(self._recognizer, frame_b)
+                        refreshed_b = _fast_refresh(frame_b)
                         if refreshed_b.screen == ScreenState.SHOP and refreshed_b.shop_offers:
                             if self._tracker is not None:
                                 current_state, weapons_bought = self._reconcile_tracker_state(
@@ -2260,6 +2906,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                                 current_state = refreshed_b
                             tried_slots.discard(b_offer.slot_index)
                             slot_tooltips.pop(b_offer.slot_index, None)
+                            announced_skips = {k for k in announced_skips if k[0] != b_offer.slot_index}
                         continue
 
                 if self._settle_delay_s > 0 and not current_state.shop_offers:
@@ -2270,7 +2917,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     )
                     last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
                     if last_frame is not None:
-                        refreshed_m = _recognize_game_state(self._recognizer, last_frame)
+                        refreshed_m = _fast_refresh(last_frame)
                         if refreshed_m.screen == ScreenState.SHOP and refreshed_m.shop_offers:
                             if self._tracker is not None:
                                 current_state, weapons_bought = self._reconcile_tracker_state(
@@ -2285,6 +2932,15 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     break
 
                 max_rr = self._shop_planner.default_max_rerolls(step_obs)
+                if self._settle_delay_s > 0:
+                    if _has_placement_room(cal, current_state.grid.unlocked_mask, empty_cells):
+                        max_rr = max(max_rr, SHOP_LIVE_MAX_REROLLS)
+                    elif rerolls >= max_rr:
+                        self._think(
+                            "REROLL",
+                            "No extra rerolls: no empty bag cell and no floor pocket for a new bag",
+                            level="muted",
+                        )
                 reroll_plan = self._shop_planner.plan_step(
                     step_obs,
                     (),
@@ -2303,6 +2959,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     if gold < rr_cost:
                         break
                     gold_before_reroll = gold
+                    pre_rr_frame = last_frame
+                    pre_rr_sig = tuple(
+                        (o.slot_index, o.cost, o.item_id) for o in current_state.shop_offers
+                    )
                     self._gestures.click(*btn)
                     executed_ops.append({"kind": "reroll", "cost": rr_cost, "gold_before": gold_before_reroll})
                     rerolls += 1
@@ -2314,27 +2974,94 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     tried_slots.clear()
                     bought_slots.clear()
                     slot_tooltips.clear()
+                    announced_skips.clear()
                     if self._tracker is not None:
                         self._tracker.gold = max(0, self._tracker.gold - rr_cost)
                     if current_state.gold is not None:
                         current_state.gold = max(0, current_state.gold - rr_cost)
                 else:
+                    self._think(
+                        "THINK",
+                        f"Ending shop phase: {reroll_plan.reason} (gold={gold}g, rerolls={rerolls}/{max_rr})",
+                        meta={"gold": gold, "rerolls": rerolls, "max_rerolls": max_rr},
+                    )
                     break
 
             if executed_ops and executed_ops[-1]["kind"] == "reroll":
                 rr_gold_before = executed_ops[-1].get("gold_before")
                 if self._settle_delay_s > 0:
-                    # Wait for SwiftShader reroll drop-in animation (~1.0s) so fresh shop offers settle.
-                    time.sleep(max(self._settle_delay_s, 1.0))
+                    # PM-067: Scale post-reroll settle with SwiftShader latency (1.2*lat_scale,
+                    # capped at 2.2s) so slow renders never capture the stale pre-reroll shop.
+                    rr_wait_s = min(2.2, max(self._settle_delay_s, 1.2 * lat_scale))
+                    time.sleep(rr_wait_s)
                 frame = self._controller.screencap()
                 last_frame = frame
-                refreshed = _recognize_game_state(self._recognizer, frame)
-                if self._settle_delay_s > 0 and len(refreshed.shop_offers) < 2:
-                    time.sleep(0.8)
+                refreshed = _fast_refresh(frame)
+
+                def _calc_shop_roi_diff(cur_f: Any, prev_f: Any) -> float:
+                    if (
+                        prev_f is None
+                        or cur_f is None
+                        or not hasattr(prev_f, "shape")
+                        or not hasattr(cur_f, "shape")
+                        or prev_f.shape != cur_f.shape
+                        or len(cur_f.shape) < 2
+                    ):
+                        return 0.0
+                    import numpy as np
+
+                    fh_rr = cur_f.shape[0]
+                    y0_rr, y1_rr = int(fh_rr * 0.14), int(fh_rr * 0.46)
+                    return float(
+                        np.abs(
+                            cur_f[y0_rr:y1_rr, :].astype(np.float32)
+                            - prev_f[y0_rr:y1_rr, :].astype(np.float32)
+                        ).mean()
+                    )
+
+                ref_actionable = sum(
+                    1
+                    for o in refreshed.shop_offers
+                    if o.cost is not None and o.drag_xy is not None
+                )
+                init_roi_diff = _calc_shop_roi_diff(frame, pre_rr_frame)
+                gold_unchanged = (
+                    isinstance(rr_gold_before, int)
+                    and rr_gold_before >= 1
+                    and refreshed.gold is not None
+                    and refreshed.gold >= rr_gold_before
+                )
+                needs_rr_settle_retry = self._settle_delay_s > 0 and (
+                    ref_actionable < 2
+                    or (
+                        type(self._controller).__name__ != "DryRunController"
+                        and pre_rr_frame is not None
+                        and (gold_unchanged or init_roi_diff < 5.0)
+                    )
+                )
+                if needs_rr_settle_retry:
+                    time.sleep(1.0)
                     retry_rr = self._controller.screencap()
                     if retry_rr is not None:
-                        retry_ref = _recognize_game_state(self._recognizer, retry_rr)
-                        if retry_ref.screen == ScreenState.SHOP and len(retry_ref.shop_offers) >= len(refreshed.shop_offers):
+                        retry_ref = _fast_refresh(retry_rr)
+                        retry_actionable = sum(
+                            1
+                            for o in retry_ref.shop_offers
+                            if o.cost is not None and o.drag_xy is not None
+                        )
+                        retry_roi_diff = _calc_shop_roi_diff(retry_rr, pre_rr_frame)
+                        retry_gold_dropped = (
+                            isinstance(rr_gold_before, int)
+                            and retry_ref.gold is not None
+                            and retry_ref.gold < rr_gold_before
+                        )
+                        if retry_ref.screen == ScreenState.SHOP and (
+                            retry_actionable > ref_actionable
+                            or (
+                                retry_actionable >= ref_actionable
+                                and (retry_gold_dropped or retry_roi_diff > init_roi_diff)
+                            )
+                        ):
                             frame = retry_rr
                             last_frame = retry_rr
                             refreshed = retry_ref
@@ -2345,18 +3072,76 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     and refreshed.gold is not None
                     and refreshed.gold >= rr_gold_before
                 ):
-                    # Reroll tap did not deduct gold — a Relic/Boon modal or dimmed overlay is open.
-                    stuck_rerolls += 1
-                    last_frame, current_state, weapons_bought = self._handle_preturn_relic_or_boon(
-                        last_frame, current_state, cal, weapons_bought, executed_ops, _recognize_game_state
+                    # PM-017: Distinguish 0g free rerolls (shop visibly refreshed) from blocked overlays.
+                    post_rr_sig = tuple(
+                        (o.slot_index, o.cost, o.item_id) for o in refreshed.shop_offers
                     )
-                    last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
-                    if last_frame is not None:
-                        refreshed = _recognize_game_state(self._recognizer, last_frame)
-                    if stuck_rerolls >= 2 and (
-                        refreshed.gold is None or refreshed.gold >= rr_gold_before
-                    ):
-                        break
+                    shop_roi_diff = _calc_shop_roi_diff(frame, pre_rr_frame)
+                    # Opus R5 C2, PM-052a & Opus R8 W3: Require offer-signature change as a
+                    # necessary condition (never let standalone shop_roi_diff>=6.0 mistake a
+                    # non-dimmed modal/tooltip for a free reroll!), plus roi_diff >= 3.0 on live runs.
+                    free_reroll_refreshed = (
+                        frame is not None
+                        and not _is_dimmed_modal_open(frame)
+                        and refreshed.screen == ScreenState.SHOP
+                        and len(refreshed.shop_offers) >= 2
+                        and bool(post_rr_sig)
+                        and post_rr_sig != pre_rr_sig
+                        and (
+                            shop_roi_diff >= 3.0
+                            or pre_rr_frame is None
+                            or type(self._controller).__name__ == "DryRunController"
+                        )
+                    )
+                    if free_reroll_refreshed:
+                        if (
+                            self._settle_delay_s > 0
+                            and type(self._controller).__name__ != "DryRunController"
+                            and hasattr(self._recognizer, "parse_hud_int")
+                        ):
+                            time.sleep(0.6)
+                            settled_rr = self._controller.screencap()
+                            if settled_rr is not None:
+                                settled_g = self._recognizer.parse_hud_int(settled_rr, "gold")
+                                if settled_g is not None and settled_g < rr_gold_before:
+                                    frame = settled_rr
+                                    last_frame = settled_rr
+                                    refreshed = _fast_refresh(settled_rr)
+                        # Opus R8 W3: If settled gold stayed equal to rr_gold_before, refund the
+                        # optimistically debited rr_cost so tracker/state gold doesn't under-read.
+                        if (
+                            refreshed.gold is not None
+                            and refreshed.gold == rr_gold_before
+                            and rr_cost > 0
+                        ):
+                            if self._tracker is not None:
+                                self._tracker.gold = rr_gold_before
+                            current_state.gold = rr_gold_before
+                        stuck_rerolls = 0
+                        self._think(
+                            "REROLL",
+                            f"Free reroll confirmed ({max(0, rr_gold_before - (refreshed.gold or rr_gold_before))}g spent, {refreshed.gold}g left, roi_diff={shop_roi_diff:.1f})",
+                            level="ok",
+                            meta={"gold": refreshed.gold, "roi_diff": round(shop_roi_diff, 1)},
+                        )
+                    else:
+                        # Reroll tap did not deduct gold — a Relic/Boon modal or dimmed overlay is open.
+                        stuck_rerolls += 1
+                        self._think(
+                            "ALERT",
+                            f"Reroll didn't deduct gold ({rr_gold_before}g -> {refreshed.gold}g, streak={stuck_rerolls}) — checking for Relic/Boon or dimmed modal",
+                            level="warn",
+                        )
+                        last_frame, current_state, weapons_bought = self._handle_preturn_relic_or_boon(
+                            last_frame, current_state, cal, weapons_bought, executed_ops, _recognize_game_state
+                        )
+                        last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
+                        if last_frame is not None:
+                            refreshed = _fast_refresh(last_frame)
+                        if stuck_rerolls >= 2 and (
+                            refreshed.gold is None or refreshed.gold >= rr_gold_before
+                        ):
+                            break
                 else:
                     stuck_rerolls = 0
                 if refreshed.screen == ScreenState.SHOP and refreshed.shop_offers:
@@ -2371,10 +3156,62 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     tried_slots.clear()
                     bought_slots.clear()
                     slot_tooltips.clear()
+                    announced_skips.clear()
                 elif self._settle_delay_s > 0 and refreshed.screen != ScreenState.SHOP:
-                    # Screen left SHOP (e.g. Android ANR modal or app crash); exit shop loop
-                    # immediately so runner.py can dismiss the modal or recover cleanly.
+                    # PM-060: Before exiting the shop loop on UNKNOWN (e.g. failed Banish dimmed
+                    # modal or mid-shop Android ANR dialog), try dismissing once & re-parsing so
+                    # rich 40g+ turns don't exit prematurely straight into Fight!.
+                    if last_frame is not None:
+                        pre_d_ops = len(executed_ops)
+                        last_frame = self._dismiss_dimmed_modal_if_open(last_frame, executed_ops)
+                        if len(executed_ops) > pre_d_ops and last_frame is not None:
+                            recovered = _fast_refresh(last_frame)
+                            if recovered.screen == ScreenState.SHOP and recovered.shop_offers:
+                                refreshed = recovered
+                                frame = last_frame
+                                if self._tracker is not None:
+                                    current_state, weapons_bought = self._reconcile_tracker_state(
+                                        refreshed, frame
+                                    )
+                                else:
+                                    if (
+                                        not refreshed.grid.storage_items
+                                        and current_state.grid.storage_items
+                                    ):
+                                        refreshed.grid.storage_items.extend(
+                                            current_state.grid.storage_items
+                                        )
+                                    current_state = refreshed
+                                tried_slots.clear()
+                                bought_slots.clear()
+                                slot_tooltips.clear()
+                                announced_skips.clear()
+                                continue
+                    self._think(
+                        "SCREEN",
+                        f"Left SHOP mid-turn -> {refreshed.screen.value}; exiting shop loop",
+                        level="warn",
+                    )
+                    # PM-069: Screen left SHOP (e.g. Defeat!/Victory!, Android ANR, or crash);
+                    # set left_shop_mid_turn so CP-SAT, Storage rescue, and Fight! are bypassed.
+                    left_shop_mid_turn = True
+                    left_shop_screen = refreshed.screen.value
                     break
+
+        if left_shop_mid_turn:
+            summary = {
+                "screen": left_shop_screen or current_state.screen.value,
+                "round_num": current_state.round_num,
+                "gold": current_state.gold,
+                "buys": buys,
+                "sells": sells,
+                "rerolls": rerolls,
+                "weapons_tracked": weapons_bought,
+                "left_shop_mid_turn": True,
+                "ops_count": len(executed_ops),
+            }
+            self.last_turn_summary = summary
+            return summary
 
         # Mask out unrecognized occupied cells so CP-SAT never collides with unknown items.
         solve_grid = current_state.grid
@@ -2443,6 +3280,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 solve_ms=0.0,
             )
             moves: list[MoveOp] = []
+            self._think(
+                "CPSAT",
+                f"Bypassed live CP-SAT (visual sync not locked: board={int(self._last_visual_sync.get('board_count', 0))}, unknown_occ={len(unknown_occ)}, stars={before_star_hits}, crafts={len(live_crafts)})",
+                level="muted",
+            )
         else:
             solver_stam_pen: float | None = (
                 ENOCH_STAMINA_OVERDRAFT_PENALTY
@@ -2468,8 +3310,10 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 max_storage_slots=max(1, len(cal.storage_slots)),
             )
 
+        before_craft_count = before_stats.craft_pair_count
         # Allow visually-guarded live CP-SAT repacking (max 3 non-cyclic moves) when CUDA visual
-        # sync is locked and CP-SAT finds ready craft adjacency or +2 star gain.
+        # sync is locked and CP-SAT finds strictly more ready craft pairs or +2 star gain
+        # without losing crafts (PM-015).
         should_repack = (
             (self._settle_delay_s <= 0 or visual_cpsat_ready)
             and (
@@ -2478,8 +3322,11 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     initial_frame is not None
                     and len(unknown_occ) <= 2
                     and (
-                        bool(solution.craft_pairs)
-                        or solution.active_star_hits >= before_star_hits + 2
+                        len(solution.craft_pairs) > before_craft_count
+                        or (
+                            len(solution.craft_pairs) >= before_craft_count
+                            and solution.active_star_hits >= before_star_hits + 2
+                        )
                     )
                 )
             )
@@ -2501,7 +3348,7 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 self._think(
                     "CPSAT",
                     f"Live CP-SAT ({solution.status}): stars {before_star_hits}->{solution.active_star_hits}, "
-                    f"crafts={len(solution.craft_pairs)}, executing {len(live_moves)} guarded moves",
+                    f"crafts={before_craft_count}->{len(solution.craft_pairs)}, executing {len(live_moves)} guarded moves",
                 )
             applied_any = False
             aborted_repack = False
@@ -2577,7 +3424,24 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                     src_has_item = bool(src_fp & live_occ_before)
                     dst_collides = bool((dst_fp - src_fp) & live_occ_before)
                     if not dst_all_unlocked or not src_has_item or dst_collides:
+                        skip_why = (
+                            "dst_locked"
+                            if not dst_all_unlocked
+                            else ("src_empty" if not src_has_item else "dst_occupied")
+                        )
+                        self._think(
+                            "CPSAT",
+                            f"Skipped CP-SAT move {op.item_id} ({op.src_cell.row},{op.src_cell.col})->({op.dst_cell.row},{op.dst_cell.col}): {skip_why}",
+                            level="muted",
+                        )
                         continue
+                self._think(
+                    "CPSAT",
+                    f"Executing CP-SAT {op.kind}: {op.item_id}"
+                    + (f" ({op.src_cell.row},{op.src_cell.col})" if op.src_cell is not None else "")
+                    + (f"->({op.dst_cell.row},{op.dst_cell.col})" if op.dst_cell is not None else "")
+                    + (f" rot+{op.rotation_steps * 90}°" if op.rotation_steps % 4 else ""),
+                )
                 self._execute_move_op(op, cal, src_rotation=src_rot)
                 executed_ops.append({"kind": op.kind, "item_id": op.item_id})
                 applied_any = True
@@ -2599,10 +3463,21 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                         dst_landed = (not dst_fp) or bool(post_occ_set & dst_fp)
                         # Guard: abort repacking immediately if move missed target or knocked out any bystander.
                         if post_occ < pre_occ or len(unintended_displaced) >= 1 or not dst_landed:
+                            self._think(
+                                "CPSAT",
+                                f"Aborted CP-SAT repack after {op.item_id}: occ {pre_occ}->{post_occ}, displaced={len(unintended_displaced)}, landed={dst_landed}",
+                                level="warn",
+                            )
                             aborted_repack = True
                             break
             if self._tracker is not None and applied_any and not aborted_repack:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
+        elif self._settle_delay_s > 0 and visual_cpsat_ready:
+            self._think(
+                "CPSAT",
+                f"CP-SAT kept current board ({solution.status}: stars {before_star_hits}->{solution.active_star_hits}, crafts={len(solution.craft_pairs)}, unknown_occ={len(unknown_occ)})",
+                level="muted",
+            )
 
         # Final storage sweep before Fight! — on live runs, ONLY run when Storage actually contains blobs!
         pre_final_blobs = (
@@ -2619,25 +3494,35 @@ class BackpackShopTurnAction(BagOpsMixin, StorageOpsMixin, ShopOpsMixin, CustomA
                 last_frame, current_state, cal, dy_off, executed_ops, deadline_ts=post_rescue_dl
             )
 
-        # Post-shop Storage overflow cleanup: if 4+ non-bag items remain stranded in Storage
-        # after final rescue, sell up to 2 verified clutter items so Storage never overflows.
-        if (
-            self._settle_delay_s > 0
-            and last_frame is not None
-            and sum(
+        # Post-shop Storage overflow cleanup (PM-031): scale max_sells & time budget dynamically
+        # when 4+ non-bag items remain stranded after final rescue so Storage drains faster than
+        # generator heroes spawn clutter (converting excess spawns into free gold!).
+        post_nonbag_cnt = (
+            sum(
                 1
                 for b in _find_storage_item_blobs(last_frame, cal)
                 if not b["is_likely_bag"]
             )
-            >= 4
-        ):
+            if self._settle_delay_s > 0 and last_frame is not None
+            else 0
+        )
+        if post_nonbag_cnt >= 4:
+            if post_nonbag_cnt >= 8:
+                post_max_sells = 6
+                post_sell_budget_s = min(55.0, max(35.0, 18.0 * lat_scale))
+            elif post_nonbag_cnt >= 5:
+                post_max_sells = 4
+                post_sell_budget_s = min(32.0, max(20.0, 12.0 * lat_scale))
+            else:
+                post_max_sells = 2
+                post_sell_budget_s = 8.0 * lat_scale
             last_frame, current_state, post_storage_sells = self._sell_storage_sweep(
                 last_frame,
                 current_state,
                 cal,
                 executed_ops,
-                max_sells=2,
-                deadline_ts=time.monotonic() + 8.0 * lat_scale,
+                max_sells=post_max_sells,
+                deadline_ts=time.monotonic() + post_sell_budget_s,
             )
             sells += post_storage_sells
 

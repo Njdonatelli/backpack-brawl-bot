@@ -497,7 +497,7 @@ def collect_home_rewards(
     home_frame: np.ndarray,
     *,
     settle_delay_s: float = 0.65,
-    max_sweep_s: float = 75.0,
+    max_sweep_s: float = 60.0,
     max_taps_per_page: int = 10,
     pages: tuple[HomeRewardPage, ...] = HOME_REWARD_PAGES,
     only_badged: bool = True,

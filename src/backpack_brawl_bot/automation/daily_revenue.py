@@ -28,6 +28,7 @@ from backpack_brawl_bot.automation.revenue_ledger import (
     DailyRevenueState,
     parse_active_quests,
     parse_cooldown_seconds,
+    parse_daily_reset_remaining_seconds,
     parse_hud_currencies,
 )
 from backpack_brawl_bot.automation.rewards import (
@@ -90,6 +91,9 @@ _BONUS_PROG_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
 _DAY_NUM_RE = re.compile(r"^\d{1,2}$")
 
 
+_SURFACE_MIN_S = 14.0
+_RETURN_HOME_RESERVE_S = 8.0
+
 @dataclass
 class DailyRevenueConfig:
     """Safety and budget controls for the Daily Revenue Engine."""
@@ -103,7 +107,7 @@ class DailyRevenueConfig:
     allow_events_free_ticket: bool = True
     allow_merge_madness: bool = True
     max_merge_moves: int = 45
-    max_sweep_s: float = 110.0
+    max_sweep_s: float = 60.0
     settle_delay_s: float = 0.65
     ledger_path: Path = Path("runs/daily_revenue_state.json")
 
@@ -127,6 +131,7 @@ class DailyRevenueReport:
     elapsed_s: float = 0.0
     returned_home: bool = True
     skipped_reason: str = ""
+    trigger_reason: str = ""
     actions: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -146,6 +151,7 @@ class DailyRevenueReport:
             "elapsed_s": round(self.elapsed_s, 2),
             "returned_home": self.returned_home,
             "skipped_reason": self.skipped_reason,
+            "trigger_reason": self.trigger_reason,
             "actions": list(self.actions),
         }
 
@@ -631,23 +637,31 @@ def _sweep_yule_event(
     ledger: DailyRevenueState,
     cfg: DailyRevenueConfig,
     deadline: float,
+    *,
+    seasonal_chest_only: bool = False,
 ) -> np.ndarray:
-    """Claim free Stocking in Yule Market + glowing Advent Calendar tiles."""
+    """Claim free Seasonal Chest (Stocking in Yule Market) + glowing Advent Calendar tiles."""
     cur = frame
     claims = 0
+    chest_claims = 0
     fh, fw = int(cur.shape[0]), int(cur.shape[1])
     boxes = detect_boxes(cur)
 
-    # 1. Free Stocking ('Claim!' button in Yule Market, strictly non-numeric/non-currency).
+    # 1. Free Seasonal Chest / Stocking ('Claim!' button in Yule Market, strictly non-numeric/non-currency).
     free_btn = find_safe_reward_claim_button(boxes, fh, fw, strict_free_only=True, frame=cur)
     if free_btn is not None:
         cur = _tap_and_cap(ctrl, int(free_btn[0].cx), int(free_btn[0].cy), cfg.settle_delay_s)
         report.gestures += 1
         claims += 1
+        chest_claims += 1
         report.claims_made += 1
         report.actions.append({"surface": "yule_event", "action": f"yule_market:{free_btn[1]}"})
         cur, g = _dismiss_reward_reveal(ctrl, detect_boxes, cur, delay_s=cfg.settle_delay_s)
         report.gestures += g
+
+    ledger.record_surface_run("seasonal_chest", claims=chest_claims, default_cooldown_s=14400.0)
+    if seasonal_chest_only:
+        return cur
 
     # 2. Switch to Advent Calendar tab (bottom-right tab y~0.90).
     boxes = detect_boxes(cur)
@@ -687,6 +701,8 @@ def _sweep_store_daily(
     ledger: DailyRevenueState,
     cfg: DailyRevenueConfig,
     deadline: float,
+    *,
+    free_gifts_only: bool = False,
 ) -> np.ndarray:
     """Claim Store Free Gift (10 Gems + 1300 Coins) and optional coin-only Daily Deals + Ad-Free refresh."""
     cur = frame
@@ -738,7 +754,7 @@ def _sweep_store_daily(
                 report.gestures += g
 
         # Buy coin-priced Daily Deals when coins >= reserve, plus Ad-Free 3/3 refresh!
-        if cfg.allow_daily_deals_coins and coins_now >= cfg.min_coin_reserve:
+        if not free_gifts_only and cfg.allow_daily_deals_coins and coins_now >= cfg.min_coin_reserve:
             for _refresh_round in range(4):
                 if time.monotonic() >= deadline or coins_now < cfg.min_coin_reserve:
                     break
@@ -776,7 +792,9 @@ def _sweep_store_daily(
             cur = ctrl.screencap()
 
     cd = _extract_shortest_cooldown(detect_boxes(cur))
-    ledger.record_surface_run("store", claims=claims + deals_bought, cooldown_s=cd, default_cooldown_s=10800.0)
+    ledger.record_surface_run("store_free_gifts", claims=claims, default_cooldown_s=3600.0)
+    if not free_gifts_only:
+        ledger.record_surface_run("store", claims=claims + deals_bought, cooldown_s=cd, default_cooldown_s=10800.0)
     return cur
 
 
@@ -1000,6 +1018,8 @@ def _sweep_events(
     ledger: DailyRevenueState,
     cfg: DailyRevenueConfig,
     deadline: float,
+    *,
+    ticket_only: bool = False,
 ) -> np.ndarray:
     """Claim Free Event Ticket (3h) and play free Merge Madness 2048 runs (`Events[1]-[7]`)."""
     cur = frame
@@ -1054,7 +1074,7 @@ def _sweep_events(
                 report.gestures += 1
 
     # 2. If inside Merge Madness (either 'Play Free!' or already on an active 'Moves:' board), run Expectimax 2048!
-    if cfg.allow_merge_madness and mm_box is not None and time.monotonic() < deadline - 8.0:
+    if not ticket_only and cfg.allow_merge_madness and mm_box is not None and time.monotonic() < deadline - 8.0:
         mboxes = detect_boxes(cur)
         already_on_board = any("moves:" in b.text.lower() for b in mboxes) and not any(
             b.text.strip().lower() in ("battle", "guilds", "rewards") for b in mboxes
@@ -1110,11 +1130,17 @@ def _sweep_events(
 
     cd = _extract_shortest_cooldown(detect_boxes(cur))
     ledger.record_surface_run(
-        "events",
-        claims=report.event_tickets_claimed + (1 if report.merge_moves_played > 0 else 0),
-        cooldown_s=cd,
+        "free_event_ticket",
+        claims=report.event_tickets_claimed,
         default_cooldown_s=10800.0,
     )
+    if not ticket_only:
+        ledger.record_surface_run(
+            "events",
+            claims=report.event_tickets_claimed + (1 if report.merge_moves_played > 0 else 0),
+            cooldown_s=cd,
+            default_cooldown_s=10800.0,
+        )
     return cur
 
 
@@ -1165,7 +1191,9 @@ def collect_daily_revenue(
         if _probe is not None:
             cur = _probe
         dr_scale = min(2.2, max(1.0, _sc_dur / 1.2))
-    deadline = t0 + cfg.max_sweep_s * dr_scale
+    # max_sweep_s is a hard cap (Nick, 2026-12-10: 60 s). Slow screencaps scale per-surface
+    # margins below, never the total, so a sweep can no longer run 3 minutes.
+    deadline = t0 + cfg.max_sweep_s
     report = DailyRevenueReport()
     ledger = DailyRevenueState.load(cfg.ledger_path)
     ledger.roll_day_if_needed()
@@ -1186,13 +1214,24 @@ def collect_daily_revenue(
 
     hud_start = parse_hud_currencies(init_boxes, fh, fw)
     y_off = _hud_y_offset(init_boxes, fh, fw)
+    reset_remaining_s = parse_daily_reset_remaining_seconds(init_boxes, fh)
+    full_reason, timer_gifts = ledger.evaluate_collection_triggers(reset_remaining_s=reset_remaining_s)
+    effective_force_all = force_all or (full_reason is not None)
+    if full_reason is not None:
+        report.trigger_reason = full_reason
+    elif force_all:
+        report.trigger_reason = "force_all"
+    elif timer_gifts:
+        report.trigger_reason = f"timers:{','.join(timer_gifts)}"
+    else:
+        report.trigger_reason = "scheduled"
 
     # Ordered highest-revenue-per-second first!
     surface_plan: list[tuple[str, float, str, bool]] = [
         ("chests", 1800.0, "modal", True),
         ("endless_riches", 14400.0, "modal", True),
         ("quests", 1800.0, "modal", True),
-        ("yule_event", 10800.0, "modal", True),
+        ("yule_event", 14400.0, "modal", True),
         ("store", 10800.0, "tab", True),
         ("wild_garden", 3600.0, "modal", cfg.allow_wild_garden),
         ("collection", 3600.0, "tab", cfg.allow_relic_mining),
@@ -1201,13 +1240,25 @@ def collect_daily_revenue(
         ("guilds", 7200.0, "tab", True),
     ]
 
-    due_surfaces: list[tuple[str, str]] = []
+    timer_surface_map = {
+        "store": "store_free_gifts",
+        "yule_event": "seasonal_chest",
+        "events": "free_event_ticket",
+    }
+    due_surfaces: list[tuple[str, str, bool]] = []
     for name, def_cd, nav_kind, enabled in surface_plan:
         if not enabled:
             continue
         badged = _home_badge_present(cur, name, y_off)
-        if force_all or badged or ledger.is_surface_due(name, default_cooldown_s=def_cd, has_red_badge=badged):
-            due_surfaces.append((name, nav_kind))
+        regular_due = (
+            effective_force_all
+            or badged
+            or ledger.is_surface_due(name, default_cooldown_s=def_cd, has_red_badge=badged)
+        )
+        timer_key = timer_surface_map.get(name)
+        timer_due = timer_key in timer_gifts if timer_key is not None else False
+        if regular_due or timer_due:
+            due_surfaces.append((name, nav_kind, timer_due and not regular_due))
 
     if not due_surfaces:
         report.skipped_reason = "nothing_due"
@@ -1217,11 +1268,13 @@ def collect_daily_revenue(
     if thought_feed is not None:
         thought_feed.emit(
             "REVENUE",
-            f"Daily revenue sweep: {', '.join(s for s, _ in due_surfaces)}",
+            f"Daily revenue sweep ({report.trigger_reason}): {', '.join(s for s, _, _ in due_surfaces)}",
         )
 
-    for surface, nav_kind in due_surfaces:
-        if time.monotonic() >= deadline - 6.0 * dr_scale:
+    for surface, nav_kind, targeted_only in due_surfaces:
+        # A surface visit costs a tap, an OCR pass and the walk back home (about 10 s on the
+        # tablet), so do not open one that cannot finish inside the cap.
+        if time.monotonic() >= deadline - _SURFACE_MIN_S * dr_scale:
             break
         fh, fw = int(cur.shape[0]), int(cur.shape[1])
         tx, ty = _home_xy(surface, fw, fh, y_off)
@@ -1229,7 +1282,7 @@ def collect_daily_revenue(
         report.gestures += 1
         report.surfaces_run.append(surface)
 
-        surf_deadline = min(deadline - 4.0 * dr_scale, time.monotonic() + 22.0 * dr_scale)
+        surf_deadline = min(deadline - _RETURN_HOME_RESERVE_S * dr_scale, time.monotonic() + 22.0 * dr_scale)
         post_tap_boxes = detect_boxes(cur)
         if _is_unexpected_paid_offer_screen(post_tap_boxes, surface):
             report.actions.append({"surface": surface, "action": "aborted_unexpected_paid_screen"})
@@ -1253,15 +1306,21 @@ def collect_daily_revenue(
         elif surface == "endless_riches":
             cur = _sweep_endless_riches(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
         elif surface == "yule_event":
-            cur = _sweep_yule_event(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
+            cur = _sweep_yule_event(
+                ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline, seasonal_chest_only=targeted_only
+            )
         elif surface == "store":
-            cur = _sweep_store_daily(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
+            cur = _sweep_store_daily(
+                ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline, free_gifts_only=targeted_only
+            )
         elif surface == "wild_garden":
             cur = _sweep_wild_garden(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
         elif surface == "collection":
             cur = _sweep_relic_mining(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
         elif surface == "events":
-            cur = _sweep_events(ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline)
+            cur = _sweep_events(
+                ctrl, detect_boxes, cur, report, ledger, cfg, surf_deadline, ticket_only=targeted_only
+            )
         else:
             # Season pass / Guilds: generic zero-spend Claim sweep.
             s_claims = 0
@@ -1313,6 +1372,8 @@ def collect_daily_revenue(
         "gems": hud_end.gems,
         "coins": hud_end.coins,
     }
+    if effective_force_all and report.surfaces_run and report.returned_home:
+        ledger.record_full_sweep()
     ledger.save(cfg.ledger_path)
 
     report.elapsed_s = time.monotonic() - t0

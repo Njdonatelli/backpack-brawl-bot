@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -1362,7 +1363,24 @@ def load_full_catalog(
             ):
                 wiki_update["stamina_cost"] = float(wiki_item.stamina_cost)
             wiki_tags = _extract_wikigg_tags(wiki_item)
-            merged_tags = tuple(dict.fromkeys((*existing_item.tags, *wiki_tags)))
+            base_tags = existing_item.tags
+            if wiki_item.types:
+                # Opus R8c C3: Require exact type token "bag" (never substring match) and log flips.
+                wiki_is_bag = any(t.strip().lower() == "bag" for t in wiki_item.types)
+                if existing_item.is_bag != wiki_is_bag:
+                    logging.getLogger(__name__).warning(
+                        "wiki.gg overrides is_bag for '%s': %s -> %s",
+                        wiki_id,
+                        existing_item.is_bag,
+                        wiki_is_bag,
+                    )
+                    wiki_update["is_bag"] = wiki_is_bag
+                    if not wiki_is_bag:
+                        wiki_update["bag_bonus_tags"] = ()
+                        wiki_update["bag_bonus_value"] = 0.0
+                if not wiki_is_bag:
+                    base_tags = tuple(t for t in base_tags if t != "bag")
+            merged_tags = tuple(dict.fromkeys((*base_tags, *wiki_tags)))
             if merged_tags != existing_item.tags:
                 wiki_update["tags"] = merged_tags
             if wiki_update:
@@ -1396,6 +1414,32 @@ def load_full_catalog(
                     for r, c in off_wiki.stars
                 )
                 verified_star_ids.add(off_id)
+            if off_wiki.types:
+                # Opus R8c C3: Exact type equality "bag" + warning log on cross-source flip.
+                off_is_bag = any(t.strip().lower() == "bag" for t in off_wiki.types)
+                if existing_item.is_bag != off_is_bag:
+                    logging.getLogger(__name__).warning(
+                        "official_encyclopedia overrides is_bag for '%s': %s -> %s",
+                        off_id,
+                        existing_item.is_bag,
+                        off_is_bag,
+                    )
+                    off_update["is_bag"] = off_is_bag
+                    if not off_is_bag:
+                        off_update["bag_bonus_tags"] = ()
+                        off_update["bag_bonus_value"] = 0.0
+                if not off_is_bag and "bag" in existing_item.tags:
+                    off_tags = _extract_wikigg_tags(off_wiki)
+                    off_update["tags"] = tuple(
+                        dict.fromkeys(
+                            (*(t for t in existing_item.tags if t != "bag"), *off_tags)
+                        )
+                    )
+                elif off_is_bag and "bag" not in existing_item.tags:
+                    off_tags = _extract_wikigg_tags(off_wiki)
+                    off_update["tags"] = tuple(
+                        dict.fromkeys(("bag", *existing_item.tags, *off_tags))
+                    )
             if off_update:
                 items[off_id] = existing_item.model_copy(update=off_update)
 
@@ -1624,6 +1668,19 @@ def load_full_catalog(
             if key not in seen_multi:
                 seen_multi.add(key)
                 multi_recipes_list.append((tuple(ing_ids), off_id))
+
+    # PM-047 & PM-048 invariants: guarantee unique cell coordinates and exact is_bag <-> "bag" tag parity.
+    for iid, item in list(items.items()):
+        inv_update: dict[str, Any] = {}
+        uniq_cells = tuple(dict.fromkeys(item.cells))
+        if len(uniq_cells) != len(item.cells):
+            inv_update["cells"] = uniq_cells
+        if item.is_bag and "bag" not in item.tags:
+            inv_update["tags"] = tuple(dict.fromkeys(("bag", *item.tags)))
+        elif not item.is_bag and "bag" in item.tags:
+            inv_update["tags"] = tuple(t for t in item.tags if t != "bag")
+        if inv_update:
+            items[iid] = item.model_copy(update=inv_update)
 
     return Catalog(
         items=items,

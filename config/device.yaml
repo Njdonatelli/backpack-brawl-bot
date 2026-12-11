@@ -1,0 +1,5 @@
+# Device every bbb entry point drives unless --device or the BBB_DEVICE env var overrides it.
+# Galaxy Tab S8+ over wireless debugging. This mDNS serial stays the same when the
+# wireless-debugging port changes; ip:port (192.168.1.211:<port>) does not.
+# Back to the emulator: serial: emulator-5554
+serial: adb-R52T40JLJJL-HK6B6w._adb-tls-connect._tcp

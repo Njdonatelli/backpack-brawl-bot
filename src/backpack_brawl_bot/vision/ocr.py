@@ -139,8 +139,17 @@ def _get_rapid_ocr() -> Any:
     if _RAPID_SINGLETON is None:
         from rapidocr import RapidOCR
 
-        # Silence RapidOCR's per-empty-crop WARNING spam while keeping ERROR+ logs visible.
-        _RAPID_SINGLETON = RapidOCR(params={"Global.log_level": "error"})
+        # Silence empty-crop WARNING spam, skip unnecessary 180-deg text-angle classifier, and cap
+        # ORT CPU threads so OCR doesn't thrash against SwiftShader QEMU threads (stays on CPU to
+        # avoid ORT/cuDNN CUDA failure 700 on dynamic-width rec crops).
+        _RAPID_SINGLETON = RapidOCR(
+            params={
+                "Global.log_level": "error",
+                "Global.use_cls": False,
+                "EngineConfig.onnxruntime.intra_op_num_threads": 4,
+                "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+            }
+        )
     return _RAPID_SINGLETON
 
 

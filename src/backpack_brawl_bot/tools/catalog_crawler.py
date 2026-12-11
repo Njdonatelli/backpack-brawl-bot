@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from backpack_brawl_bot.automation.controller import MaaAdbController
+from backpack_brawl_bot.automation.device_target import resolve_device_serial
 from backpack_brawl_bot.models import load_catalog
 from backpack_brawl_bot.vision import (
     BoardRecognizer,
@@ -629,9 +630,10 @@ def parse_captured_cards_offline(
 
 def main() -> None:
     """Run fast capture-only pass (heroes if missing + all unlocked item cards)."""
-    ctrl = MaaAdbController(address="emulator-5554")
+    device = resolve_device_serial(None)
+    ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
-        raise RuntimeError("Failed to connect to emulator-5554")
+        raise RuntimeError(f"Failed to connect to {device}")
     heroes_path = Path("data/unlocked_heroes.json")
     if not heroes_path.exists():
         rec = BoardRecognizer(

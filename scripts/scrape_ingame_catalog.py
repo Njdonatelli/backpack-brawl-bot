@@ -1,6 +1,6 @@
 """Exhaustive in-game Item Catalog scraper for exact item cell footprints and star locations.
 
-Sweeps Backpack Brawl's in-game Items catalog via ADB (`emulator-5554`), extracts normalized
+Sweeps Backpack Brawl's in-game Items catalog via ADB (the device from `config/device.yaml`), extracts normalized
 `(cells, stars)` from each item tooltip's mini-grid diagram using OpenCV color/shape analysis,
 and persists verified entries into `data/ingame_catalog_shapes.json` (consumed automatically by
 `load_full_catalog()`).
@@ -24,6 +24,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from backpack_brawl_bot.automation.device_target import resolve_device_serial
 from backpack_brawl_bot.models.catalog_builder import load_full_catalog, slugify_name
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -153,7 +154,7 @@ def _is_bbb_live_running() -> bool:
 
 def scrape_live_catalog(
     *,
-    device: str = "emulator-5554",
+    device: str | None = None,
     out_path: Path = DEFAULT_OUT_PATH,
     missing_only: bool = True,
     heroes_filter: set[str] | None = None,
@@ -186,6 +187,7 @@ def scrape_live_catalog(
     )
     items_out: dict[str, dict[str, Any]] = dict(existing_doc.get("items") or {})
 
+    device = resolve_device_serial(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise RuntimeError(f"Could not connect to ADB device {device}")
@@ -247,7 +249,7 @@ def scrape_live_catalog(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Audit or scrape in-game item shapes & star locations.")
-    parser.add_argument("--device", default="emulator-5554")
+    parser.add_argument("--device", default=None, help="ADB serial. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_PATH)
     parser.add_argument("--exhaustive", action="store_true", help="Sweep all items, not just missing shapes.")
     parser.add_argument("--heroes", default="", help="Comma-separated hero filter (e.g. mycella,skara).")

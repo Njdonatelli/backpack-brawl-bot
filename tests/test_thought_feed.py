@@ -7,6 +7,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 from typer.testing import CliRunner
 
@@ -101,11 +102,12 @@ def test_web_sse_server_serves_html_json_and_live_events(tmp_path: Path) -> None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        # 1. HTML page with retro Game Boy DMG-01 theme & PWA install hooks
+        # 1. HTML page with neutral UX-first layout & PWA install hooks
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=3) as resp:
             html = resp.read().decode("utf-8")
             assert resp.status == 200
-            assert "--lcd-0:#9BBC0F" in html
+            assert "--bg:#0F1115" in html
+            assert "--lcd-0" not in html
             assert "/manifest.webmanifest" in html
             assert "beforeinstallprompt" in html
             assert "EventSource" in html
@@ -196,7 +198,7 @@ def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=3) as resp:
             html = resp.read().decode("utf-8")
             assert "/api/stream.mjpeg" in html
-            assert "lcd-split" in html
+            assert "workspace" in html
             assert "30FPS" in html
 
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/stream.mjpeg?fps=30")
@@ -223,4 +225,88 @@ def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_every_thought_tags_preserved_and_routed_in_ui(tmp_path: Path) -> None:
+    from backpack_brawl_bot.api.live_feed import LIVE_FEED_HTML
+    from backpack_brawl_bot.automation.thought_feed import VALID_TAGS
+
+    feed_path = tmp_path / "live_thoughts.jsonl"
+    feed = ThoughtFeed(path=feed_path, hero="ronan", bot_version="0.9.45")
+    expected_tags = ("INSPECT", "ACTION", "PLACE", "VISION", "CPSAT", "CRAFT", "ALERT")
+    for tag in expected_tags:
+        assert tag in VALID_TAGS
+        rec = feed.emit(tag, f"Sample {tag} thought")
+        assert rec is not None
+        assert rec["tag"] == tag
+        assert f'"{tag}"' in LIVE_FEED_HTML
+
+    events, _ = read_tail_thoughts(feed_path, limit=20)
+    assert [e["tag"] for e in events] == list(expected_tags)
+
+
+def test_tooltip_inspection_emits_click_and_observation_thoughts(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from backpack_brawl_bot.vision.tooltip import inspect_shop_offer_tooltip
+
+    frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+    clicks: list[tuple[int, int]] = []
+    emitted: list[tuple[str, str]] = []
+
+    class _FakeCtrl:
+        def click(self, x: int, y: int) -> bool:
+            clicks.append((x, y))
+            return True
+
+        def screencap(self) -> np.ndarray:
+            return frame
+
+    class _FakeOcr:
+        def detect_boxes(self, _img: np.ndarray) -> list[Any]:
+            return [
+                SimpleNamespace(text="Spiked Shield", cx=400, cy=300),
+                SimpleNamespace(text="Rare Armor", cx=400, cy=350),
+                SimpleNamespace(text="Craft Recipe", cx=400, cy=400),
+            ]
+
+    rec = SimpleNamespace(ocr_fn=_FakeOcr())
+    cache: dict[str, Any] = {}
+
+    def _on_event(tag: str, msg: str, **_kw: Any) -> None:
+        emitted.append((tag, msg))
+
+    # First call: live tap + OCR observation
+    tip1 = inspect_shop_offer_tooltip(
+        _FakeCtrl(),
+        rec,
+        frame,
+        (360, 560),
+        cache,
+        slot_index=2,
+        cost=7,
+        on_event=_on_event,
+    )
+    assert tip1 is not None and tip1.name == "Spiked Shield"
+    assert len(clicks) == 2  # tap offer + dismiss
+    assert any(t == "INSPECT" and "Clicking slot #2 (7g)" in m for t, m in emitted)
+    assert any(t == "INSPECT" and "Observed slot #2 (7g) (OCR) -> Spiked Shield" in m for t, m in emitted)
+
+    # Second call: cache hit still emits observation thought
+    emitted.clear()
+    tip2 = inspect_shop_offer_tooltip(
+        _FakeCtrl(),
+        rec,
+        frame,
+        (360, 560),
+        cache,
+        slot_index=2,
+        cost=7,
+        on_event=_on_event,
+    )
+    assert tip2 is not None and tip2.name == "Spiked Shield"
+    assert any(t == "INSPECT" and "Observed slot #2 (7g) (cached) -> Spiked Shield" in m for t, m in emitted)
+
 

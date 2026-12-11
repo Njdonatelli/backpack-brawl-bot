@@ -608,3 +608,38 @@ def test_enoch_live_sell_weak_common_filler_when_board_full(monkeypatch: object)
     assert summary["buys"] == 1
     assert all(ti.item_id != "tusk" for ti in tracker.placed_items)
     assert any(ti.item_id == "ancient_soul" for ti in tracker.placed_items)
+
+
+def test_live_mask_trusted_when_center_cell_is_open_floor() -> None:
+    """A bag layout with a hole at (2, 4) is still a clean reading and must replace stale cells."""
+    from backpack_brawl_bot.state.board_tracker import live_mask_has_center
+
+    tracker = PersistentBoardTracker(hero="ronan", rows=6, cols=9)
+    assert tracker.unlocked_mask[2][4] and tracker.unlocked_mask[3][4]
+    live = [[False] * 9 for _ in range(6)]
+    for r in range(4):
+        for c in range(1, 8):
+            live[r][c] = True
+    live[2][4] = live[3][4] = False
+    assert live_mask_has_center(live)
+    tracker.reconcile_observation(GridState(rows=6, cols=9, unlocked_mask=live), trust_live_mask=True)
+    assert not tracker.unlocked_mask[2][4] and not tracker.unlocked_mask[3][4]
+    assert not tracker.unlocked_mask[4][5]
+    assert tracker.unlocked_cell_count() == 26
+
+
+def test_open_floor_cells_demote_bag_cells_after_two_sightings() -> None:
+    """Untrusted frames still drop cells seen as empty open floor twice in a row."""
+    tracker = PersistentBoardTracker(hero="ronan", rows=6, cols=9)
+    empty_obs = GridState(rows=6, cols=9, unlocked_mask=[[False] * 9 for _ in range(6)])
+    floor = {Coord(row=2, col=4)}
+
+    report = tracker.reconcile_observation(empty_obs, open_floor_cells=floor)
+    assert tracker.unlocked_mask[2][4] and report["open_floor_demoted"] == 0
+    # A frame without the sighting resets the streak.
+    tracker.reconcile_observation(empty_obs, open_floor_cells=set())
+    tracker.reconcile_observation(empty_obs, open_floor_cells=floor)
+    assert tracker.unlocked_mask[2][4]
+    report = tracker.reconcile_observation(empty_obs, open_floor_cells=floor)
+    assert not tracker.unlocked_mask[2][4] and report["open_floor_demoted"] == 1
+    assert tracker.unlocked_mask[2][3]

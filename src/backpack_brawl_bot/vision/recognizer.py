@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import Any
 
 import cv2
 import numpy as np
@@ -95,25 +96,76 @@ class BoardRecognizer:
         self.catalog = catalog
         self.multi_rotation = multi_rotation
         self.ocr_fn = ocr_fn
+        self._screen_gray_half_cache: dict[tuple[str, int, int], np.ndarray] = {}
 
     def _scale_factors(self, image: np.ndarray) -> tuple[float, float]:
         height, width = image.shape[:2]
         return (width / self.cal.resolution.width, height / self.cal.resolution.height)
+
+    def _match_screen_template_fast(
+        self,
+        half_gray: np.ndarray,
+        name: str,
+        tmpl: np.ndarray,
+        scale: tuple[float, float],
+    ) -> float:
+        """Match one screen template on a 0.5x grayscale frame using cached downscaled templates."""
+        if tmpl.size == 0 or half_gray.size == 0:
+            return 0.0
+        roi_h, roi_w = half_gray.shape[:2]
+        sx, sy = scale
+        t_w = max(1, min(roi_w, round(tmpl.shape[1] * sx * 0.5)))
+        t_h = max(1, min(roi_h, round(tmpl.shape[0] * sy * 0.5)))
+        cache_key = (name, t_w, t_h)
+        t_gray = self._screen_gray_half_cache.get(cache_key)
+        if t_gray is None:
+            gray = cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY) if tmpl.ndim == 3 else tmpl
+            t_gray = cv2.resize(gray, (t_w, t_h), interpolation=cv2.INTER_AREA)
+            self._screen_gray_half_cache[cache_key] = t_gray
+        res = cv2.matchTemplate(half_gray, t_gray, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, _ = cv2.minMaxLoc(res)
+        return float(max_val)
 
     def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
         """Classify the current screen using `templates.screens`."""
         if not self.templates.screens:
             return ScreenState.UNKNOWN, 0.0
 
+        height, width = image.shape[:2]
         scale = self._scale_factors(image)
-        # Prioritize POPUP over SHOP since dimmed shop Fight! remains visible behind modals.
         popup_tmpl = self.templates.screens.get("popup")
-        if popup_tmpl is not None:
-            _, popup_score = _match_best(image, {"popup": popup_tmpl}, scale=scale)
-            if popup_score >= self.screen_threshold:
-                return ScreenState.POPUP, popup_score
+        non_popup = {k: v for k, v in self.templates.screens.items() if k != "popup"}
 
-        best_name, best_score = _match_best(image, self.templates.screens, scale=scale)
+        if min(height, width) >= 480:
+            half_bgr = cv2.resize(
+                image,
+                (max(1, width // 2), max(1, height // 2)),
+                interpolation=cv2.INTER_AREA,
+            )
+            half_gray = (
+                cv2.cvtColor(half_bgr, cv2.COLOR_BGR2GRAY) if half_bgr.ndim == 3 else half_bgr
+            )
+            # Prioritize POPUP over SHOP since dimmed shop Fight! remains visible behind modals.
+            if popup_tmpl is not None:
+                popup_score = self._match_screen_template_fast(half_gray, "popup", popup_tmpl, scale)
+                if popup_score >= self.screen_threshold:
+                    return ScreenState.POPUP, popup_score
+
+            best_name: str | None = None
+            best_score = 0.0
+            for name, tmpl in non_popup.items():
+                score = self._match_screen_template_fast(half_gray, name, tmpl, scale)
+                if score > best_score:
+                    best_score = score
+                    best_name = name
+        else:
+            # Small synthetic/test frames: keep full-resolution template matching.
+            if popup_tmpl is not None:
+                _, popup_score = _match_best(image, {"popup": popup_tmpl}, scale=scale)
+                if popup_score >= self.screen_threshold:
+                    return ScreenState.POPUP, popup_score
+            best_name, best_score = _match_best(image, non_popup, scale=scale)
+
         if best_name is None or best_score < self.screen_threshold:
             return ScreenState.UNKNOWN, best_score
 
@@ -124,23 +176,63 @@ class BoardRecognizer:
         return state, best_score
 
     @staticmethod
-    def _corner_median_bmr(cell: np.ndarray, bottom_only: bool = False) -> float:
-        """Return median (B - R) of outer corners (gray/neutral bag fabric vs blue stone)."""
+    def _corner_median_bgr(cell: np.ndarray, bottom_only: bool = False) -> tuple[float, float, float]:
+        """Return median (B, G, R) of the 4 inner corners (bag fabric vs teal-slate dungeon stone)."""
         h, w = cell.shape[:2]
-        k = max(2, min(h, w) // 10)
+        if min(h, w) < 4:
+            return 0.0, 0.0, 0.0
+        m1 = max(1, int(min(h, w) * 0.08))
+        m2 = max(m1 + 2, int(min(h, w) * 0.25))
+        if m2 >= min(h, w):
+            return float(np.median(cell[:, :, 0])), float(np.median(cell[:, :, 1])), float(np.median(cell[:, :, 2]))
         parts = [
-            cell[-k:, :k].reshape(-1, 3),
-            cell[-k:, -k:].reshape(-1, 3),
+            cell[h - m2 : h - m1, m1:m2].reshape(-1, 3),
+            cell[h - m2 : h - m1, w - m2 : w - m1].reshape(-1, 3),
         ]
         if not bottom_only:
             parts.extend(
                 [
-                    cell[:k, :k].reshape(-1, 3),
-                    cell[:k, -k:].reshape(-1, 3),
+                    cell[m1:m2, m1:m2].reshape(-1, 3),
+                    cell[m1:m2, w - m2 : w - m1].reshape(-1, 3),
                 ]
             )
         corners = np.concatenate(parts, axis=0)
-        return float(np.median(corners[:, 0].astype(np.float32) - corners[:, 2].astype(np.float32)))
+        med = np.median(corners, axis=0)
+        return float(med[0]), float(med[1]), float(med[2])
+
+    @staticmethod
+    def _is_locked_stone_bgr(b: float, g: float, r: float) -> bool:
+        """True iff inner-corner BGR matches desaturated teal-slate or cyan-lit dungeon stone.
+
+        Opus R10 C2: Degenerate/pitch-black crops (max(B,G,R) < 12) fail closed as locked so
+        truncated/blank crops never flip locked stone to unlocked. Excludes purple/indigo bags
+        (G < R), brown/red/gold bags (G < R), saturated green/teal bags, bright blue bags, and
+        charcoal/black bags (G - R < 4.5).
+        """
+        if max(b, g, r) < 12.0:
+            return True
+        base_stone = (
+            (4.5 <= (g - r) <= 32.0)
+            and (b - r >= -5.0)
+            and (-12.0 <= (b - g) <= 14.0)
+            and not ((b - g) <= -7.0 and (g - r) >= 15.0)
+            and not ((b - g) <= -7.0 and (b - r) <= -2.0 and b <= 38.0)
+            and (b >= 24.0)
+            and (g >= 22.0)
+        )
+        cyan_stone = (
+            (2.0 <= (b - g) <= 14.0)
+            and (32.0 < (g - r) <= 50.0)
+            and (r <= 45.0)
+            and (b >= 50.0)
+        )
+        return base_stone or cyan_stone
+
+    @staticmethod
+    def _corner_median_bmr(cell: np.ndarray, bottom_only: bool = False) -> float:
+        """Return median (B - R) of inner corners (legacy helper kept for callers)."""
+        b, _g, r = BoardRecognizer._corner_median_bgr(cell, bottom_only=bottom_only)
+        return b - r
 
     @staticmethod
     def _corner_median_blue(cell: np.ndarray) -> float:
@@ -170,8 +262,7 @@ class BoardRecognizer:
         if locked_tmpl is None and unlocked_tmpl is None:
             return [[True] * cols for _ in range(rows)]
 
-        use_corner_bmr = False
-        bmr_thresh = 7.0
+        use_corner_stone_bgr = False
         use_corner_blue = (
             locked_tmpl is not None
             and unlocked_tmpl is not None
@@ -181,10 +272,15 @@ class BoardRecognizer:
         blue_mid = 0.0
         locked_higher_blue = True
         if use_corner_blue:
-            lb_bmr = self._corner_median_bmr(locked_tmpl)
-            ub_bmr = self._corner_median_bmr(unlocked_tmpl)
-            if lb_bmr >= 10.0 and ub_bmr <= 2.0 and (lb_bmr - ub_bmr) >= 12.0:
-                use_corner_bmr = True
+            lb_b, lb_g, lb_r = self._corner_median_bgr(locked_tmpl)
+            ub_b, ub_g, ub_r = self._corner_median_bgr(unlocked_tmpl)
+            if (
+                (lb_b - lb_r) >= 10.0
+                and (lb_g - lb_r) >= 6.0
+                and (ub_b - ub_r) <= 2.0
+                and (ub_g - ub_r) <= 2.0
+            ):
+                use_corner_stone_bgr = True
             lb = self._corner_median_blue(locked_tmpl)
             ub = self._corner_median_blue(unlocked_tmpl)
             if abs(lb - ub) >= 12.0:
@@ -199,8 +295,9 @@ class BoardRecognizer:
             row_mask: list[bool] = []
             for c in range(cols):
                 crop = _crop_roi(image, scaled.cell_rect(r, c))
-                if use_corner_bmr and crop.size > 0:
-                    is_unlocked = self._corner_median_bmr(crop, bottom_only=(r == 0)) < bmr_thresh
+                if use_corner_stone_bgr and crop.size > 0:
+                    cb, cg, cr = self._corner_median_bgr(crop, bottom_only=(r == 0))
+                    is_unlocked = not self._is_locked_stone_bgr(cb, cg, cr)
                 elif use_corner_blue and crop.size > 0:
                     cb = self._corner_median_blue(crop)
                     is_unlocked = (cb < blue_mid) if locked_higher_blue else (cb > blue_mid)
@@ -221,8 +318,9 @@ class BoardRecognizer:
                 row_mask.append(is_unlocked)
             mask.append(row_mask)
 
-        # Keep only the 4-connected component anchored at the board center (2, 4)
-        # so Storage-overflow or UI edges never create disconnected phantom cells.
+        # Keep the board-center component PLUS any real multi-cell (>=2) disconnected bag
+        # component (e.g. a 2x2 Medium Bag placed on the far right), while still filtering
+        # isolated 1-cell Storage-overflow or UI-border glitches.
         if rows > 0 and cols > 0:
             anchor: tuple[int, int] | None = (2, 4) if (2 < rows and 4 < cols and mask[2][4]) else None
             if anchor is None:
@@ -234,26 +332,73 @@ class BoardRecognizer:
                     if anchor is not None:
                         break
             if anchor is not None:
-                comp: set[tuple[int, int]] = {anchor}
-                stack = [anchor]
-                while stack:
-                    cr, cc = stack.pop()
-                    for dr, dc in (
-                        (-1, 0),
-                        (1, 0),
-                        (0, -1),
-                        (0, 1),
-                        (-1, -1),
-                        (-1, 1),
-                        (1, -1),
-                        (1, 1),
-                    ):
-                        nr, nc = cr + dr, cc + dc
-                        if 0 <= nr < rows and 0 <= nc < cols and mask[nr][nc] and (nr, nc) not in comp:
-                            comp.add((nr, nc))
-                            stack.append((nr, nc))
-                mask = [[(r, c) in comp for c in range(cols)] for r in range(rows)]
+                visited: set[tuple[int, int]] = set()
+                kept: set[tuple[int, int]] = set()
+                nbrs = (
+                    (-1, 0),
+                    (1, 0),
+                    (0, -1),
+                    (0, 1),
+                )
+                for sr in range(rows):
+                    for sc in range(cols):
+                        if not mask[sr][sc] or (sr, sc) in visited:
+                            continue
+                        sub: set[tuple[int, int]] = {(sr, sc)}
+                        stack = [(sr, sc)]
+                        visited.add((sr, sc))
+                        while stack:
+                            cr, cc = stack.pop()
+                            for dr, dc in nbrs:
+                                nr, nc = cr + dr, cc + dc
+                                if (
+                                    0 <= nr < rows
+                                    and 0 <= nc < cols
+                                    and mask[nr][nc]
+                                    and (nr, nc) not in visited
+                                ):
+                                    visited.add((nr, nc))
+                                    sub.add((nr, nc))
+                                    stack.append((nr, nc))
+                        if anchor in sub or len(sub) >= 2:
+                            kept.update(sub)
+                mask = [[(r, c) in kept for c in range(cols)] for r in range(rows)]
         return mask
+
+    def detect_open_floor_cells(self, image: np.ndarray, std_threshold: float = 21.0) -> set[Coord]:
+        """Return empty cells whose corners and centre both read as teal stone floor.
+
+        Stricter than `detect_unlocked_mask`: a pitch-black crop (fade, tooltip shadow) does not
+        count, and a cell with anything drawn on it (an item, a glowing mushroom) does not count.
+        Callers use it to demote tracked bag cells, so a false positive here shrinks the bag.
+        """
+        locked_tmpl = self.templates.ui.get("cell_locked")
+        unlocked_tmpl = self.templates.ui.get("cell_unlocked_empty")
+        if locked_tmpl is None or unlocked_tmpl is None:
+            return set()
+        height, width = image.shape[:2]
+        scaled = self.cal.scale_to(height, width)
+        out: set[Coord] = set()
+        for r in range(scaled.board_grid.rows):
+            for c in range(scaled.board_grid.cols):
+                x, y, w, h = scaled.cell_rect(r, c)
+                crop = _crop_roi(image, (x, y, w, h))
+                if crop.size == 0 or crop.ndim != 3:
+                    continue
+                cb, cg, cr = self._corner_median_bgr(crop, bottom_only=(r == 0))
+                if max(cb, cg, cr) < 12.0 or not self._is_locked_stone_bgr(cb, cg, cr):
+                    continue
+                mx = max(2, int(w * 0.22))
+                my = max(2, int(h * 0.22))
+                patch = _crop_roi(image, (x + mx, y + my, max(1, w - 2 * mx), max(1, h - 2 * my)))
+                if patch.size == 0:
+                    continue
+                pb, pg, pr = (float(v) for v in np.median(patch.reshape(-1, 3), axis=0))
+                if max(pb, pg, pr) < 12.0 or not self._is_locked_stone_bgr(pb, pg, pr):
+                    continue
+                if float(patch.std(axis=(0, 1)).max()) < std_threshold:
+                    out.add(Coord(row=r, col=c))
+        return out
 
     def detect_occupied_cells(
         self,
@@ -274,10 +419,15 @@ class BoardRecognizer:
                 my = max(2, int(h * 0.22))
                 patch = _crop_roi(image, (x + mx, y + my, max(1, w - 2 * mx), max(1, h - 2 * my)))
                 if patch.size > 0:
-                    thresh = std_threshold
-                    if std_threshold == 31.0:
-                        thresh = 30.5 if (r in (2, 3) and c in (4, 5, 6)) else 22.0
-                    if float(patch.std()) >= thresh:
+                    # PM-023: Use max per-channel spatial std so flat colored empty bags
+                    # (e.g. gold/tan Critical Sack) don't trigger cross-channel BGR variance.
+                    spatial_std = (
+                        float(patch.std(axis=(0, 1)).max())
+                        if patch.ndim == 3
+                        else float(patch.std())
+                    )
+                    thresh = 21.0 if std_threshold == 31.0 else std_threshold
+                    if spatial_std >= thresh:
                         occupied.add(Coord(row=r, col=c))
         return occupied
 
@@ -289,19 +439,47 @@ class BoardRecognizer:
 
         height, width = image.shape[:2]
         sx, sy = self._scale_factors(image)
-        bx = max(0, int(40 * sx))
+        # PM-066 + Opus R10 C1: Scan x=0 on the left so left-edge 3x1 bags (coin at cx=17) are
+        # never cropped out, while keeping right bound 1040*sx to exclude the Android sidebar.
+        bx = 0
         by = max(0, int(330 * sy))
-        bw = max(1, min(width - bx, int(1000 * sx)))
+        bw = max(1, min(width, int(1040 * sx)))
         bh = max(1, min(height - by, int(745 * sy)))
         band = _crop_roi(image, (bx, by, bw, bh))
         boxes = detect_boxes(band, offset_xy=(bx, by))
         if not boxes:
             return []
 
+        band_is_live = image.ndim == 3 and float(band.std()) >= 5.0
+
+        def _has_coin_badge(box: Any) -> bool:
+            """Opus R10 C1: Verify gold-yellow or SALE-green coin badge pixels around OCR cost."""
+            if not band_is_live:
+                return True
+            if int(box.cx) > bx + bw:
+                return False
+            r_px = max(14, int(24 * sx))
+            y0_c = max(0, int(box.cy) - r_px)
+            y1_c = min(height, int(box.cy) + r_px)
+            x0_c = max(0, int(box.cx) - r_px)
+            x1_c = min(width, int(box.cx) + r_px)
+            patch = image[y0_c:y1_c, x0_c:x1_c]
+            if patch.size == 0:
+                return False
+            hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+            h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+            # Measured across live shop frames: bare wood = 0.000, real gold & SALE coins = 0.369-0.542.
+            gold = (h_ch >= 16) & (h_ch <= 36) & (s_ch >= 125) & (v_ch >= 155)
+            sale_green = (h_ch >= 38) & (h_ch <= 85) & (s_ch >= 100) & (v_ch >= 115)
+            return float((gold | sale_green).mean()) >= 0.18
+
         coin_boxes = [
             b
             for b in boxes
-            if b.text.isdigit() and 1 <= int(b.text) <= 30 and b.score >= 0.75
+            if b.text.isdigit()
+            and 1 <= int(b.text) <= 30
+            and b.score >= 0.75
+            and _has_coin_badge(b)
         ]
         sale_boxes = [b for b in boxes if "sale" in b.text.lower()]
         row_bucket = max(1, int(220 * sy))
@@ -310,13 +488,16 @@ class BoardRecognizer:
         offers: list[ShopOffer] = []
         win_w = max(1, int(240 * sx))
         win_h = max(1, int(260 * sy))
+        edge_margin = max(10, int(80 * sx))
         for idx, cb in enumerate(coin_boxes):
             cost = int(cb.text)
             on_sale = any(
                 abs(sb.cx - cb.cx) < 60 * sx and 0 < sb.cy - cb.cy < 70 * sy
                 for sb in sale_boxes
             )
-            drag_x = min(width - 10, max(10, int(cb.cx + 45 * sx)))
+            # PM-066 + Opus R10 C1: Symmetric edge clamp [edge_margin, width - edge_margin] so
+            # both left-edge and right-edge wide bags drag from inside the sprite body.
+            drag_x = min(width - edge_margin, max(edge_margin, int(cb.cx + 45 * sx)))
             drag_y = min(height - 10, max(10, int(cb.cy + 65 * sy)))
             crop = _crop_roi(image, (drag_x - win_w // 2, drag_y - win_h // 2, win_w, win_h))
             best_name, best_score = _match_best(crop, self.templates.items, scale=(sx, sy))
@@ -387,14 +568,19 @@ class BoardRecognizer:
             return [0, 90, 180, 270]
         return [0]
 
-    def parse_grid(self, image: np.ndarray) -> GridState:
+    def parse_grid(
+        self,
+        image: np.ndarray,
+        *,
+        skip_item_templates: bool = False,
+    ) -> GridState:
         """Match board items across rotations with greedy cell-level NMS."""
         height, width = image.shape[:2]
         scaled = self.cal.scale_to(height, width)
         rows = scaled.board_grid.rows
         cols = scaled.board_grid.cols
         unlocked_mask = self.detect_unlocked_mask(image)
-        if not self.templates.items:
+        if skip_item_templates or not self.templates.items:
             return GridState(rows=rows, cols=cols, unlocked_mask=unlocked_mask, placed_items=[])
 
         board_crop = _crop_roi(image, scaled.board_rect())
@@ -513,12 +699,31 @@ class BoardRecognizer:
                             return int(m.group(0))
         return None
 
-    def parse_hud(self, image: np.ndarray) -> dict[str, int | None]:
-        """Parse `gold`, `round`, `lives`, and `trophies` from HUD ROIs."""
-        hud = {
-            name: self.parse_hud_int(image, name)
-            for name in ("gold", "round", "lives", "trophies")
-        }
+    def parse_hud(
+        self,
+        image: np.ndarray,
+        *,
+        gold_only: bool = False,
+        previous_hud: dict[str, int | None] | None = None,
+    ) -> dict[str, int | None]:
+        """Parse `gold`, `round`, `lives`, and `trophies` from HUD ROIs.
+
+        When `gold_only=True` (mid-shop refresh where round/lives/trophies cannot change), only
+        OCRs `gold` and preserves the other 3 fields from `previous_hud`.
+        """
+        if gold_only:
+            prev = previous_hud or {}
+            hud: dict[str, int | None] = {
+                "gold": self.parse_hud_int(image, "gold"),
+                "round": prev.get("round"),
+                "lives": prev.get("lives"),
+                "trophies": prev.get("trophies"),
+            }
+        else:
+            hud = {
+                name: self.parse_hud_int(image, name)
+                for name in ("gold", "round", "lives", "trophies")
+            }
         if hud["round"] is not None and hud["round"] > 30:
             hud["round"] = None
         return hud

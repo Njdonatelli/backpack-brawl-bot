@@ -277,6 +277,16 @@ def _sell_drop_xy(calibration: CalibrationConfig) -> tuple[int, int]:
     )
 
 
+def _banish_drop_xy(calibration: CalibrationConfig, height_cells: int = 2) -> tuple[int, int]:
+    """Return finger drop target centered inside the Banishing Stone vortex."""
+    fh = calibration.resolution.height
+    max_y = fh - max(60, round(110 * fh / 2400))
+    return (
+        int(calibration.resolution.width * 0.50),
+        min(max_y, int(fh * 0.66) + _drag_offset_y(calibration, height_cells)),
+    )
+
+
 def _button_center(calibration: CalibrationConfig, name: str) -> tuple[int, int] | None:
     """Return pixel center of a named calibration button, or None if missing."""
     roi = calibration.buttons.get(name)
@@ -434,6 +444,51 @@ def _shared_unlocked_edges(
     )
 
 
+def _holes_left(
+    safe_mask: list[list[bool]],
+    cells: tuple[tuple[int, int], ...],
+    rows: int,
+    cols: int,
+) -> int:
+    """Count floor cells next to `cells` that a bag there would seal off into 1-cell holes.
+
+    A 1-cell hole only takes a 1x1 bag, which almost never shows up, so it is wasted space.
+    """
+    placed = set(cells)
+    holes = 0
+    seen: set[tuple[int, int]] = set()
+    for rr, cc in cells:
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            fr, fc = rr + dr, cc + dc
+            if not (0 <= fr < rows and 0 <= fc < cols) or (fr, fc) in placed or (fr, fc) in seen:
+                continue
+            if safe_mask[fr][fc]:
+                continue
+            seen.add((fr, fc))
+            open_nbrs = sum(
+                1
+                for er, ec in ((-1, 0), (1, 0), (0, -1), (0, 1))
+                if 0 <= fr + er < rows
+                and 0 <= fc + ec < cols
+                and not safe_mask[fr + er][fc + ec]
+                and (fr + er, fc + ec) not in placed
+            )
+            if open_nbrs == 0:
+                holes += 1
+    return holes
+
+
+def _locked_2x2_cells(safe_mask: list[list[bool]], rows: int, cols: int) -> set[tuple[int, int]]:
+    """Return locked coordinates belonging to at least one locked 2x2 block."""
+    in_2x2: set[tuple[int, int]] = set()
+    for r in range(rows - 1):
+        for c in range(cols - 1):
+            block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
+            if not any(safe_mask[rr][cc] for rr, cc in block):
+                in_2x2.update(block)
+    return in_2x2
+
+
 def _bag_1x3_plans(
     cal: CalibrationConfig,
     safe_mask: list[list[bool]],
@@ -442,7 +497,13 @@ def _bag_1x3_plans(
     *,
     default_horizontal: bool = False,
 ) -> list[tuple[tuple[int, int], int, tuple[Coord, ...]]]:
-    scored: list[tuple[tuple[int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
+    """Return up to 4 `((cx, cy), rot_steps, target_cells)` plans for 1x3/3x1 bags.
+
+    PM-033: Prefer 1-wide strips outside locked 2x2 blocks so 1x3 bags never shatter
+    future 2x2 bag expansion pockets.
+    """
+    in_2x2 = _locked_2x2_cells(safe_mask, rows, cols)
+    scored: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
     for r in range(rows):
         for c in range(cols - 2):
             strip = ((r, c), (r, c + 1), (r, c + 2))
@@ -452,9 +513,11 @@ def _bag_1x3_plans(
             if shared > 0:
                 rot_steps = 0 if default_horizontal else 1
                 cells = tuple(Coord(row=rr, col=cc) for rr, cc in strip)
+                preserves_2x2 = sum(1 for rc in strip if rc not in in_2x2)
+                holes = _holes_left(safe_mask, strip, rows, cols)
                 scored.append(
                     (
-                        (1 if r <= 4 else 0, shared),
+                        (1 if r <= 4 else 0, -holes, shared, preserves_2x2),
                         (_cell_center(cal, Coord(row=r, col=c + 1)), rot_steps, cells),
                     )
                 )
@@ -467,14 +530,32 @@ def _bag_1x3_plans(
             if shared > 0:
                 rot_steps = 1 if default_horizontal else 0
                 cells = tuple(Coord(row=rr, col=cc) for rr, cc in strip)
+                preserves_2x2 = sum(1 for rc in strip if rc not in in_2x2)
+                holes = _holes_left(safe_mask, strip, rows, cols)
                 scored.append(
                     (
-                        (1 if r <= 3 else 0, shared),
+                        (1 if r <= 3 else 0, -holes, shared, preserves_2x2),
                         (_cell_center(cal, Coord(row=r + 1, col=c)), rot_steps, cells),
                     )
                 )
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    return [plan for _, plan in scored[:4]]
+    # Pick non-overlapping 1x3 strips first so tries cover distinct board regions (not shifted copies).
+    picked: list[tuple[tuple[int, int], int, tuple[Coord, ...]]] = []
+    used_cells: set[tuple[int, int]] = set()
+    for _, plan in scored:
+        plan_rc = {(c.row, c.col) for c in plan[2]}
+        if not (plan_rc & used_cells):
+            picked.append(plan)
+            used_cells.update(plan_rc)
+            if len(picked) >= 4:
+                break
+    if len(picked) < 4:
+        for _, plan in scored:
+            if plan not in picked:
+                picked.append(plan)
+                if len(picked) >= 4:
+                    break
+    return picked
 
 
 def _bag_1x3_targets(
@@ -493,49 +574,46 @@ def _bag_candidate_plans(
     """Return up to 4 `((cx, cy), required_rot_steps, target_cells)` plans for placing a bag."""
     rows = min(len(unlocked_mask), cal.board_grid.rows)
     cols = min(len(unlocked_mask[0]), cal.board_grid.cols) if rows else 0
+    # Starting-bag cells are forced to bag only when the mask shows none of them, which means the
+    # read failed. Otherwise trust the mask: players move bags, and a hole such as (2, 4)/(3, 4)
+    # must stay a valid target so the bag group closes up.
     hero_bag_cells = {(2, 4), (2, 5), (2, 6), (3, 4), (3, 5), (3, 6)}
     safe_mask = [list(row) for row in unlocked_mask]
-    for sr, sc in hero_bag_cells:
-        if sr < rows and sc < cols:
-            safe_mask[sr][sc] = True
-
-    def _hero_bag_edges(cells: tuple[tuple[int, int], ...]) -> int:
-        cell_set = set(cells)
-        edges = 0
-        for rr, cc in cells:
-            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                nb = (rr + dr, cc + dc)
-                if nb in hero_bag_cells and nb not in cell_set:
-                    edges += 1
-        return edges
+    if not any(sr < rows and sc < cols and safe_mask[sr][sc] for sr, sc in hero_bag_cells):
+        for sr, sc in hero_bag_cells:
+            if sr < rows and sc < cols:
+                safe_mask[sr][sc] = True
 
     default_horiz = min_w > min_h
     if max(min_w, min_h) >= 3 and min(min_w, min_h) == 1:
         return _bag_1x3_plans(cal, safe_mask, rows, cols, default_horizontal=default_horiz)
 
-    scored_2x2: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
-    for r in range(min(rows - 1, 5)):
-        for c in range(cols - 1):
-            block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
-            if any(safe_mask[rr][cc] for rr, cc in block):
-                continue
-            shared = _shared_unlocked_edges(safe_mask, block, rows, cols)
-            if shared <= 0:
-                continue
-            hb_adj = _hero_bag_edges(block)
-            coords = tuple(Coord(row=rr, col=cc) for rr, cc in block)
-            xy = _cells_bbox_center(cal, coords)
-            center_pref = 1 if (2 <= c <= 6) else 0
-            scored_2x2.append(((1 if r <= 3 else 0, hb_adj, shared, center_pref), (xy, 0, coords)))
-    if scored_2x2:
-        scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
-        return [plan for _, plan in scored_2x2[:4]]
+    is_strict_1x2 = max(min_w, min_h) == 2 and min(min_w, min_h) == 1
+    if not is_strict_1x2:
+        scored_2x2: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
+        for r in range(min(rows - 1, 5)):
+            for c in range(cols - 1):
+                block = ((r, c), (r + 1, c), (r, c + 1), (r + 1, c + 1))
+                if any(safe_mask[rr][cc] for rr, cc in block):
+                    continue
+                shared = _shared_unlocked_edges(safe_mask, block, rows, cols)
+                if shared <= 0:
+                    continue
+                holes = _holes_left(safe_mask, block, rows, cols)
+                coords = tuple(Coord(row=rr, col=cc) for rr, cc in block)
+                xy = _cells_bbox_center(cal, coords)
+                center_pref = 1 if (2 <= c <= 6) else 0
+                scored_2x2.append(((1 if r <= 3 else 0, -holes, shared, center_pref), (xy, 0, coords)))
+        if scored_2x2:
+            scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
+            return [plan for _, plan in scored_2x2[:4]]
 
     if min_w >= 2 and min_h >= 2:
         return []
 
-    scored_1x2: list[tuple[tuple[int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
-    scored_1x1: list[tuple[tuple[int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
+    in_2x2 = _locked_2x2_cells(safe_mask, rows, cols)
+    scored_1x2: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
+    scored_1x1: list[tuple[tuple[int, int, int, int], tuple[tuple[int, int], int, tuple[Coord, ...]]]] = []
     for r in range(rows):
         for c in range(cols):
             if safe_mask[r][c]:
@@ -544,26 +622,41 @@ def _bag_candidate_plans(
             if adj_c <= 0:
                 continue
             safe_row = 1 if r <= 4 else 0
+            added_pair = False
             if r + 1 < rows and not safe_mask[r + 1][c]:
+                pair_v = ((r, c), (r + 1, c))
                 adj_b = _shared_unlocked_edges(safe_mask, ((r + 1, c),), rows, cols)
-                hb_adj = _hero_bag_edges(((r, c), (r + 1, c)))
+                holes = _holes_left(safe_mask, pair_v, rows, cols)
+                preserves_2x2 = sum(1 for rc in pair_v if rc not in in_2x2)
                 coords = (Coord(row=r, col=c), Coord(row=r + 1, col=c))
                 rot_v = 1 if default_horiz else 0
                 scored_1x2.append(
-                    ((safe_row, hb_adj, adj_c + adj_b), (_cells_bbox_center(cal, coords), rot_v, coords))
+                    (
+                        (safe_row, -holes, adj_c + adj_b, preserves_2x2),
+                        (_cells_bbox_center(cal, coords), rot_v, coords),
+                    )
                 )
-            elif c + 1 < cols and not safe_mask[r][c + 1]:
+                added_pair = True
+            if c + 1 < cols and not safe_mask[r][c + 1]:
+                pair_h = ((r, c), (r, c + 1))
                 adj_r = _shared_unlocked_edges(safe_mask, ((r, c + 1),), rows, cols)
-                hb_adj = _hero_bag_edges(((r, c), (r, c + 1)))
+                holes = _holes_left(safe_mask, pair_h, rows, cols)
+                preserves_2x2 = sum(1 for rc in pair_h if rc not in in_2x2)
                 coords = (Coord(row=r, col=c), Coord(row=r, col=c + 1))
                 rot_h = 0 if default_horiz else 1
                 scored_1x2.append(
-                    ((safe_row, hb_adj, adj_c + adj_r), (_cells_bbox_center(cal, coords), rot_h, coords))
+                    (
+                        (safe_row, -holes, adj_c + adj_r, preserves_2x2),
+                        (_cells_bbox_center(cal, coords), rot_h, coords),
+                    )
                 )
-            else:
-                hb_adj = _hero_bag_edges(((r, c),))
+                added_pair = True
+            if not added_pair:
+                preserves_2x2 = 1 if (r, c) not in in_2x2 else 0
                 coords = (Coord(row=r, col=c),)
-                scored_1x1.append(((safe_row, hb_adj, adj_c), (_cell_center(cal, coords[0]), 0, coords)))
+                scored_1x1.append(
+                    ((safe_row, 0, adj_c, preserves_2x2), (_cell_center(cal, coords[0]), 0, coords))
+                )
     scored_1x2.sort(key=lambda pair: pair[0], reverse=True)
     if min_w * min_h >= 2:
         return [plan for _, plan in scored_1x2[:4]]
@@ -585,6 +678,22 @@ def _bag_candidate_targets(
             cal, unlocked_mask, min_w=min_w, min_h=min_h
         )
     ]
+
+
+def _has_placement_room(
+    cal: CalibrationConfig,
+    unlocked_mask: list[list[bool]],
+    empty_cells: list[Coord] | tuple[Coord, ...],
+) -> bool:
+    """True when a reroll could still pay off: an empty bag cell, or floor for a new bag.
+
+    Bag room means a 1x2 floor pocket touching the current bag area (the smallest bag size
+    that shows up in practice; Fanny Pack, Toolbox). Without either, extra rerolls only find
+    items the bot cannot seat.
+    """
+    if empty_cells:
+        return True
+    return bool(_bag_candidate_targets(cal, unlocked_mask, min_w=2, min_h=1))
 
 
 def _has_contiguous_pocket(empty_cells: list[Coord], w: int, h: int) -> bool:

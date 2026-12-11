@@ -36,6 +36,8 @@ from backpack_brawl_bot.models import (
     ShopOffer,
     load_catalog,
 )
+from backpack_brawl_bot.solver.hero_policy import get_hero_policy, validate_hero_policy
+from backpack_brawl_bot.solver.hero_strategy import HERO_PROFILES
 from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.vision import BoardRecognizer, TemplateLibrary, load_calibration
 from backpack_brawl_bot.vision.battle_log import (
@@ -494,6 +496,76 @@ def test_runner_anr_storm_survives_single_flash_and_escalates_to_cold_reboot(
     assert report.stop_reason == "anr_loop_unrecoverable"
 
 
+def test_ki01_runner_stops_on_choose_progress_without_get_and_never_taps_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KI-01: Choose Progress with only 'Upload to cloud' readable must stop the run with zero taps on Upload."""
+    monkeypatch.setattr("backpack_brawl_bot.automation.runner.time.sleep", lambda _s: None)
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame = np.full((1600, 720, 3), 90, dtype=np.uint8)
+    upload_box = OcrBox(text="Upload to Cloud", score=0.98, x=150, y=900, w=200, h=80)
+
+    class _CloudOcr:
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [OcrBox(text="Choose Progress", score=0.99, x=200, y=300, w=320, h=50), upload_box]
+
+    class _UnknownRec(BoardRecognizer):
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.UNKNOWN, 0.1
+
+    clicks: list[tuple[int, int]] = []
+
+    class _Ctrl:
+        def connect(self) -> bool:
+            return True
+
+        def screencap(self) -> np.ndarray:
+            return frame
+
+        def click(self, x: int, y: int) -> bool:
+            clicks.append((x, y))
+            return True
+
+        def drag(self, *args: Any, **kwargs: Any) -> bool:
+            del args, kwargs
+            return True
+
+        def drag_and_rotate(self, *args: Any, **kwargs: Any) -> bool:
+            del args, kwargs
+            return True
+
+        def start_app(self, intent: str) -> bool:
+            del intent
+            return True
+
+        def stop_app(self, package: str) -> bool:
+            del package
+            return True
+
+    rec = _UnknownRec(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_CloudOcr())
+    runner = BotRunner(catalog=catalog, calibration=cal, recognizer=rec, runs_dir=tmp_path)
+    report = runner.run_live(
+        hero="ronan",
+        max_matches=1,
+        max_turns=5,
+        max_idle_polls=20,
+        controller=_Ctrl(),  # type: ignore[arg-type]
+        poll_delay_s=0.01,
+        collect_rewards=False,
+    )
+    assert report.stop_reason == "cloud_sync_needs_human"
+    upload_x0, upload_x1 = upload_box.x, upload_box.x + upload_box.w
+    upload_y0, upload_y1 = upload_box.y, upload_box.y + upload_box.h
+    assert not any(upload_x0 <= x <= upload_x1 and upload_y0 <= y <= upload_y1 for x, y in clicks)
+
+
 # ---------------------------------------------------------------------------
 # 6. ingest_official_encyclopedia.py scoped shape grid, HTTPS guard, atomic write (C4)
 # ---------------------------------------------------------------------------
@@ -627,9 +699,9 @@ def test_relic_modal_inspects_all_four_slots_and_drags_best_scoring_relic(
     )
     drags = [g for g in ctrl.gesture_log if g["op"] == "drag"]
     assert len(drags) == 1
-    # Slot #3 (x_frac=0.580 -> x=417 on 720w, y=0.345 -> y=552 on 1600h) must be dragged!
-    assert abs(drags[0]["x1"] - int(720 * 0.580)) <= 2
-    assert abs(drags[0]["y1"] - int(1600 * 0.345)) <= 2
+    # Slot #3 (PM-020 pixel-measured x_frac=0.588 -> x=423 on 720w, y=0.323 -> y=516 on 1600h) must be dragged!
+    assert abs(drags[0]["x1"] - int(720 * 0.588)) <= 2
+    assert abs(drags[0]["y1"] - int(1600 * 0.323)) <= 2
     assert ops[-1]["relic_name"] == "Iron Aegis Relic"
     assert "iron_aegis_relic" in tracker.relics
 
@@ -735,3 +807,709 @@ def test_parse_fight_items_boxes_and_capture_items_view() -> None:
         "Wooden Buckler",
         "Dragonleaf",
     ]
+
+
+# ---------------------------------------------------------------------------
+# 9. Calibrated Fight Stats Items anti-leak, expansion, all-19 hero policies & HERO_SELECT guard
+# ---------------------------------------------------------------------------
+
+
+def test_parse_fight_items_rejects_dropdown_and_stats_and_normalizes_typos() -> None:
+    # 1. Open dropdown menu overlay must return [] (zero phantom 'Buffs'/'Debuffs'/'Healing Prevented').
+    dropdown_open = [
+        OcrBox(text="Stats", score=0.99, x=120, y=540, w=90, h=28),
+        OcrBox(text="Buffs", score=0.99, x=120, y=680, w=90, h=28),
+        OcrBox(text="Debuffs", score=0.99, x=120, y=750, w=110, h=28),
+        OcrBox(text="★ Items", score=0.99, x=120, y=820, w=110, h=28),
+        OcrBox(text="Healing Prevented", score=0.99, x=140, y=990, w=200, h=28),
+        OcrBox(text="Hits", score=0.99, x=120, y=1050, w=70, h=24),
+        OcrBox(text="34", score=0.99, x=480, y=1050, w=40, h=24),
+    ]
+    assert parse_fight_items_boxes(dropdown_open, frame_height=1600, frame_width=720) == []
+
+    # 2. Pure Stats view (no dropdown box) must also return [].
+    stats_only = [
+        OcrBox(text="Type", score=0.99, x=50, y=620, w=60, h=24),
+        OcrBox(text="Amount", score=0.99, x=450, y=620, w=90, h=24),
+        OcrBox(text="Overheal", score=0.99, x=120, y=920, w=120, h=24),
+        OcrBox(text="Healing Prevented", score=0.99, x=120, y=985, w=200, h=24),
+        OcrBox(text="Attacks Dodged", score=0.99, x=120, y=1240, w=180, h=24),
+    ]
+    assert parse_fight_items_boxes(stats_only, frame_height=1600, frame_width=720) == []
+
+    # 3. OCR typo 'Infliet Bleed' + bottom row at cy=0.913 + float metric '5.4'.
+    items_real = [
+        OcrBox(text="★ Items", score=0.99, x=70, y=590, w=100, h=28),
+        OcrBox(text="Type", score=0.99, x=50, y=675, w=60, h=24),
+        OcrBox(text="Amount", score=0.99, x=450, y=675, w=90, h=24),
+        OcrBox(text="Training Blade", score=0.99, x=110, y=740, w=180, h=28),
+        OcrBox(text="Remove Stamina", score=0.99, x=110, y=790, w=180, h=24),
+        OcrBox(text="5.4", score=0.99, x=470, y=790, w=50, h=24),
+        OcrBox(text="Infliet Bleed", score=0.99, x=110, y=840, w=160, h=24),
+        OcrBox(text="2", score=0.99, x=470, y=840, w=30, h=24),
+        OcrBox(text="Cactus", score=0.99, x=110, y=1400, w=100, h=28),
+        OcrBox(text="Gain Thorns", score=0.99, x=110, y=1460, w=140, h=24),
+        OcrBox(text="3", score=0.99, x=470, y=1460, w=30, h=24),
+    ]
+    parsed = parse_fight_items_boxes(items_real, frame_height=1600, frame_width=720)
+    assert [it.name for it in parsed] == ["Training Blade", "Cactus"]
+    assert parsed[0].debuffs == 2
+    assert parsed[0].metrics["remove stamina"] == 5.4
+    assert parsed[0].metrics["inflict bleed"] == 2.0
+    assert parsed[1].buffs == 3
+    assert parsed[1].metrics["gain thorns"] == 3.0
+
+
+def test_capture_items_expands_collapsed_rows_and_blocks_cross_tab_leak() -> None:
+    cal = load_calibration()
+    catalog = load_catalog()
+    # Real tab brightness frames: left bright = player active, right bright = opponent active.
+    left_active = np.full((1600, 720, 3), 25, dtype=np.uint8)
+    left_active[140:185, 30:330] = 80
+    right_active = np.full((1600, 720, 3), 25, dtype=np.uint8)
+    right_active[140:185, 390:690] = 80
+
+    # Sequence of frames returned by screencap():
+    # 1. Player Stats (left_active)
+    # 2. Opp Stats (right_active)
+    # 3. Dropdown open (right_active)
+    # 4. Opp ★ Items COLLAPSED (right_active) -> triggers header ▼ expand tap!
+    # 5. Opp ★ Items EXPANDED (right_active)
+    # 6. Player tab switch attempt #1 STILL right_active (slow SwiftShader) -> MUST RETRY!
+    # 7. Player tab switch attempt #2 left_active -> reads real Player ★ Items!
+    # 8. Back verification frame
+    frames = [
+        left_active,
+        right_active,
+        right_active,
+        right_active,
+        right_active,
+        right_active,
+        left_active,
+        left_active,
+    ]
+    seq_boxes = [
+        [
+            OcrBox(text="Fight statistics", score=0.99, x=260, y=70, w=200, h=35),
+            OcrBox(text="Damage dealt: 120", score=0.99, x=140, y=320, w=200, h=28),
+            OcrBox(text="Stats", score=0.99, x=120, y=545, w=90, h=28),
+            OcrBox(text="18.0s", score=0.99, x=620, y=1530, w=70, h=24),
+        ],
+        [
+            OcrBox(text="Fight statistics", score=0.99, x=260, y=70, w=200, h=35),
+            OcrBox(text="Damage dealt: 80", score=0.99, x=140, y=320, w=200, h=28),
+            OcrBox(text="Stats", score=0.99, x=120, y=545, w=90, h=28),
+            OcrBox(text="18.0s", score=0.99, x=620, y=1530, w=70, h=24),
+        ],
+        [
+            OcrBox(text="Stats", score=0.99, x=120, y=640, w=90, h=28),
+            OcrBox(text="★ Items", score=0.99, x=120, y=800, w=110, h=28),
+        ],
+        # Collapsed Opponent ★ Items (no metric rows yet!)
+        [
+            OcrBox(text="★ Items", score=0.99, x=120, y=545, w=110, h=28),
+            OcrBox(text="Type", score=0.99, x=55, y=625, w=60, h=24),
+            OcrBox(text="Amount", score=0.99, x=455, y=625, w=90, h=24),
+            OcrBox(text="Welding Torch", score=0.99, x=120, y=700, w=160, h=28),
+        ],
+        # Expanded Opponent ★ Items (after header chevron tap!)
+        [
+            OcrBox(text="★ Items", score=0.99, x=120, y=545, w=110, h=28),
+            OcrBox(text="Type", score=0.99, x=55, y=625, w=60, h=24),
+            OcrBox(text="Amount", score=0.99, x=455, y=625, w=90, h=24),
+            OcrBox(text="Welding Torch", score=0.99, x=120, y=700, w=160, h=28),
+            OcrBox(text="Damage", score=0.99, x=120, y=755, w=100, h=24),
+            OcrBox(text="80", score=0.99, x=470, y=755, w=40, h=24),
+        ],
+        # Delayed Player tab click #1 (still showing opponent!)
+        [
+            OcrBox(text="★ Items", score=0.99, x=120, y=545, w=110, h=28),
+            OcrBox(text="Welding Torch", score=0.99, x=120, y=700, w=160, h=28),
+        ],
+        # Confirmed Player tab click #2 (real player item!)
+        [
+            OcrBox(text="★ Items", score=0.99, x=120, y=545, w=110, h=28),
+            OcrBox(text="Type", score=0.99, x=55, y=625, w=60, h=24),
+            OcrBox(text="Amount", score=0.99, x=455, y=625, w=90, h=24),
+            OcrBox(text="Frost Cleaver", score=0.99, x=120, y=700, w=160, h=28),
+            OcrBox(text="Damage", score=0.99, x=120, y=755, w=100, h=24),
+            OcrBox(text="120", score=0.99, x=470, y=755, w=45, h=24),
+        ],
+        [OcrBox(text="Victory!", score=0.99, x=300, y=300, w=160, h=40)],
+    ]
+
+    class _SeqOcr:
+        def __init__(self) -> None:
+            self.idx = 0
+
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            res = seq_boxes[min(self.idx, len(seq_boxes) - 1)]
+            self.idx += 1
+            return res
+
+    ctrl = DryRunController(frames=frames, resolution=(720, 1600))
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_SeqOcr())
+    assessment, _g = capture_and_assess_battle_log(
+        ctrl,
+        rec,
+        left_active,
+        cal,
+        outcome="WIN",
+        capture_opponent=True,
+        capture_items=True,
+        settle_delay_s=0.01,
+    )
+    assert assessment is not None
+    assert assessment.opponent is not None
+    assert [(it.name, it.damage) for it in assessment.opponent.items] == [("Welding Torch", 80)]
+    assert [(it.name, it.damage) for it in assessment.player.items] == [("Frost Cleaver", 120)]
+
+
+def test_all_19_heroes_have_contradiction_free_synthesized_policies() -> None:
+    catalog = load_catalog()
+    for hero_id in sorted(HERO_PROFILES):
+        pol = get_hero_policy(hero_id)
+        assert pol.hero == hero_id
+        assert len(pol.tier_s) >= 15, f"{hero_id} should have rich tier_s"
+        assert validate_hero_policy(pol, catalog) == []
+
+    # Dorf keeps mining items safe; Pepper keeps wooden spoon safe.
+    dorf_pol = get_hero_policy("dorf")
+    assert not dorf_pol.is_junk_storage("rock")
+    assert not dorf_pol.is_junk_storage("coal")
+    pepper_pol = get_hero_policy("pepper")
+    assert pepper_pol.is_tier_s("wooden spoon")
+    assert not pepper_pol.is_junk_board("wooden spoon")
+
+
+def test_parse_fight_items_fuzzy_typo_merged_percent_and_idempotent_buffs() -> None:
+    boxes = [
+        OcrBox(text="★ Items", score=0.99, x=70, y=590, w=100, h=28),
+        OcrBox(text="Type", score=0.99, x=50, y=675, w=60, h=24),
+        OcrBox(text="Amount", score=0.99, x=450, y=675, w=90, h=24),
+        OcrBox(text="Excalibur", score=0.99, x=110, y=740, w=140, h=28),
+        OcrBox(text="Darnage", score=0.99, x=110, y=790, w=110, h=24),
+        OcrBox(text="1.2K 65%", score=0.99, x=470, y=790, w=90, h=24),
+        OcrBox(text="Gain Thorns", score=0.99, x=110, y=840, w=130, h=24),
+        OcrBox(text="5", score=0.99, x=470, y=840, w=30, h=24),
+        # Duplicate OCR box for same metric row must not double-count buffs!
+        OcrBox(text="Gain Thorns", score=0.98, x=112, y=842, w=130, h=24),
+        OcrBox(text="5", score=0.98, x=472, y=842, w=30, h=24),
+    ]
+    parsed = parse_fight_items_boxes(boxes, frame_height=1600, frame_width=720)
+    assert len(parsed) == 1
+    assert parsed[0].name == "Excalibur"
+    assert parsed[0].damage == 1200
+    assert parsed[0].buffs == 5
+
+
+def test_hero_select_aborts_on_locked_hero_unlock_button_and_confirm_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("backpack_brawl_bot.automation.runner.time.sleep", lambda _s: None)
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _HeroSelectRec(BoardRecognizer):
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.HERO_SELECT, 0.98
+
+    # Case 1 (C2): Locked hero shows name in top banner but bottom button says "Unlock 900".
+    class _LockedOcr:
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="Celeste", score=0.99, x=300, y=120, w=120, h=36),
+                OcrBox(text="Unlock", score=0.99, x=280, y=1480, w=120, h=40),
+                OcrBox(text="900", score=0.99, x=410, y=1480, w=60, h=40),
+            ]
+
+    ctrl1 = DryRunController(frames=[frame] * 5, resolution=(720, 1600))
+    rec1 = _HeroSelectRec(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_LockedOcr())
+    runner1 = BotRunner(catalog=catalog, calibration=cal, recognizer=rec1, runs_dir=tmp_path)
+    res1 = runner1.run_live(
+        controller=ctrl1, max_matches=1, max_turns=5, poll_delay_s=0.01, hero="celeste", collect_rewards=False
+    )
+    assert res1.stop_reason == "hero_locked_or_not_play:celeste"
+    # Zero clicks on hero_play center zone (200 <= x <= 520, y > 1400); only bottom-left Back (x < 120) allowed!
+    assert not [
+        g for g in ctrl1.gesture_log if g["op"] == "click" and 200 <= g["x"] <= 520 and g["y"] > 1400
+    ]
+
+    # Case 2 (W1): Banner never switches to requested hero -> aborts after 3 attempts, never clicks Play!
+    class _StuckBannerOcr:
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="Ronan", score=0.99, x=300, y=120, w=120, h=36),
+                OcrBox(text="Skara", score=0.99, x=400, y=700, w=100, h=36),
+                OcrBox(text="Play", score=0.99, x=310, y=1480, w=100, h=40),
+            ]
+
+    ctrl2 = DryRunController(frames=[frame] * 12, resolution=(720, 1600))
+    rec2 = _HeroSelectRec(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_StuckBannerOcr())
+    runner2 = BotRunner(catalog=catalog, calibration=cal, recognizer=rec2, runs_dir=tmp_path)
+    res2 = runner2.run_live(
+        controller=ctrl2, max_matches=1, max_turns=5, poll_delay_s=0.01, hero="skara", collect_rewards=False
+    )
+    assert res2.stop_reason == "hero_select_unconfirmed:skara"
+    assert not [g for g in ctrl2.gesture_log if g["op"] == "click" and g["y"] > 1400]
+
+
+def test_battle_log_already_on_items_zero_gestures_still_captures_player_items() -> None:
+    """C1 regression: even when opponent ★ Items takes 0 gestures (already expanded), player tab must be visited."""
+    cal = load_calibration()
+    catalog = load_catalog()
+    left_active = np.full((1600, 720, 3), 25, dtype=np.uint8)
+    left_active[140:185, 30:330] = 80
+    right_active = np.full((1600, 720, 3), 25, dtype=np.uint8)
+    right_active[140:185, 390:690] = 80
+
+    # 1: Player Stats, 2: Opp already on ★ Items (expanded, 0 gestures!), 3: Player tab ★ Items, 4: Back
+    frames = [left_active, right_active, left_active, left_active]
+    seq_boxes = [
+        [
+            OcrBox(text="Fight statistics", score=0.99, x=260, y=70, w=200, h=35),
+            OcrBox(text="Damage dealt: 90", score=0.99, x=140, y=320, w=200, h=28),
+            OcrBox(text="Stats", score=0.99, x=120, y=545, w=90, h=28),
+            OcrBox(text="15.0s", score=0.99, x=620, y=1530, w=70, h=24),
+        ],
+        [
+            OcrBox(text="Fight statistics", score=0.99, x=260, y=70, w=200, h=35),
+            OcrBox(text="Damage dealt: 40", score=0.99, x=140, y=320, w=200, h=28),
+            OcrBox(text="★ Items", score=0.99, x=120, y=545, w=110, h=28),
+            OcrBox(text="Type", score=0.99, x=55, y=625, w=60, h=24),
+            OcrBox(text="Amount", score=0.99, x=455, y=625, w=90, h=24),
+            OcrBox(text="Cinderstaff", score=0.99, x=120, y=700, w=160, h=28),
+            OcrBox(text="Damage", score=0.99, x=120, y=755, w=100, h=24),
+            OcrBox(text="40", score=0.99, x=470, y=755, w=40, h=24),
+        ],
+        [
+            OcrBox(text="★ Items", score=0.99, x=120, y=545, w=110, h=28),
+            OcrBox(text="Type", score=0.99, x=55, y=625, w=60, h=24),
+            OcrBox(text="Amount", score=0.99, x=455, y=625, w=90, h=24),
+            OcrBox(text="Frost Cleaver", score=0.99, x=120, y=700, w=160, h=28),
+            OcrBox(text="Damage", score=0.99, x=120, y=755, w=100, h=24),
+            OcrBox(text="90", score=0.99, x=470, y=755, w=40, h=24),
+        ],
+        [OcrBox(text="Victory!", score=0.99, x=300, y=300, w=160, h=40)],
+    ]
+
+    class _SeqOcr:
+        def __init__(self) -> None:
+            self.idx = 0
+
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            res = seq_boxes[min(self.idx, len(seq_boxes) - 1)]
+            self.idx += 1
+            return res
+
+    ctrl = DryRunController(frames=frames, resolution=(720, 1600))
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_SeqOcr())
+    assessment, _g = capture_and_assess_battle_log(
+        ctrl, rec, left_active, cal, outcome="WIN", capture_opponent=True, capture_items=True, settle_delay_s=0.01
+    )
+    assert assessment is not None
+    assert assessment.opponent is not None
+    assert [(it.name, it.damage) for it in assessment.opponent.items] == [("Cinderstaff", 40)]
+    assert [(it.name, it.damage) for it in assessment.player.items] == [("Frost Cleaver", 90)]
+
+
+def test_free_rotation_hero_popup_aborts_as_unowned_trial_never_plays_or_buys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("backpack_brawl_bot.automation.runner.time.sleep", lambda _s: None)
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _PopupOnceRec(BoardRecognizer):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.calls = 0
+
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            self.calls += 1
+            return (ScreenState.POPUP, 0.90) if self.calls == 1 else (ScreenState.HOME, 0.95)
+
+    class _RotationPopupOcr:
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="Tink", score=0.99, x=300, y=540, w=120, h=36),
+                OcrBox(text="Buy hero", score=0.99, x=140, y=960, w=160, h=48),
+                OcrBox(text="Play", score=0.99, x=410, y=960, w=140, h=48),
+            ]
+
+    ctrl = DryRunController(frames=[frame] * 4, resolution=(720, 1600))
+    rec = _PopupOnceRec(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_RotationPopupOcr())
+    runner = BotRunner(catalog=catalog, calibration=cal, recognizer=rec, runs_dir=tmp_path)
+    res = runner.run_live(
+        controller=ctrl,
+        max_matches=1,
+        max_turns=1,
+        max_idle_polls=1,
+        poll_delay_s=0.01,
+        hero="tink",
+        collect_rewards=False,
+    )
+    assert res.stop_reason == "hero_unowned_trial:tink"
+    clicks = [g for g in ctrl.gesture_log if g["op"] == "click"]
+    # Must NEVER click Buy hero (220, 984) or Play (480, 984); only backdrop/Back clicks allowed!
+    assert not [c for c in clicks if 120 <= c["x"] <= 600 and 850 <= c["y"] <= 1150]
+
+
+def test_unowned_hero_below_not_owned_divider_skips_cleanly_without_clicking_tile_or_play(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("backpack_brawl_bot.automation.runner.time.sleep", lambda _s: None)
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _HeroSelectRec(BoardRecognizer):
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            return ScreenState.HERO_SELECT, 0.98
+
+    class _NotOwnedOcr:
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="Ronan", score=0.99, x=300, y=120, w=120, h=36),
+                OcrBox(text="Not owned", score=0.99, x=280, y=1160, w=160, h=32),
+                OcrBox(text="Celeste", score=0.99, x=80, y=1320, w=110, h=32),
+                OcrBox(text="Play", score=0.99, x=310, y=1480, w=100, h=40),
+            ]
+
+    # 1. Visible below 'Not owned' divider (Celeste) -> immediate graceful skip!
+    ctrl1 = DryRunController(frames=[frame] * 4, resolution=(720, 1600))
+    rec1 = _HeroSelectRec(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_NotOwnedOcr())
+    res1 = BotRunner(catalog=catalog, calibration=cal, recognizer=rec1, runs_dir=tmp_path).run_live(
+        controller=ctrl1, max_matches=1, max_turns=5, poll_delay_s=0.0, hero="celeste", collect_rewards=False
+    )
+    assert res1.stop_reason == "hero_unowned:celeste"
+    assert [g for g in ctrl1.gesture_log if g["op"] == "click"] == []
+
+    # 2. Off-screen below 'Not owned' divider (Kragg: not in owned grid, no calibrated slot) -> skip!
+    ctrl2 = DryRunController(frames=[frame] * 4, resolution=(720, 1600))
+    res2 = BotRunner(catalog=catalog, calibration=cal, recognizer=rec1, runs_dir=tmp_path).run_live(
+        controller=ctrl2, max_matches=1, max_turns=5, poll_delay_s=0.0, hero="kragg", collect_rewards=False
+    )
+    assert res2.stop_reason == "hero_unowned:kragg"
+    assert [g for g in ctrl2.gesture_log if g["op"] == "click"] == []
+
+
+def test_pm032_optional_bottom_sheet_dismisses_while_forced_update_taps_update() -> None:
+    """Opus R6 C1: optional Play Flexible Update bottom sheet dismisses once; forced update taps Update."""
+    from backpack_brawl_bot.automation.runner import _handle_unknown_screen
+
+    frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+    class _BoxesOcr:
+        def __init__(self, boxes: list[OcrBox]) -> None:
+            self._boxes = boxes
+            self.ocr_fn = self
+
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return self._boxes
+
+    # 1. Optional Play Flexible Update bottom sheet AFTER 5 boot loading polls -> dismiss via scrim/close tap!
+    opt_boxes = [
+        OcrBox(text="Google Play", score=0.99, x=80, y=1380, w=240, h=48),
+        OcrBox(text="Update available", score=0.99, x=80, y=1480, w=320, h=48),
+        OcrBox(text="Backpack Brawl", score=0.99, x=80, y=1580, w=300, h=44),
+        OcrBox(text="Update", score=0.99, x=300, y=2120, w=480, h=80),
+    ]
+    ctrl1 = DryRunController(frames=[frame], resolution=(1080, 2400))
+    act1, _, _ = _handle_unknown_screen(
+        frame, _BoxesOcr(opt_boxes), ctrl1, idle_polls=6, optional_update_dismiss_attempts=0
+    )
+    assert act1 == "dismiss_optional_update"
+
+    # 2. If 2 dismiss attempts failed to clear it, fall through to Update (zero infinite loop!).
+    ctrl2 = DryRunController(frames=[frame], resolution=(1080, 2400))
+    act2, _, _ = _handle_unknown_screen(
+        frame, _BoxesOcr(opt_boxes), ctrl2, idle_polls=8, optional_update_dismiss_attempts=2
+    )
+    assert act2 == "ocr_tap:Update"
+
+    # 3. Full-screen Play Core IMMEDIATE forced update (top-half text + "To use this app") -> Update immediately!
+    forced_boxes = [
+        OcrBox(text="Google Play", score=0.99, x=80, y=220, w=240, h=48),
+        OcrBox(text="Update available", score=0.99, x=80, y=340, w=320, h=48),
+        OcrBox(text="Backpack Brawl", score=0.99, x=80, y=460, w=300, h=44),
+        OcrBox(text="To use this app, download the latest version", score=0.99, x=80, y=560, w=720, h=44),
+        OcrBox(text="Update", score=0.99, x=300, y=2120, w=480, h=80),
+    ]
+    ctrl3 = DryRunController(frames=[frame], resolution=(1080, 2400))
+    act3, _, _ = _handle_unknown_screen(frame, _BoxesOcr(forced_boxes), ctrl3, idle_polls=0)
+    assert act3 == "ocr_tap:Update"
+
+
+def test_pm034_popup_optional_update_taps_not_now_never_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PM-034: In-game 'New update! [Not now] [Update]' POPUP taps Not now, never Update."""
+    monkeypatch.setattr("backpack_brawl_bot.automation.runner.time.sleep", lambda _s: None)
+    cal = load_calibration()
+    catalog = load_catalog()
+    frame = np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _PopupOnceRec(BoardRecognizer):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.calls = 0
+
+        def classify_screen(self, image: np.ndarray) -> tuple[ScreenState, float]:
+            del image
+            self.calls += 1
+            return (ScreenState.POPUP, 0.85) if self.calls == 1 else (ScreenState.HOME, 0.95)
+
+    class _OptUpdatePopupOcr:
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="New update!", score=0.99, x=220, y=540, w=260, h=40),
+                OcrBox(text="8.0.2 is available!", score=0.99, x=180, y=620, w=340, h=40),
+                OcrBox(text="Not now", score=0.99, x=130, y=900, w=180, h=60),
+                OcrBox(text="Update", score=0.99, x=420, y=900, w=180, h=60),
+            ]
+
+    ctrl = DryRunController(frames=[frame] * 3, resolution=(720, 1600))
+    rec = _PopupOnceRec(cal=cal, templates=TemplateLibrary(), catalog=catalog, ocr_fn=_OptUpdatePopupOcr())
+    BotRunner(catalog=catalog, calibration=cal, recognizer=rec, runs_dir=tmp_path).run_live(
+        controller=ctrl, max_matches=1, max_turns=1, max_idle_polls=1, poll_delay_s=0.01, collect_rewards=False
+    )
+    clicks = [g for g in ctrl.gesture_log if g["op"] == "click"]
+    assert clicks, "Expected Not now click on optional update POPUP"
+    assert clicks[0]["x"] == 220 and clicks[0]["y"] == 930
+
+
+def test_pm035_stuck_loading_uses_wall_clock_and_protects_downloading() -> None:
+    """PM-035: Wall-clock >=210s recovers GAIN12 'Stuck loading?' without aborting '% Downloading...'."""
+    from backpack_brawl_bot.automation.runner import _handle_unknown_screen
+
+    frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+
+    class _BoxesOcr:
+        def __init__(self, boxes: list[OcrBox]) -> None:
+            self._boxes = boxes
+            self.ocr_fn = self
+
+        def __call__(self, img: np.ndarray) -> str:
+            del img
+            return ""
+
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return self._boxes
+
+    stuck_boxes = [
+        OcrBox(text="Loading..", score=0.99, x=420, y=1800, w=240, h=48),
+        OcrBox(text="Stuck loading?", score=0.99, x=400, y=2100, w=280, h=44),
+    ]
+    # Under 240s (normal SwiftShader cold boot takes ~201-220s) -> keep waiting cleanly!
+    ctrl1 = DryRunController(frames=[frame], resolution=(1080, 2400))
+    act1, _, _ = _handle_unknown_screen(
+        frame, _BoxesOcr(stuck_boxes), ctrl1, idle_polls=5, loading_elapsed_s=220.0
+    )
+    assert act1 == "loading_wait"
+
+    # At >= 240s wall-clock (PM-058, even with idle_polls=6) -> force-relaunch!
+    ctrl2 = DryRunController(frames=[frame], resolution=(1080, 2400))
+    act2, _, _ = _handle_unknown_screen(
+        frame, _BoxesOcr(stuck_boxes), ctrl2, idle_polls=6, loading_elapsed_s=245.0
+    )
+    assert act2 == "relaunch_app"
+
+    # Active Downloading... must NEVER be aborted even at >= 400s!
+    dl_boxes = [
+        OcrBox(text="45% Downloading...", score=0.99, x=320, y=1800, w=400, h=48),
+        OcrBox(text="Stuck loading?", score=0.99, x=400, y=2100, w=280, h=44),
+    ]
+    ctrl3 = DryRunController(frames=[frame], resolution=(1080, 2400))
+    act3, _, _ = _handle_unknown_screen(
+        frame, _BoxesOcr(dl_boxes), ctrl3, idle_polls=12, loading_elapsed_s=420.0
+    )
+    assert act3 == "loading_wait"
+
+
+def test_pm055_boon_modal_reclicks_choose_once_when_still_visible() -> None:
+    """PM-055: When first Boon Choose tap is dropped, re-click verified Choose button once cleanly."""
+    from unittest.mock import MagicMock
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import load_catalog
+    from backpack_brawl_bot.models.schemas import GameState, GridState, ScreenState
+
+    cal = load_calibration()
+    cat = load_catalog()
+    fh, fw = cal.resolution.height, cal.resolution.width
+    boon_frame = np.zeros((fh, fw, 3), dtype=np.uint8)
+    shop_frame = np.full((fh, fw, 3), 25, dtype=np.uint8)
+
+    boon_boxes = [
+        OcrBox(text="Choose a Boon", score=0.99, x=240, y=180, w=240, h=40),
+        OcrBox(text="Poison Thorns", score=0.98, x=100, y=420, w=160, h=36),
+        OcrBox(text="Choose", score=0.99, x=120, y=620, w=120, h=44),
+        OcrBox(text="Regeneration", score=0.98, x=440, y=420, w=160, h=36),
+        OcrBox(text="Choose", score=0.99, x=460, y=620, w=120, h=44),
+    ]
+    call_n = {"ocr": 0}
+
+    class _BoonOcr:
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            call_n["ocr"] += 1
+            # First detect (modal detection) + second detect (post-click still stuck) -> Boon still open.
+            return boon_boxes if call_n["ocr"] <= 2 else []
+
+    ctrl = MagicMock()
+    ctrl.screencap.side_effect = [boon_frame, shop_frame, shop_frame]
+    rec = MagicMock()
+    rec.ocr_fn = _BoonOcr()
+
+    act = BackpackShopTurnAction(
+        controller=ctrl,
+        recognizer=rec,
+        catalog=cat,
+        calibration=cal,
+        hero="mycella",
+        settle_delay_s=0.01,
+    )
+    act._sleep = lambda _s: None  # type: ignore[method-assign]
+    init_state = GameState(
+        screen=ScreenState.SHOP,
+        hero="mycella",
+        round_num=11,
+        gold=82,
+        lives=3,
+        grid=GridState(rows=6, cols=9, unlocked_mask=[[True] * 9 for _ in range(6)], placed_items=[]),
+        shop_offers=[],
+    )
+    ops: list[dict] = []
+    act._handle_preturn_relic_or_boon(
+        boon_frame,
+        init_state,
+        cal,
+        0,
+        ops,
+        lambda _r, _f: init_state,
+    )
+    assert [op["kind"] for op in ops] == ["choose_boon", "choose_boon_retry"]
+    assert ctrl.click.call_count == 2
+
+
+def test_pm057_mid_shop_android_anr_dismisses_wait_before_dimmed_modal_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PM-057: _dismiss_dimmed_modal_if_open must detect Android ANR white card and tap 'Wait' immediately."""
+    from unittest.mock import MagicMock
+
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import load_catalog
+
+    monkeypatch.setattr("backpack_brawl_bot.automation.storage_ops.time.sleep", lambda _s: None)
+    cal = load_calibration()
+    fh, fw = cal.resolution.height, cal.resolution.width
+    anr_frame = np.full((fh, fw, 3), 240, dtype=np.uint8)  # Bright Material white ANR card across center band
+    clean_frame = np.full((fh, fw, 3), 130, dtype=np.uint8)  # Normal shop brightness (not dimmed)
+
+    class _AnrOcr:
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="Backpack Brawl isn't responding", score=0.99, x=140, y=1040, w=760, h=48),
+                OcrBox(text="Close app", score=0.99, x=180, y=1180, w=240, h=48),
+                OcrBox(text="Wait", score=0.99, x=220, y=1304, w=200, h=48),
+            ]
+
+    ctrl = MagicMock()
+    ctrl.screencap.return_value = clean_frame
+    rec = MagicMock()
+    rec.ocr_fn = _AnrOcr()
+    act = BackpackShopTurnAction(
+        controller=ctrl,
+        recognizer=rec,
+        catalog=load_catalog(),
+        calibration=cal,
+        hero="mycella",
+        settle_delay_s=0.01,
+    )
+    ops: list[dict] = []
+    out = act._dismiss_dimmed_modal_if_open(anr_frame, ops)
+    assert out is clean_frame
+    assert ops == [{"kind": "dismiss_android_anr", "button": "wait"}]
+    ctrl.click.assert_called_once_with(320, 1328)
+
+    # Opus R9 C1: If OCR drops 'Wait' on an ANR dialog, must return None (NEVER tap 'Close app'!).
+    from backpack_brawl_bot.automation.storage_vision import detect_android_anr_dismiss_point
+
+    class _MissingWaitAnrOcr:
+        def detect_boxes(self, img: np.ndarray) -> list[OcrBox]:
+            del img
+            return [
+                OcrBox(text="Backpack Brawl isn't responding", score=0.99, x=140, y=1040, w=760, h=48),
+                OcrBox(text="Close app", score=0.99, x=180, y=1180, w=240, h=48),
+            ]
+
+    assert detect_android_anr_dismiss_point(anr_frame, _MissingWaitAnrOcr()) is None
+
+
+def test_pm068_dynamic_unique_modal_sprite_centers() -> None:
+    """PM-068: _detect_reward_modal_slots_x locates shifted narrow Unique sprites on matte brown card & falls back on blank frames."""
+    from backpack_brawl_bot.automation.shop_ops import _detect_reward_modal_slots_x
+
+    fh, fw = 2400, 1080
+    # Blank black frame -> returns () (falls back cleanly to static coordinates).
+    assert _detect_reward_modal_slots_x(np.zeros((fh, fw, 3), dtype=np.uint8), is_unique_modal=True) == ()
+
+    # Matte dark-brown card (BGR ~48, 52, 65) with 3 shifted sprites at x=0.33, 0.56, 0.72.
+    card = np.full((fh, fw, 3), (48, 52, 65), dtype=np.uint8)
+    for cx_f, half_w in ((0.335, 95), (0.560, 40), (0.725, 55)):
+        cx = int(fw * cx_f)
+        card[int(fh * 0.29) : int(fh * 0.36), cx - half_w : cx + half_w] = (90, 175, 220)
+    xs = _detect_reward_modal_slots_x(card, is_unique_modal=True)
+    assert len(xs) == 3
+    assert abs(xs[0] - 0.335) < 0.015
+    assert abs(xs[1] - 0.560) < 0.015
+    assert abs(xs[2] - 0.725) < 0.015

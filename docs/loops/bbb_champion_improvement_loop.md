@@ -9,7 +9,7 @@
 ## Grounded Execution Sequence
 
 1. **Preflight (Fresh State)**
-   - Confirm `emulator-5554` is `device` (`adb devices -l`), `BBB Live Feed` responds `200` on `http://127.0.0.1:8766/live`, and `run_architecture_and_data_audit().healthy` is `True`.
+   - Confirm the target device (`bbb doctor`, "Target device" line) is `device` (`adb devices -l`), `BBB Live Feed` responds `200` on `http://127.0.0.1:8766/live`, and `run_architecture_and_data_audit().healthy` is `True`.
    - Record current incumbent metrics from `data/optimized_strategies.json`, `data/live_calibration_feedback.json`, and `runs/latest_digest.json`.
 
 2. **Stage 1 — Live Holdout Burst (Ground Truth)**
