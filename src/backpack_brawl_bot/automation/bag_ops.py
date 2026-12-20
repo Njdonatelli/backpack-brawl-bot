@@ -462,8 +462,9 @@ class BagOpsMixin:
         close_btn = _button_center(cal, "storage_close") or (int(fw * 0.50), int(fh * 0.553))
         toggle_btn = _button_center(cal, "bag_layer_toggle") or (int(fw * 0.835), int(fh * 0.575))
 
-        # When Storage is open, the Inventory grid shifts upward by exact 720px on 2400px height.
-        y_shift = round(720 * fh / 2400)
+        # Derive vertical shift when Storage opens directly from calibrated open/close buttons
+        # (exact 722px on 1080x2400 and exact 875px on native Tab S8+ 1752x2800).
+        y_shift = max(round(600 * fh / 2400), open_btn[1] - close_btn[1])
         src_pts = [_cell_center(cal, c) for c in move.src_cells]
         dst_pts = [_cell_center(cal, c) for c in move.dst_cells]
         src_x = round(sum(p[0] for p in src_pts) / len(src_pts))

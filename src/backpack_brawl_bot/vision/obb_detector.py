@@ -243,7 +243,10 @@ class ObbDetector:
         if indices is None or len(indices) == 0:
             return []
 
-        storage_y_thresh = int(fh * 0.844)
+        scaled_cal = cal.scale_to(fh, fw)
+        board_bottom = scaled_cal.board_grid.y + scaled_cal.board_grid.height
+        scaled_cell_h = scaled_cal.board_grid.height / max(1, scaled_cal.board_grid.rows)
+        storage_y_thresh = max(int(fh * 0.844), int(board_bottom + scaled_cell_h * 0.35))
         pill_x0, pill_x1 = int(fw * 0.36), int(fw * 0.64)
         pill_y1 = int(fh * 0.880)
 

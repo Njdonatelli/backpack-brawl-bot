@@ -22,14 +22,17 @@ def _find_storage_item_blobs(
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
     if fh < 64 or fw < 64:
         return []
-    y0 = int(fh * 0.844)
+    cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
+    cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
+    scaled_cal = calibration.scale_to(fh, fw)
+    board_bottom = scaled_cal.board_grid.y + scaled_cal.board_grid.height
+    scaled_cell_h = scaled_cal.board_grid.height / max(1, scaled_cal.board_grid.rows)
+    # Clear the bottom gold board frame on wider 16:10 tablets (e.g. Tab S8+ 1752x2800).
+    y0 = max(int(fh * 0.844), int(board_bottom + scaled_cell_h * 0.35))
     y1 = int(fh * 0.990)
     roi = frame[y0:y1, :]
     if roi.size == 0 or float(roi.std()) < 8.0:
         return []
-
-    cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
-    cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
 
     # Pass 0 (Trained YOLO11-OBB ONNX Detector): exact oriented bounding boxes for rotated
     # Storage bags (1x1..2x3) and items (1x1..1x4) on live phone frames (~45ms on CPU).

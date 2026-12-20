@@ -123,7 +123,7 @@ def test_run_pipeline_skips_when_unchanged_and_reruns_on_new_log_or_force(
         total_items = 1
         missing_shape_count = 0
         tooltip_cache_corrupt_count = 0
-        blocking_issues: list[str] = []
+        blocking_issues: tuple[str, ...] = ()
         review_model = "test"
         implementation_model = "test"
 
@@ -139,7 +139,10 @@ def test_run_pipeline_skips_when_unchanged_and_reruns_on_new_log_or_force(
     # First run executes steps and saves fingerprint.
     res1 = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True)
     assert "skipped" not in res1
-    assert len(steps_called) == 2
+    assert len(steps_called) == 1
+    assert "live_calibration" in res1
+    assert "ev_calibration" in res1
+    assert (tmp_path / "data" / "ev_weights_calibrated.json").is_file()
 
     # Second run with no new substantial runs short-circuits.
     steps_called.clear()
@@ -151,14 +154,14 @@ def test_run_pipeline_skips_when_unchanged_and_reruns_on_new_log_or_force(
     # Force bypasses short-circuit.
     res_force = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True, force=True)
     assert "skipped" not in res_force
-    assert len(steps_called) == 2
+    assert len(steps_called) == 1
 
     # New substantial log triggers re-run without force.
     steps_called.clear()
     _make_old_run(runs_dir / "run_2.jsonl", 2000, age_s=60.0)
     res3 = auto_improve.run_pipeline(repo_root=tmp_path, skip_sweep=True)
     assert "skipped" not in res3
-    assert len(steps_called) == 2
+    assert len(steps_called) == 1
 
 
 def test_atomic_strategy_promotion_replaces_without_leftover_tmp(tmp_path: Path, monkeypatch) -> None:
@@ -178,3 +181,14 @@ def test_atomic_strategy_promotion_replaces_without_leftover_tmp(tmp_path: Path,
     assert res["cand_win_rate"] == 0.75
     assert auto_improve._strategy_win_rate(strat_path, "ronan", "gold") == 0.75
     assert not strat_path.with_suffix(".json.tmp").exists()
+
+    # Promoting a second hero merges cleanly and preserves ronan/gold.
+    def _fake_skara_step(cmd: list[str], cwd: Path, timeout_s: int = 1800) -> None:
+        out_idx = cmd.index("--output") + 1
+        _write_strategy(Path(cmd[out_idx]), "skara", "gold", 0.65)
+
+    monkeypatch.setattr(auto_improve, "_run_step", _fake_skara_step)
+    res_s = auto_improve._run_gated_sweep(tmp_path, hero="skara", rank="gold", n_matches=4)
+    assert res_s["promoted"] is True
+    assert auto_improve._strategy_win_rate(strat_path, "ronan", "gold") == 0.75
+    assert auto_improve._strategy_win_rate(strat_path, "skara", "gold") == 0.65

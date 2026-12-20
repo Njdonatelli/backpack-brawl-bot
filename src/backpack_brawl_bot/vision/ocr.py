@@ -167,7 +167,8 @@ class RapidOcrEngine:
         if min(h, w) < 120:
             scale = self._upscale_small
         elif max(h, w) > 900:
-            scale = 0.5
+            # Cap full-frame OCR long edge at 960px (high-res tablets stay fast without losing Victory!/Home text).
+            scale = min(0.5, 960.0 / float(max(h, w)))
         else:
             scale = 1.0
         inp = (

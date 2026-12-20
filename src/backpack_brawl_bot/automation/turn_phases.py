@@ -420,21 +420,40 @@ class ShopPlanner:
                 rotation=best.rotation,
             )
 
-        # 2. Reserve/Lock a high-value unaffordable offer within 5g before rerolling or fighting.
+        # 2. Reserve/Lock a high-value unaffordable offer before rerolling or fighting.
+        # High-ELO play locks bags even at 0g when expanding, and locks Mythic/Legendary/
+        # craft-finisher/econ spikes (e.g. Cauldron, Wing Clipper) across multi-turn gaps.
         if can_lock:
             locked_norm = {lbl.strip().lower() for lbl in already_locked_labels if lbl.strip()}
-            lock_candidates = [
-                offer
-                for offer in scored_offers
-                if offer.cost > observed.gold
-                and offer.cost <= observed.gold + self._lock_max_gold_gap
-                and offer.score >= self._lock_min_score
-                and offer.display_label.strip().lower() not in locked_norm
-                and offer.item_id.strip().lower() not in locked_norm
-            ]
+            lock_candidates = []
+            for offer in scored_offers:
+                if offer.cost <= observed.gold:
+                    continue
+                if (
+                    offer.display_label.strip().lower() in locked_norm
+                    or offer.item_id.strip().lower() in locked_norm
+                ):
+                    continue
+                norm_rar = offer.rarity.strip().lower()
+                r_low = offer.reason.lower()
+                is_bag_lock = offer.is_bag and observed.unlocked_cells < 44
+                is_major_spike = (
+                    norm_rar in ("legendary", "mythic")
+                    or "craft" in r_low
+                    or "cauldron" in offer.item_id.lower()
+                    or "wing_clipper" in offer.item_id.lower()
+                )
+                max_gap = (
+                    99
+                    if is_bag_lock
+                    else (14 if is_major_spike else self._lock_max_gold_gap)
+                )
+                min_sc = 1.0 if is_bag_lock else self._lock_min_score
+                if offer.cost <= observed.gold + max_gap and offer.score >= min_sc:
+                    lock_candidates.append(offer)
             if lock_candidates:
                 lock_candidates.sort(
-                    key=lambda offer: (offer.score, -offer.slot_index),
+                    key=lambda offer: (1 if offer.is_bag else 0, offer.score, -offer.slot_index),
                     reverse=True,
                 )
                 best_lock = lock_candidates[0]
@@ -461,15 +480,24 @@ class ShopPlanner:
             stone_cost = 1 + max(0, int(banish_uses))
             banish_candidates: list[tuple[int, float, int, ScoredOffer, str]] = []
             for offer in scored_offers:
-                if offer.is_bag or offer.score > self._banish_max_score:
+                is_obsolete_bag = (
+                    offer.is_bag
+                    and observed.round_num >= 8
+                    and observed.unlocked_cells >= 36
+                    and "leather" in offer.item_id.lower()
+                    and offer.score <= -8.0
+                )
+                if not is_obsolete_bag and offer.score > self._banish_max_score:
+                    continue
+                if offer.is_bag and not is_obsolete_bag:
                     continue
                 norm_rar = offer.rarity.strip().lower()
-                rank = banish_rarity_rank(norm_rar)
+                rank = 1 if is_obsolete_bag else banish_rarity_rank(norm_rar)
                 if rank <= 0:
                     continue
                 if turn_banishes >= 1 and rank < 2:
                     continue
-                max_cost = banish_max_cost_for_rarity(norm_rar)
+                max_cost = 2 if is_obsolete_bag else banish_max_cost_for_rarity(norm_rar)
                 if max_cost <= 0 or stone_cost > max_cost:
                     continue
                 min_reserve = 3 if norm_rar in ("legendary", "mythic") else 4
@@ -494,16 +522,18 @@ class ShopPlanner:
                     reason=banish_reason,
                 )
 
-        # 4. Reroll if budget, gold floor, and reroll cost allow.
+        # 4. Reroll if budget, gold floor, and reroll cost allow (discount EV when slots are locked).
         eff_max_rerolls = (
             self.default_max_rerolls(observed)
             if max_rerolls is None
             else max(0, int(max_rerolls))
         )
+        locked_cnt = len(already_locked_labels)
         rr_cost = reroll_cost(rerolls_used + 1)
-        min_gold = self.min_reroll_gold(observed)
+        min_gold = self.min_reroll_gold(observed) + (2 * locked_cnt if locked_cnt > 0 else 0)
         if (
             rerolls_used < eff_max_rerolls
+            and locked_cnt < 3
             and observed.gold >= min_gold
             and observed.gold >= rr_cost
         ):

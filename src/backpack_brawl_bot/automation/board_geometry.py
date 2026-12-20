@@ -251,9 +251,18 @@ def _shop_center(calibration: CalibrationConfig, slot_index: int) -> tuple[int, 
 
 
 def _drag_offset_y(calibration: CalibrationConfig, height_cells: int = 2) -> int:
-    """Return vertical finger offset compensating for in-game 'Enable drag offset'."""
+    """Return vertical finger offset compensating for in-game 'Enable drag offset'.
+
+    On 9:20 phones/emulators (aspect <= 0.55) Unity shifts items up by ~(1.0 + 0.5*h) cells.
+    On wide 16:10 tablets (e.g. Tab S8+ 1752x2800 / 720x1151, aspect ~0.626), physical cells
+    are ~2x larger so Unity's DPI-based drag offset is ~0.5*h cells (empirically verified:
+    +0.5*cell_h snaps 1x1 dead-center, +1.0*cell_h snaps 2x2 dead-center).
+    """
     h_clamped = max(1, min(4, int(height_cells)))
-    return round((120 + 60 * h_clamped) * calibration.resolution.height / 2400)
+    cell_h = calibration.board_grid.height / max(1, calibration.board_grid.rows)
+    aspect = calibration.resolution.width / max(1, calibration.resolution.height)
+    base_cells = 0.0 if aspect > 0.55 else 1.0
+    return round((base_cells + 0.5 * h_clamped) * cell_h)
 
 
 def _item_row_span(item_def: ItemDef | None, rotation: Rotation = 0) -> int:
@@ -603,7 +612,16 @@ def _bag_candidate_plans(
                 coords = tuple(Coord(row=rr, col=cc) for rr, cc in block)
                 xy = _cells_bbox_center(cal, coords)
                 center_pref = 1 if (2 <= c <= 6) else 0
-                scored_2x2.append(((1 if r <= 3 else 0, -holes, shared, center_pref), (xy, 0, coords)))
+                # Reward tightly wrapping around the central 2x3 Hero Bag (rows 2..3, cols 4..6)
+                # and strictly prioritize avoiding fragmented holes over arbitrary r <= 3 bias.
+                hero_ring_adj = sum(
+                    1
+                    for rr, cc in block
+                    if any((rr + dr, cc + dc) in hero_bag_cells for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)))
+                )
+                scored_2x2.append(
+                    ((-holes, shared, hero_ring_adj, 1 if r <= 4 else 0, center_pref), (xy, 0, coords))
+                )
         if scored_2x2:
             scored_2x2.sort(key=lambda pair: pair[0], reverse=True)
             return [plan for _, plan in scored_2x2[:4]]

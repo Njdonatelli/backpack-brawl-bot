@@ -1,28 +1,802 @@
 {
-  "generated_at": "2026-12-11T04:47:33.062445+00:00",
-  "hero": "ronan",
+  "generated_at": "2026-12-20T05:14:51.727819+00:00",
+  "hero": "random",
   "round_normalized": true,
   "min_bot_version": "0.9.19",
-  "runs_analyzed": 1,
-  "shop_turns": 0,
-  "battles_observed": 0,
-  "live_round_win_rate": 0.5,
-  "round_baseline_win_rates": {},
-  "avg_cell_utilization": 0.0,
-  "avg_stamina_utilization": 0.0,
-  "live_placement_failure_rate": 0.0,
-  "shop_drought_rate": 0.0,
-  "planned_craft_turn_rate": 0.0,
-  "item_score_deltas": {},
-  "item_stats": {},
-  "extra_hearts_used": 0,
+  "runs_analyzed": 38,
+  "shop_turns": 391,
+  "battles_observed": 371,
+  "live_round_win_rate": 0.5633,
+  "round_baseline_win_rates": {
+    "1": 0.8333,
+    "2": 0.5,
+    "3": 0.8333,
+    "4": 0.5,
+    "5": 0.6667,
+    "6": 0.72,
+    "7": 0.68,
+    "8": 0.6,
+    "9": 0.6923,
+    "10": 0.7083,
+    "11": 0.5833,
+    "12": 0.5,
+    "13": 0.5,
+    "14": 0.4783,
+    "15": 0.5,
+    "16": 0.4,
+    "17": 0.3333,
+    "18": 0.5625,
+    "19": 0.2857,
+    "20": 0.4444,
+    "21": 0.1667,
+    "22": 1.0,
+    "23": 0.25,
+    "24": 1.0,
+    "25": 0.5,
+    "26": 0.5,
+    "27": 1.0,
+    "28": 1.0,
+    "29": 1.0
+  },
+  "avg_cell_utilization": 0.9001,
+  "avg_stamina_utilization": 0.8105,
+  "live_placement_failure_rate": 0.0307,
+  "shop_drought_rate": 0.023,
+  "planned_craft_turn_rate": 0.8389,
+  "item_score_deltas": {
+    "bag_of_flour": 1.25,
+    "bandage": -1.89,
+    "berserker_helmet": -0.61,
+    "bloodletter": -0.77,
+    "broom": -1.13,
+    "brown_rat": -1.26,
+    "butter": 1.03,
+    "cauldron": -2.42,
+    "cave_bat": -1.03,
+    "celestial_teapot": 0.96,
+    "creepy_doll": -1.95,
+    "crystal_shard": -0.76,
+    "dagger": -0.68,
+    "death_essence": 0.62,
+    "diamond": -0.76,
+    "dragon_bone": -0.84,
+    "dragon_claw": -2.32,
+    "dragon_scale": -0.81,
+    "dragonbone_club": -2.1,
+    "dragonleaf": 0.66,
+    "eagle_eye_amulet": 0.55,
+    "emerald": -0.53,
+    "emerald_scarab": -0.5,
+    "fly_agaric": -0.76,
+    "frost_emblem": 1.47,
+    "fungus_sprite": -0.72,
+    "golden_tail": -0.68,
+    "graveyard_soil": -1.64,
+    "harvest_pumpkin": -1.99,
+    "holy_essence": 0.51,
+    "hunting_knife": 0.55,
+    "icicle_shard": 2.04,
+    "iron_ore": -1.21,
+    "jambiya": -0.67,
+    "lantern": 0.57,
+    "lava_rock": -0.54,
+    "leather_boots": -0.69,
+    "light_bow": 0.81,
+    "lumps_of_coal": -0.87,
+    "magic_essence": 1.41,
+    "mana_strudel": 1.94,
+    "nightshade": -0.71,
+    "pitahaya": 1.21,
+    "poppy": -0.67,
+    "potato": -0.63,
+    "rock": -0.85,
+    "ruby": -1.92,
+    "rune_of_r_lyeh": -1.74,
+    "rusty_forge_hammer": -0.84,
+    "sapphire": -0.51,
+    "searing_wand": 1.19,
+    "skull_cap": -0.93,
+    "spoiled_sausage": -0.72,
+    "starbloom": 1.15,
+    "succulent": -0.5,
+    "traveler_s_hat": -0.56,
+    "trick_or_treat_bucket": 1.92,
+    "tulip": -2.25,
+    "watermelon": -1.71,
+    "wax_candle": -1.13,
+    "weathered_skull": 0.78,
+    "wicked_stick": 1.65,
+    "wild_rose": -1.16,
+    "wildflower_seeds": 0.92,
+    "wing_clipper": -0.87,
+    "wooden_buckler": -0.52,
+    "wooden_club": -0.58,
+    "wooden_spoon": 1.83
+  },
+  "item_stats": {
+    "amethyst": {
+      "samples": 7,
+      "win_rate": 0.4286,
+      "round_norm_lift": -0.0175
+    },
+    "amethyst_pendant": {
+      "samples": 55,
+      "win_rate": 0.5273,
+      "round_norm_lift": 0.0276
+    },
+    "ancient_soul": {
+      "samples": 8,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0053
+    },
+    "apple": {
+      "samples": 67,
+      "win_rate": 0.5373,
+      "round_norm_lift": 0.0287
+    },
+    "arcanefly": {
+      "samples": 25,
+      "win_rate": 0.6,
+      "round_norm_lift": 0.0291
+    },
+    "armor_kit": {
+      "samples": 18,
+      "win_rate": 0.4444,
+      "round_norm_lift": -0.0082
+    },
+    "bag_of_flour": {
+      "samples": 10,
+      "win_rate": 0.8,
+      "round_norm_lift": 0.1871
+    },
+    "banana": {
+      "samples": 81,
+      "win_rate": 0.5309,
+      "round_norm_lift": -0.0041
+    },
+    "bandage": {
+      "samples": 31,
+      "win_rate": 0.3226,
+      "round_norm_lift": -0.2363
+    },
+    "berserker_helmet": {
+      "samples": 36,
+      "win_rate": 0.4444,
+      "round_norm_lift": -0.0762
+    },
+    "black_cat": {
+      "samples": 7,
+      "win_rate": 0.5714,
+      "round_norm_lift": 0.0415
+    },
+    "bloodletter": {
+      "samples": 12,
+      "win_rate": 0.3333,
+      "round_norm_lift": -0.0958
+    },
+    "brambleheart": {
+      "samples": 9,
+      "win_rate": 0.5556,
+      "round_norm_lift": -0.0501
+    },
+    "broom": {
+      "samples": 12,
+      "win_rate": 0.4167,
+      "round_norm_lift": -0.1413
+    },
+    "brown_rat": {
+      "samples": 28,
+      "win_rate": 0.3929,
+      "round_norm_lift": -0.1571
+    },
+    "burning_water": {
+      "samples": 8,
+      "win_rate": 0.375,
+      "round_norm_lift": -0.07
+    },
+    "butter": {
+      "samples": 6,
+      "win_rate": 0.8333,
+      "round_norm_lift": 0.2563
+    },
+    "cactus": {
+      "samples": 36,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0099
+    },
+    "carp": {
+      "samples": 88,
+      "win_rate": 0.4773,
+      "round_norm_lift": -0.0248
+    },
+    "caterpillar": {
+      "samples": 23,
+      "win_rate": 0.5217,
+      "round_norm_lift": -0.0332
+    },
+    "cauldron": {
+      "samples": 10,
+      "win_rate": 0.2,
+      "round_norm_lift": -0.3634
+    },
+    "cave_bat": {
+      "samples": 25,
+      "win_rate": 0.4,
+      "round_norm_lift": -0.1285
+    },
+    "celestial_teapot": {
+      "samples": 11,
+      "win_rate": 0.5455,
+      "round_norm_lift": 0.1303
+    },
+    "cheese": {
+      "samples": 107,
+      "win_rate": 0.4299,
+      "round_norm_lift": -0.0601
+    },
+    "coconut": {
+      "samples": 80,
+      "win_rate": 0.6,
+      "round_norm_lift": 0.0533
+    },
+    "corny_corn": {
+      "samples": 24,
+      "win_rate": 0.5,
+      "round_norm_lift": 0.0343
+    },
+    "creepy_doll": {
+      "samples": 8,
+      "win_rate": 0.0,
+      "round_norm_lift": -0.3648
+    },
+    "crystal_shard": {
+      "samples": 23,
+      "win_rate": 0.4783,
+      "round_norm_lift": -0.0954
+    },
+    "cultured_skull": {
+      "samples": 11,
+      "win_rate": 0.4545,
+      "round_norm_lift": -0.0168
+    },
+    "dagger": {
+      "samples": 112,
+      "win_rate": 0.4554,
+      "round_norm_lift": -0.0845
+    },
+    "death_essence": {
+      "samples": 44,
+      "win_rate": 0.5455,
+      "round_norm_lift": 0.0773
+    },
+    "diamond": {
+      "samples": 9,
+      "win_rate": 0.3333,
+      "round_norm_lift": -0.127
+    },
+    "donut": {
+      "samples": 45,
+      "win_rate": 0.5556,
+      "round_norm_lift": 0.0455
+    },
+    "dragon_bone": {
+      "samples": 43,
+      "win_rate": 0.4651,
+      "round_norm_lift": -0.1044
+    },
+    "dragon_claw": {
+      "samples": 13,
+      "win_rate": 0.2308,
+      "round_norm_lift": -0.2903
+    },
+    "dragon_scale": {
+      "samples": 24,
+      "win_rate": 0.4583,
+      "round_norm_lift": -0.101
+    },
+    "dragonbone_club": {
+      "samples": 19,
+      "win_rate": 0.2632,
+      "round_norm_lift": -0.2627
+    },
+    "dragonleaf": {
+      "samples": 49,
+      "win_rate": 0.5918,
+      "round_norm_lift": 0.0823
+    },
+    "eagle_eye_amulet": {
+      "samples": 39,
+      "win_rate": 0.5385,
+      "round_norm_lift": 0.0684
+    },
+    "emerald": {
+      "samples": 4,
+      "win_rate": 0.25,
+      "round_norm_lift": -0.199
+    },
+    "emerald_scarab": {
+      "samples": 15,
+      "win_rate": 0.4,
+      "round_norm_lift": -0.0627
+    },
+    "ethereal_cloak": {
+      "samples": 1,
+      "win_rate": 1.0,
+      "round_norm_lift": 0.0
+    },
+    "eyeball": {
+      "samples": 30,
+      "win_rate": 0.6333,
+      "round_norm_lift": 0.0537
+    },
+    "fanged_axe": {
+      "samples": 29,
+      "win_rate": 0.5172,
+      "round_norm_lift": -0.0183
+    },
+    "fisherman_s_hook": {
+      "samples": 59,
+      "win_rate": 0.5254,
+      "round_norm_lift": -0.0066
+    },
+    "fly_agaric": {
+      "samples": 103,
+      "win_rate": 0.4466,
+      "round_norm_lift": -0.0946
+    },
+    "frost_emblem": {
+      "samples": 20,
+      "win_rate": 0.65,
+      "round_norm_lift": 0.1832
+    },
+    "frost_tome": {
+      "samples": 5,
+      "win_rate": 0.6,
+      "round_norm_lift": 0.0032
+    },
+    "frozen_stick": {
+      "samples": 8,
+      "win_rate": 0.625,
+      "round_norm_lift": 0.002
+    },
+    "fungus_sprite": {
+      "samples": 5,
+      "win_rate": 0.2,
+      "round_norm_lift": -0.2163
+    },
+    "ginseng_root": {
+      "samples": 120,
+      "win_rate": 0.5583,
+      "round_norm_lift": 0.0203
+    },
+    "gloves_of_power": {
+      "samples": 10,
+      "win_rate": 0.5,
+      "round_norm_lift": 0.0378
+    },
+    "golden_egg": {
+      "samples": 94,
+      "win_rate": 0.4681,
+      "round_norm_lift": -0.0243
+    },
+    "golden_tail": {
+      "samples": 20,
+      "win_rate": 0.45,
+      "round_norm_lift": -0.0845
+    },
+    "graveyard_soil": {
+      "samples": 15,
+      "win_rate": 0.4667,
+      "round_norm_lift": -0.2045
+    },
+    "harvest_pumpkin": {
+      "samples": 11,
+      "win_rate": 0.3636,
+      "round_norm_lift": -0.2713
+    },
+    "holy_essence": {
+      "samples": 33,
+      "win_rate": 0.5758,
+      "round_norm_lift": 0.0638
+    },
+    "honey_bee": {
+      "samples": 14,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0388
+    },
+    "hooked_blade": {
+      "samples": 4,
+      "win_rate": 0.25,
+      "round_norm_lift": -0.1454
+    },
+    "hunting_knife": {
+      "samples": 44,
+      "win_rate": 0.5682,
+      "round_norm_lift": 0.0686
+    },
+    "icicle_shard": {
+      "samples": 12,
+      "win_rate": 0.75,
+      "round_norm_lift": 0.2548
+    },
+    "iron_bar": {
+      "samples": 85,
+      "win_rate": 0.5647,
+      "round_norm_lift": 0.02
+    },
+    "iron_chisel": {
+      "samples": 8,
+      "win_rate": 0.375,
+      "round_norm_lift": -0.07
+    },
+    "iron_ore": {
+      "samples": 36,
+      "win_rate": 0.4167,
+      "round_norm_lift": -0.1507
+    },
+    "jagged_blade": {
+      "samples": 32,
+      "win_rate": 0.4688,
+      "round_norm_lift": -0.0216
+    },
+    "jambiya": {
+      "samples": 5,
+      "win_rate": 0.6,
+      "round_norm_lift": -0.2
+    },
+    "knight_s_aegis": {
+      "samples": 11,
+      "win_rate": 0.4545,
+      "round_norm_lift": -0.0494
+    },
+    "knight_s_sigil": {
+      "samples": 2,
+      "win_rate": 0.0,
+      "round_norm_lift": -0.3651
+    },
+    "lantern": {
+      "samples": 14,
+      "win_rate": 0.5714,
+      "round_norm_lift": 0.0711
+    },
+    "lava_rock": {
+      "samples": 28,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0671
+    },
+    "leather_armor": {
+      "samples": 45,
+      "win_rate": 0.4444,
+      "round_norm_lift": -0.0576
+    },
+    "leather_belt": {
+      "samples": 91,
+      "win_rate": 0.5165,
+      "round_norm_lift": 0.0164
+    },
+    "leather_boots": {
+      "samples": 45,
+      "win_rate": 0.4444,
+      "round_norm_lift": -0.0858
+    },
+    "leather_cloak": {
+      "samples": 6,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0245
+    },
+    "life_essence": {
+      "samples": 37,
+      "win_rate": 0.5405,
+      "round_norm_lift": 0.0267
+    },
+    "light_bow": {
+      "samples": 34,
+      "win_rate": 0.6176,
+      "round_norm_lift": 0.1012
+    },
+    "longing_begonia": {
+      "samples": 19,
+      "win_rate": 0.5263,
+      "round_norm_lift": 0.0472
+    },
+    "lucky_clover": {
+      "samples": 197,
+      "win_rate": 0.5533,
+      "round_norm_lift": 0.0122
+    },
+    "lumps_of_coal": {
+      "samples": 28,
+      "win_rate": 0.4643,
+      "round_norm_lift": -0.1085
+    },
+    "magic_essence": {
+      "samples": 28,
+      "win_rate": 0.6071,
+      "round_norm_lift": 0.1767
+    },
+    "man_o_lorian_helmet": {
+      "samples": 1,
+      "win_rate": 0.0,
+      "round_norm_lift": -0.4444
+    },
+    "mana_strudel": {
+      "samples": 26,
+      "win_rate": 0.7692,
+      "round_norm_lift": 0.2423
+    },
+    "marshmallow": {
+      "samples": 1,
+      "win_rate": 1.0,
+      "round_norm_lift": 0.5556
+    },
+    "mild_cheese": {
+      "samples": 29,
+      "win_rate": 0.5172,
+      "round_norm_lift": -0.0367
+    },
+    "night_dahlia": {
+      "samples": 50,
+      "win_rate": 0.5,
+      "round_norm_lift": 0.0305
+    },
+    "nightshade": {
+      "samples": 26,
+      "win_rate": 0.5385,
+      "round_norm_lift": -0.0887
+    },
+    "painkiller_pitweed": {
+      "samples": 36,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0528
+    },
+    "pet_collar": {
+      "samples": 3,
+      "win_rate": 0.6667,
+      "round_norm_lift": 0.1458
+    },
+    "pitahaya": {
+      "samples": 20,
+      "win_rate": 0.7,
+      "round_norm_lift": 0.1507
+    },
+    "poison_apple": {
+      "samples": 79,
+      "win_rate": 0.4937,
+      "round_norm_lift": -0.0231
+    },
+    "polyphemus_bane": {
+      "samples": 3,
+      "win_rate": 0.3333,
+      "round_norm_lift": -0.0778
+    },
+    "poppy": {
+      "samples": 16,
+      "win_rate": 0.4375,
+      "round_norm_lift": -0.0831
+    },
+    "potato": {
+      "samples": 13,
+      "win_rate": 0.5385,
+      "round_norm_lift": -0.0791
+    },
+    "pugio": {
+      "samples": 49,
+      "win_rate": 0.5306,
+      "round_norm_lift": -0.0508
+    },
+    "rock": {
+      "samples": 67,
+      "win_rate": 0.4478,
+      "round_norm_lift": -0.1062
+    },
+    "rotten_apple": {
+      "samples": 2,
+      "win_rate": 0.0,
+      "round_norm_lift": -0.4241
+    },
+    "ruby": {
+      "samples": 16,
+      "win_rate": 0.25,
+      "round_norm_lift": -0.24
+    },
+    "rune_of_r_lyeh": {
+      "samples": 8,
+      "win_rate": 0.125,
+      "round_norm_lift": -0.3257
+    },
+    "rusty_forge_hammer": {
+      "samples": 37,
+      "win_rate": 0.4595,
+      "round_norm_lift": -0.105
+    },
+    "sapphire": {
+      "samples": 13,
+      "win_rate": 0.3846,
+      "round_norm_lift": -0.0641
+    },
+    "searing_wand": {
+      "samples": 27,
+      "win_rate": 0.7037,
+      "round_norm_lift": 0.1486
+    },
+    "serpent_s_tongue": {
+      "samples": 4,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.1702
+    },
+    "simple_sickle": {
+      "samples": 31,
+      "win_rate": 0.6452,
+      "round_norm_lift": 0.0573
+    },
+    "skull_cap": {
+      "samples": 50,
+      "win_rate": 0.36,
+      "round_norm_lift": -0.1168
+    },
+    "snake_oil": {
+      "samples": 33,
+      "win_rate": 0.4848,
+      "round_norm_lift": 0.0349
+    },
+    "snapdragon": {
+      "samples": 3,
+      "win_rate": 0.3333,
+      "round_norm_lift": -0.1855
+    },
+    "speed_essence": {
+      "samples": 89,
+      "win_rate": 0.4494,
+      "round_norm_lift": -0.0317
+    },
+    "spice": {
+      "samples": 20,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.0069
+    },
+    "spoiled_sausage": {
+      "samples": 5,
+      "win_rate": 0.2,
+      "round_norm_lift": -0.2163
+    },
+    "starbloom": {
+      "samples": 26,
+      "win_rate": 0.6923,
+      "round_norm_lift": 0.1435
+    },
+    "succulent": {
+      "samples": 89,
+      "win_rate": 0.4831,
+      "round_norm_lift": -0.062
+    },
+    "tender_sausage": {
+      "samples": 105,
+      "win_rate": 0.5333,
+      "round_norm_lift": 0.0279
+    },
+    "throwing_hatchet": {
+      "samples": 9,
+      "win_rate": 0.4444,
+      "round_norm_lift": -0.0159
+    },
+    "torch": {
+      "samples": 112,
+      "win_rate": 0.5625,
+      "round_norm_lift": 0.0161
+    },
+    "tournament_lance": {
+      "samples": 8,
+      "win_rate": 0.375,
+      "round_norm_lift": -0.063
+    },
+    "traveler_s_hat": {
+      "samples": 41,
+      "win_rate": 0.5122,
+      "round_norm_lift": -0.0699
+    },
+    "treasure_chest": {
+      "samples": 4,
+      "win_rate": 0.5,
+      "round_norm_lift": -0.1042
+    },
+    "trick_or_treat_bucket": {
+      "samples": 18,
+      "win_rate": 0.7778,
+      "round_norm_lift": 0.2397
+    },
+    "tulip": {
+      "samples": 13,
+      "win_rate": 0.3077,
+      "round_norm_lift": -0.2807
+    },
+    "tusk": {
+      "samples": 21,
+      "win_rate": 0.5238,
+      "round_norm_lift": 0.0202
+    },
+    "water_potion": {
+      "samples": 127,
+      "win_rate": 0.5118,
+      "round_norm_lift": -0.0301
+    },
+    "watermelon": {
+      "samples": 31,
+      "win_rate": 0.3226,
+      "round_norm_lift": -0.2136
+    },
+    "wax_candle": {
+      "samples": 24,
+      "win_rate": 0.375,
+      "round_norm_lift": -0.1417
+    },
+    "weathered_skull": {
+      "samples": 66,
+      "win_rate": 0.5909,
+      "round_norm_lift": 0.097
+    },
+    "whetstone": {
+      "samples": 168,
+      "win_rate": 0.494,
+      "round_norm_lift": -0.0275
+    },
+    "wicked_stick": {
+      "samples": 34,
+      "win_rate": 0.7353,
+      "round_norm_lift": 0.2059
+    },
+    "wild_rose": {
+      "samples": 84,
+      "win_rate": 0.369,
+      "round_norm_lift": -0.1451
+    },
+    "wildflower_seeds": {
+      "samples": 9,
+      "win_rate": 0.6667,
+      "round_norm_lift": 0.153
+    },
+    "wing_clipper": {
+      "samples": 14,
+      "win_rate": 0.3571,
+      "round_norm_lift": -0.1082
+    },
+    "wooden_buckler": {
+      "samples": 89,
+      "win_rate": 0.4607,
+      "round_norm_lift": -0.0654
+    },
+    "wooden_club": {
+      "samples": 71,
+      "win_rate": 0.493,
+      "round_norm_lift": -0.0722
+    },
+    "wooden_spoon": {
+      "samples": 14,
+      "win_rate": 0.8571,
+      "round_norm_lift": 0.2289
+    },
+    "wooden_sword": {
+      "samples": 76,
+      "win_rate": 0.6316,
+      "round_norm_lift": 0.0489
+    }
+  },
+  "extra_hearts_used": 50,
   "battle_log_telemetry": {
-    "battle_logs_assessed": 0,
-    "avg_player_dps": 0.0,
-    "avg_opponent_dps": 0.0,
-    "avg_out_of_stamina": 0.0,
-    "avg_items_value_delta": 0.0,
-    "avg_miss_rate": 0.0,
-    "bottleneck_counts": {}
+    "battle_logs_assessed": 207,
+    "avg_player_dps": 15.77,
+    "avg_opponent_dps": 28.22,
+    "avg_out_of_stamina": 2.62,
+    "avg_items_value_delta": -12.6,
+    "avg_miss_rate": 0.166,
+    "bottleneck_counts": {
+      "accuracy_blind": 14,
+      "buff_debuff_gap": 15,
+      "close_fight": 13,
+      "dominant_win": 23,
+      "economy_deficit": 26,
+      "low_defense": 2,
+      "low_dps": 81,
+      "stamina_starvation": 33
+    }
   }
 }

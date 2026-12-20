@@ -14,16 +14,21 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from backpack_brawl_bot.solver.hero_policy import RONAN_POLICY
 from backpack_brawl_bot.solver.synergy import (
+    HARD_UNUSED_PENALTY_THRESHOLD,
+    CraftPathEval,
     ItemSynergyEval,
     detect_build_arc,
     evaluate_stamina_curve,
+    evaluate_unused_benefit_penalty,
+    get_hero_capability_profile,
     has_hero_aligned_future_craft,
+    load_wiki_synergy_index,
     lookup_item_synergy_profile,
     score_arc_and_wiki_synergy,
     score_craft_path,
@@ -117,6 +122,11 @@ _UNIVERSAL_TIER_S: tuple[str, ...] = (
     "speed essence",
     "vanguard belt",
     "heavenly skull",
+    "ethereal cloak",
+    "man-o-lorian",
+    "wing clipper",
+    "hag's cauldron",
+    "rune of r'lyeh",
     "unique",
 )
 
@@ -141,6 +151,10 @@ _UNIVERSAL_TIER_A: tuple[str, ...] = (
     "wand",
     "staff",
     "dagger",
+    "wing clipper",
+    "searing shears",
+    "donut",
+    "cauldron",
     "ruby",
     "emerald",
     "sapphire",
@@ -149,8 +163,31 @@ _UNIVERSAL_TIER_A: tuple[str, ...] = (
 )
 
 _UNIVERSAL_BOON_KEYWORDS: dict[str, float] = {
-    "heistmas": 5.0,
-    "sticky fingers": 4.5,
+    "spirit of heistmas": 6.0,
+    "heistmas": 6.0,
+    "sticky fingers": 5.0,
+    "enhanced endurance": 5.5,
+    "faunakinesis": 5.0,
+    "transmutation": 4.5,
+    "whirling momentum": 5.0,
+    "sturdy roots": 4.5,
+    "mealtime metabolism": 4.5,
+    "mealtime matchmaker": 4.5,
+    "rich flavour": 4.0,
+    "rich flavor": 4.0,
+    "two is better than one": 4.0,
+    "upcycling": 4.0,
+    "bottomless stocking": 4.0,
+    "folded steel": 4.0,
+    "blightbringer": 4.0,
+    "silent knight": 3.5,
+    "keen edges": 4.0,
+    "flash freeze": 4.0,
+    "expiry discount": 3.5,
+    "animal affinity": 3.5,
+    "blossoming friendship": 3.5,
+    "kill command": 3.0,
+    "gambler's fortitude": 1.0,
     "stamina": 4.0,
     "haste": 3.5,
     "speed": 3.5,
@@ -162,7 +199,6 @@ _UNIVERSAL_BOON_KEYWORDS: dict[str, float] = {
     "crit": 2.5,
     "wrap it up": -3.0,
     "thoughtful thrift": -3.0,
-    "gambler": -2.5,
     "boulder": -5.0,
     "rock": -5.0,
     "snowball": -5.0,
@@ -219,7 +255,7 @@ _FOCUS_BOON_KEYWORDS: dict[str, dict[str, float]] = {
 _EXTRA_HERO_FOCUS: dict[str, tuple[str, ...]] = {
     "chana": ("mana", "burn", "chill"),
     "tink": ("crafting", "combos", "part", "tool", "regeneration"),
-    "buzz": ("bees", "pets", "plant", "poison", "thorns"),
+    "buzz": ("plants", "pets", "haste", "poison", "thorns"),
     "morrow": ("fishing", "chill", "haste", "insanity", "rng"),
     "mycella": ("fungus", "pets", "plants", "poison", "regeneration"),
     "zahir": ("bargains", "regeneration", "haste", "burn", "poison", "chill"),
@@ -235,10 +271,11 @@ ENOCH_STAMINA_OVERDRAFT_PENALTY: float = 8.0
 ENOCH_MAX_REROLLS_PER_ROUND: int = 1
 ENOCH_ENABLE_SELL_WEAK: bool = True
 ENOCH_CPSAT_MAX_ITEMS: int = 12
-ENOCH_CPSAT_EVERY_N_ROUNDS: int = 4
-ENOCH_CPSAT_MAX_SOLVES_PER_MATCH: int = 3
+ENOCH_CPSAT_EVERY_N_ROUNDS: int = 2
+ENOCH_CPSAT_MAX_SOLVES_PER_MATCH: int = 8
 
 _ENOCH_SCYTHE_LINE: tuple[str, ...] = (
+    "reaper's judgment",
     "soulharvester",
     "duskreaver",
     "grim scythe",
@@ -249,15 +286,25 @@ _ENOCH_SCYTHE_LINE: tuple[str, ...] = (
 
 _ENOCH_TIER_S: tuple[str, ...] = (
     "bag of lost souls",
+    "reaper's judgment",
     "soulharvester",
     "duskreaver",
     "grim scythe",
     "simple sickle",
     "scythe",
     "sickle",
+    "werewolf paw",
+    "hag's hatred",
+    "hag's hat",
     "cat-o-lantern",
     "black cat",
     "scarecrow",
+    "crowbane",
+    "purrfect mask",
+    "bucket of nightmares",
+    "pet trainer's whistle",
+    "ethereal cloak",
+    "man-o-lorian",
     "jack-o-lantern",
     "haunted bat",
     "all-seeing bat",
@@ -296,6 +343,10 @@ _ENOCH_TIER_S: tuple[str, ...] = (
 _ENOCH_TIER_A: tuple[str, ...] = (
     "harvest pumpkin",
     "pumpkin patch",
+    "ginseng root",
+    "succulent",
+    # SB-01 (2026-12-19): Traveler's Hat removed to match hero_policy._ENOCH_TIER_A and Nick's off-class filler rule.
+    "celestial teapot",
     "shield",
     "buckler",
     "armor",
@@ -359,11 +410,11 @@ _ENOCH_JUNK: tuple[str, ...] = (
     "ksg",
     "gains +",
     ")》",
-    "succulent",
     "night dahlia",
-    "ginseng",
     "jin)",
     "longing begonia",
+    "fly agaric",
+    "seeds",
 )
 
 _ENOCH_HEROIC_CORE: tuple[str, ...] = (
@@ -387,6 +438,7 @@ _ENOCH_HEROIC_CORE: tuple[str, ...] = (
 )
 
 _ENOCH_BOON_KEYWORDS: dict[str, float] = {
+    **_UNIVERSAL_BOON_KEYWORDS,
     "curse": 5.5,
     "blind": 5.0,
     "soul": 5.0,
@@ -408,6 +460,7 @@ _ENOCH_BOON_KEYWORDS: dict[str, float] = {
 }
 
 _RONAN_BOON_KEYWORDS: dict[str, float] = {
+    **_UNIVERSAL_BOON_KEYWORDS,
     "heistmas": 8.0,
     "sticky fingers": 6.5,
     "thorn": 5.0,
@@ -426,6 +479,7 @@ _RONAN_BOON_KEYWORDS: dict[str, float] = {
     "bleed": 3.0,
     "folded steel": 5.0,
     "endurance": 4.5,
+    "transmutation": -3.0,
     "fortitude": 1.0,
     "bargain": 3.5,
     "stocking": 3.0,
@@ -576,6 +630,8 @@ class _OfferContext:
     stamina_cost: float
     has_craft: bool
     resolved_key: str
+    has_hard_unused: bool = False
+    precomputed_cpath: CraftPathEval | None = None
 
 
 def _resolve_offer_context(
@@ -698,6 +754,259 @@ def _load_json_safe(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
+
+
+# Verified multi-channel YouTube gameplay Tier-S cores (2026-12-18 ingestion: RareCroqs, TwoFacedX, HefRoN, MiniBattlersHQ, ErGrow).
+# Every entry is catalog-verified against data/catalog_compiled.json with zero ghost IDs.
+_HERO_YOUTUBE_TIER_S: dict[str, tuple[str, ...]] = {
+    "mycella": (
+        "sentient walkermelon",
+        "armed walkermelon",
+        "walkermelon",
+        "fungus sprite",
+        "hivemind snapper",
+        "green snapper",
+        "spore print scroll",
+        "staff of infestation",
+        "inkblood infestor",
+        "rod of reclamation",
+        "sporestalker",
+        "rotcap",
+        "rotcap colony",
+        "mindcap",
+        "mindcap colony",
+        "fleshcap",
+        "spoiled sausage",
+        "rotten apple",
+        "cultured skull",
+        "watermelon",
+        "fly agaric",
+        "apple fritter critter",
+        "fungalmancer focus",
+        "veiled sporecap cape",
+        "phylactery truffle",
+    ),
+    "zahir": (
+        "twilight scarab",
+        "sun scarab",
+        "moon scarab",
+        "emerald scarab",
+        "scorpion king",
+        "swift sunrise spear",
+        "apophian saif",
+        "god-king khopesh",
+        "runed scimitar",
+        "aeonglass",
+        "instant eternity",
+        "stolen moment",
+        "crystal ball",
+        "glass sphere",
+        "burning water",
+        "tainted soulstone",
+        "foul brew",
+        "canopic jar",
+    ),
+    "pepper": (
+        "perpetual stew",
+        "grandpaw's cookbook",
+        "head chef's skewer",
+        "rolling pin nunchucks",
+        "the tenderizer",
+        "full plate splatterguard",
+        "succulent",
+        "succulent cheese",
+        "pitahaya",
+        "loaf of bread",
+        "butter",
+        "croissant",
+        "carrot",
+        "blue chilly cheese",
+        "fuzzy sous-chef",
+        "werewolf paw",
+        "celestial teapot",
+        "royal seax",
+        "mimic",
+        # 2026-12-19 social ingestion (YT-NEW-02/03): Heroic/Diamond 15T Pepper cores.
+        "charcuterie shield",
+        "spirit biscuit",
+        "ratomelon",
+    ),
+    "nymphedora": (
+        "dragonleaf",
+        "dragonleaf sapling",
+        "evergreen arc",
+        "deathshot",
+        "silverbark bow",
+        "spirit biscuit",
+        "succulent",
+        "leafbound striders",
+        "ancient vessel",
+        "shadow armor",
+        "critical sack",
+        "strong health potion",
+        "health potion",
+        # 2026-12-19 social ingestion (YT-NEW-07): Mythic 294 / Epic / Diamond dagger line.
+        "stalker's shiv",
+        "dragonfang",
+    ),
+    "chana": (
+        "conflagration staff",
+        "cryoblaze staff",
+        "flaming sword",
+        "wand of backdraft",
+        "cosmos ward",
+        "frost barrier",
+        "starbloom",
+        "mana crystal",
+        "frostbite wand",
+        "sigil of eternal frost",
+        "wild magic scroll",
+        "fire vortex",
+        "cauldron",
+        # 2026-12-19 social ingestion (YT-NEW-04): Heroic/Diamond 15-20T Frost/Fire scaling.
+        "book of everlasting flame",
+        "mana strudel",
+        "hungry wand",
+    ),
+    # 2026-12-19 social ingestion (YT-NEW-08): 4 Skara 14-15T runs (TerapyST, Vladimir Buksha, TATUBBER, Alololololol).
+    "skara": (
+        "main event maul",
+        "champion's laurels",
+        "blooddrinker",
+        "crowdpleaser's crusher",
+        "chained twin choppers",
+        "performance potion",
+    ),
+    # 2026-12-19 social ingestion (YT-NEW-09): 20-0 Buzz and Patch 8 late-game showcase.
+    "buzz": (
+        "starwing",
+        "buzzing bungalow",
+        "queen bee",
+        "champion bee",
+        "worker bee",
+        "red widow",
+        "brainsquasher",
+        "stingtrap",
+    ),
+    # 2026-12-19 social ingestion (YT-NEW-12): Emerald 97 20T Dorf, 0 out-of-stamina.
+    "dorf": (
+        "dark iron anvil",
+        "crystal golem",
+        "mining helmet",
+    ),
+    "maximus": (
+        "word of judgment",
+        "word of prayer",
+        "light's vengeance",
+        "light's justice",
+        "final verdict",
+        "heretic's brand",
+        "seraph watcher",
+        "codex of sins",
+        "exalted ratriarch",
+        "templar breastplate",
+        "lionheart libram",
+        "sungazer greathelm",
+        "blinding halo",
+        "morningstar",
+        "lumen",
+        "holy water",
+    ),
+    "fern": (
+        "mature oakheart",
+        "young oakheart",
+        "oakblood glaive",
+        "crownwood lur",
+        "nightsong raven",
+        "regrowth barrier",
+        "pet collar",
+        "water potion",
+    ),
+    "sage": (
+        "noxious lantern",
+        "timeless hourglass",
+        "gleaming kunai",
+        "fang the rattleslang",
+        "soulpiercer",
+        "arcane bolt blaster",
+        "astral reaver",
+    ),
+    "tink": (
+        "core reactor",
+        "power vacuum",
+        "forest mower",
+        "rustjaw shredder",
+        "deathdart dispenser",
+        "welding torch",
+        "arcane core",
+    ),
+    "hob_gang": (
+        "concentrated dilution liquid",
+        "fingerprintless gloves",
+        "hypnodisc deflector",
+        "subtle distractor shield",
+        "tactical blowgun",
+        "poison potion",
+        "water potion",
+    ),
+    "celeste": (
+        "hurricane focus",
+        "galvanic armor",
+        "stormbound tranquility",
+        "charged tesseract",
+        "rolling thunder tablet",
+        "thunderstorm spear",
+    ),
+    "harkon": (
+        "ragnarok",
+        "bloodrage axe",
+        "royal seax",
+        "gloves of power",
+        "pet rock",
+        "wrath potion",
+    ),
+    "morrow": (
+        "everdrift anchor",
+        "bottom trawl",
+        "abyssal embrace",
+        "the voidcaller",
+        "pet collar",
+    ),
+}
+
+_HERO_EXTRA_BOONS: dict[str, dict[str, float]] = {
+    "mycella": {
+        "spooky supplies": 5.5,
+        "tricky treats": 5.0,
+        "sporadic spore": 5.0,
+        "spore cloud": 5.0,
+        "borrowed vigor": 5.0,  # YT-NEW-06 (d1ZNFFtGyz4, 15T)
+    },
+    "fern": {
+        "photosynthesis": 6.0,
+        "sturdy roots": 5.5,
+    },
+    "buzz": {
+        "photosynthesis": 5.0,
+        "potent pollen": 5.0,
+        "pantry power": 4.5,  # YT-NEW-09 (_kkpZJ_8C84, 20-0)
+    },
+    "chana": {
+        # YT-NEW-04 (Heroic/Diamond 15-20T Frost runs). 10.5 nets +5.5 because "snowball" (-5.0) also substring-matches.
+        "snowballer": 10.5,
+    },
+    "pepper": {
+        "pantry power": 5.5,
+        "food festival": 5.0,
+        "cash flow catering": 4.5,
+        "kitchen aides": 4.5,
+        "folded steel": 5.0,
+    },
+    "zahir": {
+        "enchanted whetstone": 4.5,
+        "parasitic": 4.5,
+    },
+}
 
 
 def _build_hero_profiles() -> dict[str, HeroProfile]:
@@ -845,7 +1154,7 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
                 signature_items=tuple(dict.fromkeys((*_ENOCH_SCYTHE_LINE, *sig_items))),
                 tier_s=_ENOCH_TIER_S,
                 tier_a=_ENOCH_TIER_A,
-                avoid_always=("banana", "witd rose", "wild rose", "teapot"),
+                avoid_always=("banana", "witd rose", "wild rose"),
                 avoid_late=("wooden stick", "rock", "broom"),
                 junk_words=_ENOCH_JUNK,
                 bag_keywords=_ENOCH_BAG_KEYWORDS,
@@ -856,8 +1165,166 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
                 cost_weight=0.85,
                 has_explicit_scorer=True,
             )
+        elif hid == "dorf":
+            dorf_junk = tuple(
+                w
+                for w in _UNIVERSAL_JUNK_WORDS
+                if w not in ("pebble", "rock", "coal", "boulder", "snowball")
+            )
+            dorf_boons = _compose_boon_keywords(start_stat or "luck", focus_tags or ("mining", "resource_scaling", "crafting", "luck"))
+            dorf_boons.update(
+                {
+                    "boulder": 3.5,
+                    "rock": 3.0,
+                    "snowball": 4.0,
+                    "snowballer": 4.5,
+                    "folded steel": 5.0,
+                    "naughty or nice": 4.0,
+                    "blast": 4.0,
+                    "pickaxe": 4.5,
+                    "hammer": 4.5,
+                }
+            )
+            dorf_core_tier_s = (
+                "mining pick",
+                "steel pickaxe",
+                "adamantite axepick",
+                "gemforged warpick",
+                "iron forge hammer",
+                "steel forge hammer",
+                "adamantite forge hammer",
+                "gemstone forge hammer",
+                "gem-studded forgeplate",
+                "plate armor",
+                "grandma's dusty blast box",
+                "boom barrel",
+                "danger candle",
+                "diamond",
+                "shovel",
+                "gold-attuned shovel",
+                "darkvision faceguard",
+                "power vacuum",
+                "cleansing crown",
+                "quartz sprite",
+                "molten core creeper",
+                "heart of the mountain",
+                "amethyst",
+                "iron ore",
+                "adamantite ore",
+                "gold ore",
+                "lumps of coal",
+                "lava rock",
+                "crystal cluster",
+                "wax candle",
+            )
+            profiles[hid] = HeroProfile(
+                hero_id="dorf",
+                display_name=display_name or "Dorf",
+                item_hero_key="dorf",
+                archetype=archetype or "builder",
+                start_of_combat_stat=start_stat or "luck",
+                start_of_combat_value=start_val or 2,
+                focus_tags=focus_tags or ("mining", "resource_scaling", "crafting", "luck"),
+                stamina_regen=stamina_regen or 1.15,
+                target_bag_cells=50,
+                bag_priority_until_round=12,
+                max_stamina_ratio=1.20,
+                stamina_overdraft_penalty=10.0,
+                max_rerolls_per_round=1,
+                enable_sell_weak=True,
+                cpsat_max_items=12,
+                cpsat_every_n_rounds=4,
+                cpsat_max_solves_per_match=3,
+                # Dorf has its own branch, so pull the shared YouTube Tier-S table here too (YT-NEW-12).
+                signature_items=tuple(
+                    dict.fromkeys((*dorf_core_tier_s, *_HERO_YOUTUBE_TIER_S.get("dorf", ()), *sig_items))
+                ),
+                tier_s=tuple(
+                    dict.fromkeys(
+                        (*dorf_core_tier_s, *_HERO_YOUTUBE_TIER_S.get("dorf", ()), *sig_items, *_UNIVERSAL_TIER_S)
+                    )
+                ),
+                tier_a=_UNIVERSAL_TIER_A,
+                avoid_always=(),
+                avoid_late=("wooden stick",),
+                junk_words=dorf_junk,
+                bag_keywords=_DEFAULT_BAG_KEYWORDS,
+                rarity_bonus=dict(_DEFAULT_RARITY_BONUS),
+                boon_keywords=dorf_boons,
+                sale_bonus=6.0,
+                base_score=2.5,
+                cost_weight=0.85,
+                has_explicit_scorer=False,
+            )
         else:
+            # Remove Buzz trap Unique frostwing from auto-promoted Tier-S; keep Wildflower/Starwing core.
+            if hid == "buzz":
+                sig_items = tuple(
+                    s for s in sig_items if not any(t in s.lower() for t in ("frostwing", "bombus", "hive"))
+                )
+                sig_items = tuple(
+                    dict.fromkeys(
+                        (
+                            "wildflower seeds",
+                            "wildflower symphony",
+                            "caterpillar",
+                            "cocoonling",
+                            "ruby admiral",
+                            "amethyst dancer",
+                            "sapphire morpho",
+                            "starwing",
+                            "pet collar",
+                            "lily pad prince",
+                            "buzzing bungalow",
+                            "mana potion",
+                            "wizard robe",
+                            *sig_items,
+                        )
+                    )
+                )
+            elif hid == "skara":
+                sig_items = tuple(
+                    dict.fromkeys(
+                        (
+                            "main event maul",
+                            "bonebreaker's bludgeon",
+                            "triple flourish flail",
+                            "blooddrinker",
+                            "rudis",
+                            "gladiatrix girdle",
+                            "enhanced performance potion",
+                            "bloody bandages",
+                            "powdered dragonbone",
+                            *sig_items,
+                        )
+                    )
+                )
+            elif hid == "mycella":
+                sig_items = tuple(
+                    s for s in sig_items if not any(t in s.lower() for t in ("fleshfeeder slug", "axolotl familiar"))
+                )
+            elif hid == "maximus":
+                sig_items = tuple(
+                    s for s in sig_items if not any(t in s.lower() for t in ("scales of justice", "cardinal rat"))
+                )
+            yt_core = _HERO_YOUTUBE_TIER_S.get(hid, ())
+            if yt_core:
+                sig_items = tuple(dict.fromkeys((*yt_core, *sig_items)))
             tier_s = tuple(dict.fromkeys((*sig_items, *_UNIVERSAL_TIER_S)))
+            hero_junk = (
+                tuple(w for w in _UNIVERSAL_JUNK_WORDS if w not in ("rock", "pebble"))
+                if hid == "skara"
+                else _UNIVERSAL_JUNK_WORDS
+            )
+            hero_avoid_late = ("wooden stick",) if hid == "skara" else ("wooden stick", "rock")
+            hero_boons = _compose_boon_keywords(start_stat, focus_tags)
+            if hid in _HERO_EXTRA_BOONS:
+                hero_boons.update(_HERO_EXTRA_BOONS[hid])
+            hero_tier_a = (
+                tuple(t for t in _UNIVERSAL_TIER_A if t != "donut")
+                if hid == "mycella"
+                else _UNIVERSAL_TIER_A
+            )
             profiles[hid] = HeroProfile(
                 hero_id=hid,
                 display_name=display_name,
@@ -878,18 +1345,25 @@ def _build_hero_profiles() -> dict[str, HeroProfile]:
                 cpsat_max_solves_per_match=3,
                 signature_items=sig_items,
                 tier_s=tier_s,
-                tier_a=_UNIVERSAL_TIER_A,
-                avoid_always=("teapot",),
-                avoid_late=("wooden stick", "rock"),
-                junk_words=_UNIVERSAL_JUNK_WORDS,
+                tier_a=hero_tier_a,
+                avoid_always=(),
+                avoid_late=hero_avoid_late,
+                junk_words=hero_junk,
                 bag_keywords=_DEFAULT_BAG_KEYWORDS,
                 rarity_bonus=dict(_DEFAULT_RARITY_BONUS),
-                boon_keywords=_compose_boon_keywords(start_stat, focus_tags),
+                boon_keywords=hero_boons,
                 sale_bonus=5.5,
                 base_score=2.0,
                 cost_weight=0.85,
                 has_explicit_scorer=False,
             )
+
+    # Uniformly strip Mana/spell boon keywords across ALL profiles (including Ronan/Enoch/Dorf)
+    # whose catalog class pool has zero Mana consumers.
+    for prof in profiles.values():
+        if not get_hero_capability_profile(prof.item_hero_key).uses_mana:
+            for mk in ("mana", "magic", "spell"):
+                prof.boon_keywords.pop(mk, None)
 
     return profiles
 
@@ -918,7 +1392,7 @@ DEFAULT_HERO_PROFILE: HeroProfile = HeroProfile(
     signature_items=(),
     tier_s=_UNIVERSAL_TIER_S,
     tier_a=_UNIVERSAL_TIER_A,
-    avoid_always=("teapot",),
+    avoid_always=(),
     avoid_late=("wooden stick", "rock"),
     junk_words=_UNIVERSAL_JUNK_WORDS,
     bag_keywords=_DEFAULT_BAG_KEYWORDS,
@@ -991,8 +1465,10 @@ def _score_craft_phase(
     delta = 0.0
     reasons: list[str] = []
     if catalog is not None and board_list is not None:
-        cpath = score_craft_path(
-            ctx.resolved_key, set(board_list), catalog, hero=profile.item_hero_key
+        cpath = (
+            ctx.precomputed_cpath
+            if ctx.precomputed_cpath is not None
+            else score_craft_path(ctx.resolved_key, board_list, catalog, hero=profile.item_hero_key)
         )
         if cpath.score_delta > 0.0 and cpath.reason:
             delta += cpath.score_delta
@@ -1031,16 +1507,25 @@ def _apply_enoch_tactics(
     is_scythe_line = any(k in ctx.low for k in _ENOCH_SCYTHE_LINE)
     board_norm = {str(b).lower().replace("_", " ") for b in (board_list or ())}
 
+    upgraded_scythe_names = ("grim scythe", "duskreaver", "soulharvester", "reaper's judgment")
+    has_upgraded_scythe = any(
+        any(us in b for us in upgraded_scythe_names) for b in board_norm
+    )
     if is_scythe_line:
-        scythe_cnt = sum(
-            1 for b in board_norm if any(sk in b for sk in _ENOCH_SCYTHE_LINE)
-        )
-        scythe_bonus = 34.0 if scythe_cnt < 2 else 26.0
-        score += scythe_bonus
-        reasons.append(f"enoch_scythe_line(+{scythe_bonus:.0f})")
+        if "simple sickle" in ctx.low and has_upgraded_scythe:
+            score -= 15.0
+            reasons.append("redundant_sickle(-15)")
+        else:
+            scythe_cnt = sum(
+                1 for b in board_norm if any(sk in b for sk in _ENOCH_SCYTHE_LINE)
+            )
+            scythe_bonus = 34.0 if scythe_cnt < 2 else 26.0
+            score += scythe_bonus
+            reasons.append(f"enoch_scythe_line(+{scythe_bonus:.0f})")
 
-    if ("clover" in ctx.low and any("poison apple" in b for b in board_norm)) or (
-        "poison apple" in ctx.low and any("clover" in b for b in board_norm)
+    clover_cnt = sum(1 for b in board_norm if "clover" in b)
+    if ("clover" in ctx.low and clover_cnt < 2 and any("poison apple" in b for b in board_norm)) or (
+        "poison apple" in ctx.low and clover_cnt >= 1
     ):
         score += 18.0
         reasons.append("clover_poison_apple_craft(+18)")
@@ -1099,7 +1584,7 @@ def _apply_enoch_tactics(
         ) or "longing begonia" in ctx.low:
             score -= 5.0
             reasons.append("low_impact_filler(-5)")
-        elif (
+        elif not ctx.has_hard_unused and (
             in_tier_s
             or in_tier_a
             or syn_eval.hero_delta >= 5.0
@@ -1124,6 +1609,7 @@ def _apply_ronan_tactics(
     empty_cells: int,
     board_list: list[str] | None,
     catalog: Catalog | None,
+    stamina_demand_per_sec: float,
     eff_regen: float,
     eff_max_stam: float,
     eff_overdraft: float,
@@ -1139,7 +1625,7 @@ def _apply_ronan_tactics(
         "shield spikes" not in ctx.low
         and any(k in ctx.low for k in ("shield", "buckler", "aegis", "unbreakable", "thornwall", "bulwark"))
     )
-    if ctx.has_craft:
+    if ctx.has_craft and not ctx.has_hard_unused:
         score += 10.0
         reasons.append("craft(+10)")
     if any(k in ctx.low for k in ("health potion", "healing potion")):
@@ -1147,9 +1633,10 @@ def _apply_ronan_tactics(
         reasons.append("ronan_hp_pot_late(-6)")
     if round_num >= 6 and any(k in ctx.low for k in ("treasure chest", "piggybank", "golden egg")):
         return (-18.0, f"{ctx.label} ({cost}g): late_econ_trap(-18)"), score
+    has_ronan_belt = bool(board_list and any("belt" in b.lower() for b in board_list))
     if round_num >= 6 and (
         (any(k in ctx.low for k in ("cactus", "tusk")) and "cactrio" not in ctx.low)
-        or "water potion" in ctx.low
+        or ("water potion" in ctx.low and "large water potion" not in ctx.low and not has_ronan_belt)
     ):
         score -= 16.0
         reasons.append("late_small_craft_clutter(-16)")
@@ -1184,8 +1671,10 @@ def _apply_ronan_tactics(
         if board_list is not None
         else 0
     )
-    stamina_starved = (eff_max_stam < profile.max_stamina_ratio - 1e-6) or (
-        eff_overdraft > profile.stamina_overdraft_penalty + 1e-6
+    stamina_starved = (
+        (stamina_demand_per_sec / max(0.1, eff_regen) > eff_max_stam)
+        or (eff_max_stam <= 1.0 + 1e-6)
+        or (eff_overdraft > 20.0 + 1e-6)
     )
     weapon_cap = (
         2
@@ -1327,7 +1816,7 @@ def _apply_ronan_tactics(
         reasons.append("free_dps_weapon(+10)")
     elif ctx.category == "weapon" and ctx.stamina_cost > 0 and weapons_count >= weapon_cap:
         return (-16.0, f"{ctx.label} ({cost}g): stamina_cap({weapons_count}/{weapon_cap},-16)"), score
-    elif not ctx.is_bag and ctx.stamina_cost == 0.0 and weapons_count >= 2:
+    elif not ctx.is_bag and ctx.stamina_cost == 0.0 and weapons_count >= 2 and not ctx.has_hard_unused:
         score += 3.0
         reasons.append("zero_stam_synergy(+3)")
 
@@ -1471,7 +1960,11 @@ def _apply_ronan_tactics(
         cpath_delta = 0.0
         cpath_reason: str | None = None
         if catalog is not None:
-            cpath = score_craft_path(resolved_key, set(board_list), catalog, hero="ronan")
+            cpath = (
+                ctx.precomputed_cpath
+                if ctx.precomputed_cpath is not None
+                else score_craft_path(resolved_key, board_list, catalog, hero="ronan")
+            )
             if cpath.score_delta > 0.0:
                 cpath_delta = cpath.score_delta
                 cpath_reason = cpath.reason
@@ -1535,7 +2028,7 @@ def _apply_ronan_tactics(
             )
         )
     )
-    if round_num >= 4 and weapons_count < 2 and not is_essential_non_weapon:
+    if 4 <= round_num <= 11 and weapons_count < 2 and not is_essential_non_weapon:
         score -= 14.0
         reasons.append("need_weapons_first(-14)")
 
@@ -1585,7 +2078,7 @@ def _apply_generic_tactics(
     if not ctx.is_bag:
         item_prof = lookup_item_synergy_profile(ctx.resolved_key, ctx.label)
         focus_hits: list[str] = []
-        if item_prof is not None and profile.focus_tags:
+        if item_prof is not None and profile.focus_tags and not ctx.has_hard_unused:
             item_signals = item_prof.mechanics_produced | item_prof.mechanics_consumed | item_prof.types
             focus_hits = [
                 ft
@@ -1619,7 +2112,100 @@ def _apply_generic_tactics(
         ):
             score -= 8.0
             reasons.append("late_common_filler(-8)")
-        if board_list and ctx.rarity in ("common", "uncommon") and ctx.resolved_key:
+        # Exempt hero-native stackers (Pepper Potatoes, Nymphedora Dragonleaf,
+        # Mycella Mushrooms/Spores, Buzz Wildflower/Caterpillar — NOT Bees per #1 Buzz guide).
+        _hero_stack_exempt: dict[str, frozenset[str]] = {
+            "pepper": frozenset({"potato", "watermelon", "banana", "mild_cheese", "donut"}),
+            "nymphedora": frozenset({"dragonleaf", "wooden_arrow", "arrow"}),
+            "mycella": frozenset({"spore", "fly_agaric", "marsh_mushroom", "fleshcap", "rotcap", "mindcap"}),
+            "buzz": frozenset({"wildflower_seeds", "caterpillar", "sunflower", "poppy", "donut"}),
+        }
+        is_stack_exempt = ctx.resolved_key in _hero_stack_exempt.get(profile.hero_id, frozenset())
+        # Early Clover gating: defer Lucky Clover on Skara R1-7 (Common-pool dilution for
+        # Rocks/Bones/Clubs/Water/Bandages) and Buzz R1-4 (pre-Caterpillar/Wildflower core).
+        if ctx.resolved_key == "lucky_clover" or "lucky clover" in ctx.low:
+            if profile.hero_id == "skara" and round_num <= 7:
+                score -= 8.0
+                reasons.append("skara_defer_early_clover(-8)")
+            elif profile.hero_id == "buzz" and round_num <= 4:
+                score -= 6.0
+                reasons.append("buzz_defer_early_clover(-6)")
+        # Hero-specific S6-S8 & V8.1.1 playbook rules (@luilui-br + 5-channel YouTube ingestion):
+        if profile.hero_id == "mycella":
+            if round_num <= 4 and (ctx.category == "armor" or "traveler" in ctx.low or "hat" in ctx.low):
+                score += 6.0
+                reasons.append("mycella_spore_green_mushroom_armor(+6)")
+            if (
+                board_list
+                and ("cleansing crown" in ctx.low or ctx.resolved_key == "cleansing_crown")
+                and any(
+                    any(hk in b.lower() for hk in ("fungal_hat", "sporeweaver_s_hat"))
+                    for b in board_list
+                )
+            ):
+                score -= 12.0
+                reasons.append("mycella_fungal_hat_anti_cleanse(-12)")
+            # RareCroqs Mycella VODs: standalone Donut is a trap (Mycella items lack Food tag) unless crafting Apple Fritter Critter.
+            if (ctx.resolved_key == "donut" or ctx.low.strip() == "donut") and not (
+                board_list and any("fleshcap_cluster" in b.lower() for b in board_list)
+            ):
+                score -= 12.0
+                reasons.append("mycella_trap_standalone_donut(-12)")
+            if ctx.resolved_key in ("fleshfeeder_slug", "axolotl_familiar"):
+                score -= 10.0
+                reasons.append("mycella_trap_unique(-10)")
+        elif profile.hero_id == "maximus":
+            # V8.1.1 patch notes (hefron:salYKZbR924): Scales of Justice cap-50 nerf & Cardinal Rat 3-dmg nerf.
+            if ctx.resolved_key in ("scales_of_justice", "cardinal_rat") or any(
+                tk in ctx.low for tk in ("scales of justice", "cardinal rat")
+            ):
+                score -= 12.0
+                reasons.append("maximus_v811_nerfed_trap(-12)")
+        elif profile.hero_id == "pepper":
+            if ctx.resolved_key == "scroll_of_replenishment" or "scroll of replenishment" in ctx.low:
+                score -= 10.0
+                reasons.append("pepper_trap_replenishment(-10)")
+            if ctx.resolved_key == "wizard_robe" or "wizard robe" in ctx.low:
+                score -= 8.0
+                reasons.append("pepper_skip_wizard_robe(-8)")
+        elif profile.hero_id == "skara" and "dragonscale cuirass" in ctx.low:
+            score -= 14.0
+            reasons.append("skara_trap_dragonscale_cuirass(-14)")
+        elif profile.hero_id == "buzz":
+            if round_num >= 4 and any(
+                bk in ctx.low for bk in ("honey bee", "queen bee", "hive", "bombus")
+            ):
+                score -= 10.0
+                reasons.append("buzz_avoid_bee_trap(-10)")
+            # RareCroqs Buzz VOD: Butterfly carries burn up to 12 Mana/attack -> prioritize Mana enablers.
+            if (
+                board_list
+                and any(
+                    any(bf in b.lower() for bf in ("starwing", "ruby_admiral", "amethyst_dancer", "sapphire_morpho", "arcanefly"))
+                    for b in board_list
+                )
+                and ctx.resolved_key in ("mana_potion", "wizard_robe", "leather_cloak", "amethyst_pendant")
+            ):
+                score += 8.0
+                reasons.append("buzz_butterfly_mana_supply(+8)")
+        elif profile.hero_id == "dorf" and round_num >= 6 and ctx.resolved_key in (
+            "wild_rose",
+            "carp",
+            "coconut",
+            "succulent",
+            "apple",
+            "banana",
+        ):
+            score -= 10.0
+            reasons.append("dorf_retire_early_food(-10)")
+        if (
+            board_list
+            and "arcane_crystal" in board_list
+            and ("essence" in ctx.low or ctx.resolved_key == "celestial_teapot")
+        ):
+            score += 10.0
+            reasons.append("arcane_crystal_essence(+10)")
+        if board_list and ctx.rarity in ("common", "uncommon") and ctx.resolved_key and not is_stack_exempt:
             dup_cnt = sum(1 for bid in board_list if bid == ctx.resolved_key)
             if dup_cnt >= 4:
                 score -= 22.0
@@ -1632,7 +2218,24 @@ def _apply_generic_tactics(
     score += c_delta
     reasons.extend(c_reasons)
 
-    weapon_cap = 2 if round_num <= 5 else 3
+    # Critic #3 Dorf anti-clutter guardrail: prevent hoarding >2 raw minerals on active combat
+    # cells post-R7 unless the purchase immediately completes a craft recipe.
+    if (
+        profile.hero_id == "dorf"
+        and round_num >= 8
+        and ctx.resolved_key in ("rock", "lumps_of_coal", "iron_ore")
+        and c_delta < 12.0
+        and board_list is not None
+    ):
+        raw_mat_cnt = sum(
+            1 for b in board_list if str(b).strip().lower() in ("rock", "lumps_of_coal", "iron_ore")
+        )
+        if raw_mat_cnt >= 2:
+            score -= 12.0
+            reasons.append(f"dorf_raw_mat_cap({raw_mat_cnt},-12)")
+
+    # Dorf runs 2 stamina weapons (Pickaxe + Hammer) + 0-stamina passive/thrown/pet scaling.
+    weapon_cap = 2 if (round_num <= 5 or profile.hero_id == "dorf") else 3
     if ctx.category == "weapon":
         # Opus R8c C2 + R9c C3: Resolve catalog stamina AND rarity fallback on generic heroes
         # so dropped OCR stamina or misread rarity never bypasses hard_stamina_cap.
@@ -1643,14 +2246,24 @@ def _apply_generic_tactics(
         eff_rarity = str(getattr(cat_it, "rarity", "") or ctx.rarity).strip().lower()
         # PM-063 + Opus R9c W5: Never grant free_dps_weapon(+10) / need_weapons(+24) to common
         # junk pets/throwables, matched by exact resolved_key or exact normalized name (never raw
-        # substring like "rock" in "Rocket" / "Bedrock").
-        _junk_free_ids = frozenset({"brown_rat", "muck_rat", "stinkbug", "rock", "pebble"})
-        _junk_free_names = frozenset({"brown rat", "muck rat", "stinkbug", "rock", "pebble"})
+        # substring like "rock" in "Rocket" / "Bedrock"). Dorf exempts rock/pebble for mining crafts.
+        _junk_free_ids = (
+            frozenset({"brown_rat", "muck_rat", "stinkbug"})
+            if profile.hero_id in ("dorf", "skara")
+            else frozenset({"brown_rat", "muck_rat", "stinkbug", "rock", "pebble"})
+        )
+        _junk_free_names = (
+            frozenset({"brown rat", "muck rat", "stinkbug"})
+            if profile.hero_id in ("dorf", "skara")
+            else frozenset({"brown rat", "muck rat", "stinkbug", "rock", "pebble"})
+        )
         is_junk_free_wpn = eff_rarity == "common" and (
             ctx.resolved_key in _junk_free_ids or ctx.low.strip() in _junk_free_names
         )
-        generic_stam_starved = (eff_max_stam < profile.max_stamina_ratio - 1e-6) or (
-            eff_overdraft > profile.stamina_overdraft_penalty + 1e-6
+        generic_stam_starved = (
+            (stamina_demand_per_sec / max(0.1, eff_regen) > eff_max_stam)
+            or (eff_max_stam <= 1.0 + 1e-6)
+            or (eff_overdraft > 20.0 + 1e-6)
         )
         if eff_offer_stam == 0.0 and weapons_count < 4 and not is_junk_free_wpn:
             score += 10.0
@@ -1703,14 +2316,23 @@ def _apply_generic_tactics(
                 if projected_ratio > eff_max_stam:
                     score -= eff_overdraft
                     reasons.append(f"stamina_overdraft({projected_ratio:.2f}x,-{eff_overdraft:.0f})")
-    elif (
-        not ctx.is_bag
-        and ctx.stamina_cost == 0.0
-        and empty_cells >= 4
-        and (in_tier_s or in_tier_a or syn_eval.hero_delta >= 5.0 or syn_eval.star_delta >= 3.0)
-    ):
-        score += 2.5
-        reasons.append("zero_stam(+2.5)")
+    elif not ctx.is_bag and ctx.stamina_cost == 0.0:
+        if (
+            stamina_demand_per_sec > eff_regen * 1.05
+            and any(
+                sk in ctx.low
+                for sk in ("banana", "stamina potion", "tenacity potion", "wrath potion", "golden eggnog")
+            )
+        ):
+            score += 14.0
+            reasons.append("generic_stamina_sustain(+14)")
+        elif (
+            not ctx.has_hard_unused
+            and empty_cells >= 4
+            and (in_tier_s or in_tier_a or syn_eval.hero_delta >= 5.0 or syn_eval.star_delta >= 3.0)
+        ):
+            score += 2.5
+            reasons.append("zero_stam(+2.5)")
     return None, score
 
 
@@ -1776,9 +2398,39 @@ def score_hero_offer(
     reasons.extend(bag_reasons)
 
     # Stage 3: Tier lists, avoid/junk guards, filler penalties, rarity, and sale.
+    unused_pen = 0.0
+    unused_reasons: tuple[str, ...] = ()
+    precomputed_cpath: CraftPathEval | None = None
+    if not ctx.is_bag:
+        unused_pen, unused_reasons = evaluate_unused_benefit_penalty(
+            ctx.resolved_key,
+            ctx.label,
+            board_list,
+            hero=profile.item_hero_key,
+        )
+        # Waive unused-benefit penalty ONLY when this item directly completes a valid non-penalized
+        # 1-step craft on the current board (never on partial 3+-ingredient progress).
+        if unused_pen < 0.0 and board_list:
+            if catalog is not None:
+                precomputed_cpath = score_craft_path(
+                    ctx.resolved_key, board_list, catalog, hero=profile.item_hero_key
+                )
+                if precomputed_cpath.direct_results:
+                    unused_pen = 0.0
+                    unused_reasons = ()
+            elif is_ronan and "amethyst pendant" in ctx.low and any(
+                "fine sword" in str(b).lower().replace("_", " ") for b in board_list
+            ):
+                # Keep catalog=None parity with Ronan's Fine Sword -> Amethyst Blade craft rule.
+                unused_pen = 0.0
+                unused_reasons = ()
+    has_hard_unused = unused_pen <= HARD_UNUSED_PENALTY_THRESHOLD
+    if has_hard_unused or precomputed_cpath is not None:
+        ctx = replace(ctx, has_hard_unused=has_hard_unused, precomputed_cpath=precomputed_cpath)
+
     in_sig = (not profile.has_explicit_scorer) and any(k in ctx.low for k in profile.signature_items)
-    in_tier_s = in_sig or any(k in ctx.low for k in profile.tier_s)
-    in_tier_a = any(k in ctx.low for k in profile.tier_a)
+    in_tier_s = in_sig or (any(k in ctx.low for k in profile.tier_s) and not has_hard_unused)
+    in_tier_a = any(k in ctx.low for k in profile.tier_a) and not has_hard_unused
 
     if is_ronan:
         if in_tier_s:
@@ -1810,7 +2462,7 @@ def score_hero_offer(
         ):
             score -= 10.0
             reasons.append("late_common_filler(-10)")
-        if empty_cells >= 4 and not is_off_class and not ctx.is_bag:
+        if empty_cells >= 4 and not is_off_class and not ctx.is_bag and not has_hard_unused:
             score += 3.5
             reasons.append("fill_board(+3.5)")
     elif is_enoch:
@@ -1881,7 +2533,7 @@ def score_hero_offer(
     elif is_ronan:
         early_ret, score = _apply_ronan_tactics(
             profile, ctx, item_id, cost, round_num, weapons_count, empty_cells, board_list, catalog,
-            eff_regen, eff_max_stam, eff_overdraft, gold, in_tier_s, is_off_class, score, reasons,
+            stamina_demand_per_sec, eff_regen, eff_max_stam, eff_overdraft, gold, in_tier_s, is_off_class, score, reasons,
         )
     else:
         early_ret, score = _apply_generic_tactics(
@@ -1891,6 +2543,10 @@ def score_hero_offer(
         )
     if early_ret is not None:
         return early_ret
+
+    if unused_pen < 0.0:
+        score += unused_pen
+        reasons.extend(unused_reasons)
 
     # Stage 6: Gold cost weighting.
     if is_ronan:
@@ -1907,7 +2563,219 @@ def score_hero_boon(hero: str, card_text: str) -> float:
     """Score a Boon card's OCR text for any playable hero."""
     profile = get_hero_profile(hero)
     low = card_text.lower()
-    return sum(weight for kw, weight in profile.boon_keywords.items() if kw in low)
+    total = sum(weight for kw, weight in profile.boon_keywords.items() if kw in low)
+    if (
+        profile.hero_id != "default"
+        and not get_hero_capability_profile(profile.item_hero_key).uses_mana
+        and re.search(r"\bmana\b", low)
+    ):
+        total -= 6.0
+    return round(total, 2)
+
+
+# S7-S8 & V8.1.1 top Relics verified across 85 high-ELO Ranked runs + 5-channel YouTube ingestion.
+_TOP_RELIC_BONUSES: dict[str, float] = {
+    "arctic core": 7.0,
+    "artic core": 7.0,
+    "phylactery truffle": 7.0,
+    "grandpaw's pepper mill": 6.5,
+    "pepper mill": 6.0,
+    "mega strike jewel": 6.5,
+    "arcane astrolabe": 6.5,
+    "arcane crystal": 6.5,
+    "rat king's crown": 6.5,
+    "eternal heart": 6.5,
+    "hag's hatred": 6.5,
+    "spinegrowth signet": 6.0,
+    "gambler's dice": 6.0,
+    "gamblers dice": 6.0,
+    "gladiator's emblem": 6.0,
+    "healing seed": 6.0,
+    "plaguebringer's pendant": 6.0,
+    "velocity ring": 6.0,
+    "power stone": 6.0,
+    "dormant dragon egg": 6.0,
+    "sniper's monocle": 6.0,
+    "pet trainer's whistle": 6.0,
+    "merman's delight": 5.5,
+    "exhaustion stone": 5.5,
+    "frostbite ring": 5.5,
+    "spirit biscuit": 5.5,
+    "temporal stone": 5.0,
+    "magic mirror": 5.0,
+}
+
+# Hero-specific top Relics/Uniques from RareCroqs, TwoFacedX, and HefRoN (2026-12-18 ingestion).
+_HERO_RELIC_UNIQUE_BONUSES: dict[str, dict[str, float]] = {
+    "mycella": {
+        "phylactery truffle": 4.5,
+        "fungalmancer focus": 7.5,
+        "veiled sporecap cape": 5.5,
+        "sporestalker": 5.5,
+    },
+    "ronan": {
+        "knight's blessing": 8.0,
+        "winged thorns": 7.5,
+        "spinegrowth signet": 4.0,
+        "sniper's monocle": 3.5,
+    },
+    "pepper": {
+        "rolling pin nunchucks": 8.0,
+        "the tenderizer": 6.5,
+        "velocity ring": 3.0,
+        "charcuterie shield": 5.0,  # YT-NEW-02/03 (iIOV9svtGg0, MyRJPnt7pCA)
+        "spirit biscuit": 3.5,  # YT-NEW-02 (iIOV9svtGg0 Heroic 77, 15T)
+    },
+    "enoch": {
+        "pet trainer's whistle": 4.0,
+        "purrfect mask": 6.5,
+        "bloodsucker's visage": 4.0,  # YT-NEW-11 (WBf6FV9jjqo Heroic 239, 18T)
+    },
+    "nymphedora": {
+        "spirit biscuit": 4.0,
+        "gambler's dice": 3.0,
+        "rat king's crown": 3.0,  # YT-NEW-07 (W4MPFwt_y6Y Mythic 294, 15T)
+    },
+    "chana": {
+        "frostbite ring": 4.0,  # YT-NEW-04 (RH71kzKyJF8, 5GOwaMr4d5o)
+        "spirit biscuit": 3.0,  # YT-NEW-04 (0vuyXcvDGc4 Diamond 394, 15T)
+    },
+    "skara": {
+        "champion's laurels": 6.0,  # YT-NEW-08 (So0rmyQNunY, 15T+1)
+    },
+    "buzz": {
+        "buzzing bungalow": 6.5,  # YT-NEW-09 (_kkpZJ_8C84, 20-0)
+    },
+    "tink": {
+        "core reactor": 8.0,
+        "five leaf cave clover": 4.0,
+    },
+    "dorf": {
+        "five leaf cave clover": 4.0,
+        "dark iron anvil": 6.0,  # YT-NEW-12 (KEOq_KX23l0 Emerald 97, 20T)
+    },
+    "sage": {
+        "noxious lantern": 7.5,
+        "timeless hourglass": 6.5,
+    },
+    "hob_gang": {
+        "concentrated dilution liquid": 8.0,
+        "fingerprintless gloves": 7.0,
+    },
+    "maximus": {
+        "final verdict": 7.5,
+        "exalted ratriarch": 7.0,
+    },
+}
+
+_TRAP_RELIC_UNIQUE_PENALTIES: dict[str, dict[str, float]] = {
+    "dorf": {
+        "blast furnace bellows": -10.0,
+        "bellows": -6.0,
+        "proto-golem": -9.0,
+        "proto golem": -9.0,
+        "caged songbird": -9.0,
+    },
+    "buzz": {"frostwing": -9.0, "bombus": -8.0, "hive": -8.0},
+    "skara": {"dragonscale cuirass": -9.0},
+    "mycella": {
+        "fleshfeeder slug": -9.0,
+        "axolotl familiar": -8.0,
+        "healing seed": -10.0,
+    },
+    "maximus": {
+        "scales of justice": -10.0,
+        "cardinal rat": -9.0,
+    },
+    "ronan": {
+        "frostbite ring": -9.0,
+        "arcane astrolabe": -9.0,
+    },
+    "hob_gang": {
+        "power stone": -8.0,
+        "fortress ring": -8.0,
+    },
+    "chana": {
+        "siphoning chalice": -8.0,  # YT-NEW-05 (5GOwaMr4d5o @ 03:52 skipped for Frost relic)
+    },
+}
+
+
+_RELIC_UNIQUE_LOOKUP_CACHE: tuple[tuple[re.Pattern[str], str], ...] | None = None
+_NON_ALNUM_RX = re.compile(r"[^a-z0-9]+")
+
+
+def _norm_relic_text(text: str) -> str:
+    return _NON_ALNUM_RX.sub(" ", text.lower()).strip()
+
+
+def _get_relic_unique_lookup() -> tuple[tuple[re.Pattern[str], str], ...]:
+    """Return `(word_boundary_pattern, item_id)` sorted longest-first for catalog Relics/Uniques."""
+    global _RELIC_UNIQUE_LOOKUP_CACHE
+    if _RELIC_UNIQUE_LOOKUP_CACHE is not None:
+        return _RELIC_UNIQUE_LOOKUP_CACHE
+    idx = load_wiki_synergy_index()
+    top_slugs = {_NON_ALNUM_RX.sub("_", k.lower()).strip("_") for k in _TOP_RELIC_BONUSES}
+    entries: dict[str, str] = {}
+    for iid, prof in idx.items():
+        if prof.rarity in ("relic", "unique") or iid in top_slugs:
+            # Normalize underscores/apostrophes/hyphens to spaces so hyphenated items
+            # (`Proto-Golem`, `Six-Spoke Ship's Wheel`) match OCR text identically.
+            norm_space = _norm_relic_text(iid.replace("_", " "))
+            if norm_space:
+                entries[norm_space] = iid
+            compact_poss = _norm_relic_text(iid.replace("_s_", "s ").replace("_", " "))
+            if compact_poss and compact_poss != norm_space:
+                entries[compact_poss] = iid
+    _RELIC_UNIQUE_LOOKUP_CACHE = tuple(
+        (re.compile(rf"\b{re.escape(name)}\b"), iid)
+        for name, iid in sorted(entries.items(), key=lambda kv: len(kv[0]), reverse=True)
+    )
+    return _RELIC_UNIQUE_LOOKUP_CACHE
+
+
+def score_hero_relic_or_unique(hero: str, card_text: str) -> float:
+    """Score a Relic or Unique tooltip without Boon-specific penalties like `gambler: -2.5`."""
+    profile = get_hero_profile(hero)
+    low = card_text.lower()
+    unused_pen = 0.0
+    if profile.hero_id != "default":
+        norm_low = _norm_relic_text(card_text)
+        for pat, relic_id in _get_relic_unique_lookup():
+            if pat.search(norm_low):
+                unused_pen, _ = evaluate_unused_benefit_penalty(
+                    relic_id, "", None, hero=profile.item_hero_key
+                )
+                break
+    # Strip Boon-only penalties (`gambler`, `wrap it up`, `thoughtful thrift`) that mis-score Relics.
+    # When a Relic's core benefit is unusable by this hero, ignore positive generic keyword matches
+    # (which only describe the un-triggerable effect) and suppress `_TOP_RELIC_BONUSES`.
+    is_hard_unused = unused_pen <= HARD_UNUSED_PENALTY_THRESHOLD
+    score = sum(
+        weight
+        for kw, weight in profile.boon_keywords.items()
+        if kw not in ("gambler", "wrap it up", "thoughtful thrift")
+        and kw in low
+        and (not is_hard_unused or weight < 0.0)
+    )
+    if not is_hard_unused:
+        for relic_kw, bonus in _TOP_RELIC_BONUSES.items():
+            if relic_kw in low:
+                score += bonus
+                break
+    hero_boosts = _HERO_RELIC_UNIQUE_BONUSES.get(profile.hero_id, {})
+    for boost_kw, bonus in hero_boosts.items():
+        if boost_kw in low:
+            score += bonus
+    hero_traps = _TRAP_RELIC_UNIQUE_PENALTIES.get(profile.hero_id, {})
+    for trap_kw, pen in hero_traps.items():
+        if trap_kw in low:
+            score += pen
+    if is_hard_unused:
+        score += unused_pen
+    elif unused_pen < 0.0:
+        score += round(unused_pen * 0.6, 2)
+    return round(score, 2)
 
 
 __all__ = [
@@ -1920,4 +2788,5 @@ __all__ = [
     "normalize_hero_id",
     "score_hero_boon",
     "score_hero_offer",
+    "score_hero_relic_or_unique",
 ]

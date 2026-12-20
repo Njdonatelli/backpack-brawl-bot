@@ -143,14 +143,38 @@ def detect_extra_heart_offer(boxes: list[OcrBox]) -> tuple[OcrBox | None, int]:
     uses so callers never loop on an exhausted button.
     """
     btn_box: OcrBox | None = None
+    uses_box: OcrBox | None = None
+    peer_btn_box: OcrBox | None = None
     uses_remaining = 0
     for box in boxes:
         txt = box.text.strip()
+        low = txt.lower()
         if btn_box is None and _GET_HEART_RE.search(txt):
             btn_box = box
         m_uses = _USES_RE.search(txt)
         if m_uses:
             uses_remaining = max(uses_remaining, int(m_uses.group(1)))
+            uses_box = box
+        if peer_btn_box is None and low in ("next fight", "finish"):
+            peer_btn_box = box
+    # v8.1+ Armored Heart button is icon-only (❤️ -> 🛡️❤️) centered directly above "Uses: X/2"
+    # and horizontally aligned with the sibling "Next fight"/"Finish" button.
+    if btn_box is None and uses_box is not None and uses_remaining > 0:
+        btn_cy = (
+            peer_btn_box.cy
+            if peer_btn_box is not None and peer_btn_box.cy < uses_box.cy
+            else max(1, int(uses_box.cy - max(30, round(uses_box.h * 2.5))))
+        )
+        btn_h = peer_btn_box.h if peer_btn_box is not None else max(30, uses_box.h * 2)
+        btn_w = max(uses_box.w, 60)
+        btn_box = OcrBox(
+            text="armored_heart",
+            score=uses_box.score,
+            x=max(0, uses_box.cx - btn_w // 2),
+            y=max(0, btn_cy - btn_h // 2),
+            w=btn_w,
+            h=btn_h,
+        )
     return btn_box, uses_remaining
 
 

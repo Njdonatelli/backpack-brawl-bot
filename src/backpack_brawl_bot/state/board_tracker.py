@@ -342,6 +342,38 @@ class PersistentBoardTracker:
                     (("simple_sickle", "wooden_sword"), Coord(row=1, col=3)),
                     (("harvest_pumpkin", "healing_herb"), Coord(row=2, col=4)),
                 ]
+        elif hero_key == "dorf":
+            if live_start:
+                # Live 6x9 Dorf starts with 10 real cells: 2x2 bag (2..3, 2..3) + 2x3 Mining Chest (2..3, 4..6).
+                mask = [[False for _ in range(cols)] for _ in range(rows)]
+                for r in (2, 3):
+                    for c in (2, 3, 4, 5, 6):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                for r in (2, 3):
+                    for c in (4, 5, 6):
+                        if r < rows and c < cols:
+                            bag_bonuses[(r, c)] = (
+                                ("mineral", "gem", "ore", "coal", "rock", "weapon", "pickaxe", "hammer", "sprite", "craft"),
+                                2.5,
+                            )
+                starter_specs = [
+                    (("mining_pick", "rusty_forge_hammer", "wooden_sword"), Coord(row=2, col=4)),
+                    (("iron_ore", "lumps_of_coal", "wax_candle"), Coord(row=3, col=5)),
+                ]
+            else:
+                for r in (2, 3):
+                    for c in (4, 5, 6):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                            bag_bonuses[(r, c)] = (
+                                ("mineral", "gem", "ore", "coal", "rock", "weapon", "pickaxe", "hammer", "sprite", "craft"),
+                                2.5,
+                            )
+                starter_specs = [
+                    (("mining_pick", "rusty_forge_hammer", "wooden_sword"), Coord(row=1, col=3)),
+                    (("iron_ore", "wax_candle"), Coord(row=2, col=4)),
+                ]
         else:
             # Default center 4x4 with a modest 2x2 starter bag bonus.
             for r in (2, 3):

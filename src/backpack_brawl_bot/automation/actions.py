@@ -6,6 +6,7 @@ import inspect
 import json
 import re
 import time
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -322,15 +323,9 @@ class BackpackShopTurnAction(
                 else None
             )
         )
-        self._board_matcher: BoardItemRecognizer | None = (
-            board_matcher
-            if board_matcher is not None
-            else (
-                BoardItemRecognizer(catalog=self._hero_catalog)
-                if settle_delay_s > 0
-                else None
-            )
-        )
+        # Legacy template BoardItemRecognizer is gated off on live runs (settle_delay_s > 0)
+        # where DINOv2 + Stage-2 handles visual sync, so only keep an explicitly injected matcher.
+        self._board_matcher: BoardItemRecognizer | None = board_matcher
         self._dinov2_matcher: Dinov2ItemMatcher | None = None
         self._obb_detector: ObbDetector | None = None
         self._last_visual_sync: dict[str, Any] = {}
@@ -435,6 +430,35 @@ class BackpackShopTurnAction(
         self._last_battle_assessment = None
         if self._macro_director is not None:
             self._macro_director.reset_match()
+
+    def set_hero(self, hero: str) -> None:
+        """Switch active hero strategy, policy, catalog view, and planner (for Random Hero runs)."""
+        norm_hero = hero.strip().lower()
+        if not norm_hero or norm_hero == self._hero:
+            return
+        self._hero = norm_hero
+        self._hero_catalog = self._catalog.for_hero(self._hero)
+        self._hero_policy = get_hero_policy(self._hero)
+        try:
+            self._hero_def = load_heroes().get(self._hero)
+        except (FileNotFoundError, OSError, ValueError):
+            self._hero_def = None
+        self._opt_strategy = load_optimized_strategy(self._hero, self._rank) or {}
+        if self._shop_matcher is not None and self._settle_delay_s > 0:
+            self._shop_matcher = ShopMatcher(
+                allowed_ids=set(self._hero_catalog.items),
+                confidence_threshold=0.70,
+            )
+        self._board_observer = BoardObserver(
+            catalog=self._catalog,
+            recognizer=self._recognizer,
+            hero_def=self._hero_def,
+            default_stamina_regen=1.15 if self._hero == "enoch" else 1.05,
+        )
+        self._shop_planner = ShopPlanner(
+            hero=self._hero,
+            opt_max_rerolls=int(self._opt_strategy.get("max_rerolls_per_round", 1)),
+        )
 
     def record_battle_assessment(self, assessment: dict[str, Any] | None) -> None:
         """Store the latest post-battle diagnostic payload for optional mid-game macro audit."""
@@ -861,8 +885,16 @@ class BackpackShopTurnAction(
             # so Pass 1 + Reroll #1 never time out with unspent gold.
             if pre_sell_blob_cnt >= 6 or (pre_sell_blob_cnt >= 3 and init_gold < 10):
                 # PM-031: Scale pre-shop Storage sell budget when Storage is saturated (>=8 blobs)
-                # so high-spawn heroes (e.g. Buzz) drain faster than they spawn without starving Pass 1.
-                if pre_sell_blob_cnt >= 8:
+                # or severely overloaded (>=12 blobs) so high-spawn heroes (e.g. Buzz) drain faster
+                # than they spawn without starving Pass 1.
+                if pre_sell_blob_cnt >= 12:
+                    pre_max_sells = 8
+                    pre_sell_dl = min(
+                        pre_shop_deadline,
+                        max(time.monotonic() + 10.0, turn_deadline - 25.0 * lat_scale),
+                        time.monotonic() + 60.0,
+                    )
+                elif pre_sell_blob_cnt >= 8:
                     pre_max_sells = 5
                     pre_sell_dl = min(
                         pre_shop_deadline,
@@ -1264,15 +1296,17 @@ class BackpackShopTurnAction(
                 unknown_samples: list[list[str]] = []
                 board_ids_ctx: list[str] = (
                     [ti.item_id for ti in self._tracker.placed_items]
+                    + [
+                        s if isinstance(s, str) else s.item_id
+                        for s in self._tracker.storage_items
+                    ]
                     if self._tracker is not None
                     else [p.item_id for p in current_state.grid.placed_items]
                 )
-                # Batch-match all uncached shop slots via already-loaded CUDA DINOv2 (~70ms total,
-                # zero ADB taps!) gated on score >= 0.70, top2 margin >= 0.09, and cost sanity.
+                # Batch-match all uncached shop slots via wood-shelf rot=0 CUDA DINOv2 (~70ms total,
+                # zero ADB taps!) with coin-anchored segmentation, aspect-ratio, and soft cost priors.
                 dinov2_shop_hits: dict[int, tuple[str, float]] = {}
                 if self._dinov2_matcher is not None and last_frame is not None:
-                    fh_d, fw_d = int(last_frame.shape[0]), int(last_frame.shape[1])
-                    win_d = max(64, int(170 * fw_d / 1080))
                     dino_offers = [
                         o
                         for o in current_state.shop_offers
@@ -1283,53 +1317,57 @@ class BackpackShopTurnAction(
                         and o.cost is not None
                     ]
                     if dino_offers:
-                        dino_crops = []
-                        valid_dino_offers = []
-                        for o in dino_offers:
-                            sx_d, sy_d = int(o.drag_xy[0]), int(o.drag_xy[1])  # type: ignore[index]
-                            crop_d = last_frame[
-                                max(0, sy_d - win_d // 2) : min(fh_d, sy_d + win_d // 2),
-                                max(0, sx_d - win_d // 2) : min(fw_d, sx_d + win_d // 2),
-                            ]
-                            if crop_d.size > 0:
-                                dino_crops.append(crop_d)
-                                valid_dino_offers.append(o)
-                        if dino_crops:
-                            try:
-                                batch_cands = self._dinov2_matcher.identify_crops(
-                                    dino_crops, hero=self._hero, top_k=2
+                        try:
+                            if hasattr(self._dinov2_matcher, "identify_shop_offers"):
+                                dinov2_shop_hits = self._dinov2_matcher.identify_shop_offers(
+                                    last_frame,
+                                    dino_offers,
+                                    hero=self._hero,
                                 )
-                                for o_d, cands in zip(valid_dino_offers, batch_cands, strict=True):
-                                    if not cands:
-                                        continue
-                                    if len(cands) < 2:
-                                        continue
-                                    top1 = cands[0]
-                                    margin = top1.score - cands[1].score
-                                    if (
-                                        top1.score < 0.70
-                                        or margin < 0.09
-                                        or top1.item_id not in self._catalog.items
-                                    ):
-                                        continue
-                                    cat_d = self._catalog.get_item(top1.item_id)
-                                    # PM-052b + Opus R8 W4: Require >=0.82 confidence for bags,
-                                    # >=2 candidates for margin, positive catalog cost, and tight
-                                    # price sanity (<=1g delta on non-sale offers).
-                                    if cat_d.is_bag and top1.score < 0.82:
-                                        continue
-                                    if o_d.cost is not None and (
-                                        cat_d.cost <= 0
-                                        or (not o_d.on_sale and abs(cat_d.cost - o_d.cost) > 1)
-                                        or (o_d.on_sale and o_d.cost > cat_d.cost)
-                                    ):
-                                        continue
-                                    dinov2_shop_hits[o_d.slot_index] = (
-                                        top1.item_id,
-                                        float(top1.score),
+                            else:
+                                fh_d, fw_d = int(last_frame.shape[0]), int(last_frame.shape[1])
+                                win_d = max(64, int(170 * fw_d / 1080))
+                                dino_crops = []
+                                valid_dino_offers = []
+                                for o in dino_offers:
+                                    sx_d, sy_d = int(o.drag_xy[0]), int(o.drag_xy[1])  # type: ignore[index]
+                                    crop_d = last_frame[
+                                        max(0, sy_d - win_d // 2) : min(fh_d, sy_d + win_d // 2),
+                                        max(0, sx_d - win_d // 2) : min(fw_d, sx_d + win_d // 2),
+                                    ]
+                                    if crop_d.size > 0:
+                                        dino_crops.append(crop_d)
+                                        valid_dino_offers.append(o)
+                                if dino_crops:
+                                    batch_cands = self._dinov2_matcher.identify_crops(
+                                        dino_crops, hero=self._hero, top_k=2
                                     )
-                            except (OSError, RuntimeError, ValueError, IndexError, TypeError, AttributeError):
-                                dinov2_shop_hits.clear()
+                                    for o_d, cands in zip(valid_dino_offers, batch_cands, strict=True):
+                                        if len(cands) < 2:
+                                            continue
+                                        top1 = cands[0]
+                                        margin = top1.score - cands[1].score
+                                        if (
+                                            top1.score < 0.70
+                                            or margin < 0.09
+                                            or top1.item_id not in self._catalog.items
+                                        ):
+                                            continue
+                                        cat_d = self._catalog.get_item(top1.item_id)
+                                        if cat_d.is_bag and top1.score < 0.82:
+                                            continue
+                                        if o_d.cost is not None and (
+                                            cat_d.cost <= 0
+                                            or (not o_d.on_sale and abs(cat_d.cost - o_d.cost) > 1)
+                                            or (o_d.on_sale and o_d.cost > cat_d.cost)
+                                        ):
+                                            continue
+                                        dinov2_shop_hits[o_d.slot_index] = (
+                                            top1.item_id,
+                                            float(top1.score),
+                                        )
+                        except (OSError, RuntimeError, ValueError, IndexError, TypeError, AttributeError):
+                            dinov2_shop_hits.clear()
 
                 for o in current_state.shop_offers:
                     if (
@@ -1771,7 +1809,7 @@ class BackpackShopTurnAction(
                         min_empty_stop = 8 if self._hero == "enoch" else 4
                         if (
                             unlocked_cnt >= 52
-                            or (unlocked_cnt >= 46 and len(empty_cells) >= min_empty_stop)
+                            or (unlocked_cnt >= opt_bag_cells and len(empty_cells) >= min_empty_stop)
                             or not _bag_candidate_targets(
                                 cal,
                                 current_state.grid.unlocked_mask,
@@ -1796,7 +1834,7 @@ class BackpackShopTurnAction(
                     eff_bag_cap: int | None = None
                     eff_bag_until: int | None = None
                     if self._hero != "enoch":
-                        eff_bag_cap = 52 if len(empty_cells) < 4 else max(46, opt_bag_cells)
+                        eff_bag_cap = 52 if len(empty_cells) < 4 else opt_bag_cells
                         eff_bag_until = min(10, opt_bag_round)
                     if self._hero == "ronan":
                         # Floor weapon count with permanent carry-weapon buys this match so tracker
@@ -1869,20 +1907,41 @@ class BackpackShopTurnAction(
                     ):
                         chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
                         chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)
-                        is_late_starter = chk_res_any in (
-                            "wooden_sword",
-                            "wooden_club",
-                            "training_blade",
-                            "wooden_stick",
-                            "rock",
-                            "broom",
+                        hero_l_rec = str(getattr(self, "_hero", "ronan") or "ronan").strip().lower()
+                        late_starters = (
+                            ("wooden_sword", "wooden_club", "training_blade", "wooden_stick", "broom")
+                            if hero_l_rec == "dorf"
+                            else (
+                                "wooden_sword",
+                                "wooden_club",
+                                "training_blade",
+                                "wooden_stick",
+                                "rock",
+                                "broom",
+                            )
                         )
-                        board_ids_now = {ti.item_id for ti in self._tracker.placed_items}
-                        if not is_late_starter and any(
-                            (chk_res_any == rec.ingredients[0] and rec.ingredients[1] in board_ids_now)
-                            or (chk_res_any == rec.ingredients[1] and rec.ingredients[0] in board_ids_now)
+                        is_late_starter = chk_res_any in late_starters
+                        owned_counts_now = Counter(
+                            [ti.item_id for ti in self._tracker.placed_items]
+                            + [
+                                s if isinstance(s, str) else s.item_id
+                                for s in self._tracker.storage_items
+                            ]
+                        )
+                        completes_2ing = any(
+                            (chk_res_any == rec.ingredients[0] and owned_counts_now[rec.ingredients[1]] >= 1)
+                            or (chk_res_any == rec.ingredients[1] and owned_counts_now[rec.ingredients[0]] >= 1)
                             for rec in self._catalog.recipes.values()
-                        ):
+                        )
+                        completes_multi = any(
+                            chk_res_any in m_ings
+                            and all(
+                                owned_counts_now[k] >= (cnt - (1 if k == chk_res_any else 0))
+                                for k, cnt in Counter(m_ings).items()
+                            )
+                            for m_ings, _m_res in getattr(self._catalog, "multi_recipes", ())
+                        )
+                        if not is_late_starter and (completes_2ing or completes_multi):
                             sc += 24.0
                             reason = f"{reason} +completes_recipe(+24)"
                     offer_lbl = (tip.name if tip is not None else None) or o.item_id or ""
@@ -2507,11 +2566,18 @@ class BackpackShopTurnAction(
                                 )
                             )
                         )
+                        is_craft_buffer_item = (
+                            "craft_1step" in reason
+                            or "craft_partial" in reason
+                            or "+completes_recipe" in reason
+                        ) and _sc >= 16.0
+                        hero_l_buf = str(getattr(self, "_hero", "ronan") or "ronan").strip().lower()
+                        max_buf_blobs = 5 if hero_l_buf == "dorf" else 3
                         if (
                             self._settle_delay_s > 0
-                            and is_high_priority_gear
-                            and cur_st_blobs < 3
-                            and (len(empty_cells) >= 2 or gold >= 12 or is_core_shield)
+                            and (is_high_priority_gear or is_craft_buffer_item)
+                            and cur_st_blobs < max_buf_blobs
+                            and (len(empty_cells) >= 2 or gold >= 12 or is_core_shield or is_craft_buffer_item)
                         ):
                             st_x, st_y = _storage_center(cal, 0)
                             self._think(
@@ -2704,7 +2770,29 @@ class BackpackShopTurnAction(
                                     if new_mask is not None
                                     else []
                                 )
-                                self._tracker.record_bag_expansion(newly, cost=go.cost or 0)
+                                bag_key = f"{resolved_id} {label}".lower()
+                                b_tags: tuple[str, ...] = ()
+                                b_val = 0.0
+                                if "armor" in bag_key:
+                                    b_tags, b_val = ("armor", "shield", "helmet", "boots"), 3.0
+                                elif "fanny" in bag_key or "haste" in bag_key or "speed" in bag_key:
+                                    b_tags, b_val = ("weapon", "armor", "accessory", "pet", "food"), 3.5
+                                elif "stamina" in bag_key:
+                                    b_tags, b_val = ("weapon", "melee", "ranged"), 3.0
+                                elif "thorn" in bag_key:
+                                    b_tags, b_val = ("weapon", "armor", "shield", "plant"), 3.0
+                                elif "crit" in bag_key or "luck" in bag_key:
+                                    b_tags, b_val = ("weapon", "accessory"), 2.5
+                                elif "mana" in bag_key or "star" in bag_key:
+                                    b_tags, b_val = ("magic", "accessory", "weapon", "gem"), 2.5
+                                elif "mining" in bag_key:
+                                    b_tags, b_val = ("mineral", "gem", "ore", "coal", "weapon"), 3.0
+                                self._tracker.record_bag_expansion(
+                                    newly,
+                                    bonus_tags=b_tags,
+                                    bonus_value=b_val,
+                                    cost=go.cost or 0,
+                                )
                             else:
                                 buy_origin = (
                                     landed_origin
@@ -3461,8 +3549,8 @@ class BackpackShopTurnAction(
                         post_occ = len(post_occ_set)
                         unintended_displaced = (raw_live_occ_before - src_fp) - post_occ_set
                         dst_landed = (not dst_fp) or bool(post_occ_set & dst_fp)
-                        # Guard: abort repacking immediately if move missed target or knocked out any bystander.
-                        if post_occ < pre_occ or len(unintended_displaced) >= 1 or not dst_landed:
+                        # Guard: tolerate 1-cell shimmer when total occupancy did not drop and destination landed.
+                        if post_occ < pre_occ or len(unintended_displaced) >= 2 or not dst_landed:
                             self._think(
                                 "CPSAT",
                                 f"Aborted CP-SAT repack after {op.item_id}: occ {pre_occ}->{post_occ}, displaced={len(unintended_displaced)}, landed={dst_landed}",

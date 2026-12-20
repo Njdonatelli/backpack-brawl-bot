@@ -514,3 +514,26 @@ def test_detect_open_floor_cells_flags_empty_stone_not_items_bags_or_black() -> 
     assert not floor & {(2, 2), (2, 3), (2, 5), (3, 2), (3, 3), (3, 5)}
     assert (4, 4) not in floor
     assert (0, 0) not in floor
+
+
+def test_battle_template_restricted_to_top_hud_band() -> None:
+    """Pause-icon battle template must only match in the top HUD bar, not mid-screen Victory art."""
+    cal = load_calibration()
+    # Synthetic pause icon (two bright vertical bars on dark background) at 1080x2400 scale.
+    tmpl = np.full((90, 100, 3), 25, dtype=np.uint8)
+    tmpl[15:75, 20:40] = 235
+    tmpl[15:75, 60:80] = 235
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(screens={"battle": tmpl}))
+
+    # False match placed at y ~ 29% (Victory banner zone) on a 1080x2400 frame -> UNKNOWN.
+    mid_img = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+    mid_img[700:790, 300:400] = tmpl
+    state_mid, _ = rec.classify_screen(mid_img)
+    assert state_mid == ScreenState.UNKNOWN
+
+    # Real pause icon placed at y ~ 3% (top battle bar) -> BATTLE.
+    top_img = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+    top_img[65:155, 260:360] = tmpl
+    state_top, score_top = rec.classify_screen(top_img)
+    assert state_top == ScreenState.BATTLE
+    assert score_top >= 0.90

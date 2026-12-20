@@ -1513,3 +1513,68 @@ def test_pm068_dynamic_unique_modal_sprite_centers() -> None:
     assert abs(xs[0] - 0.335) < 0.015
     assert abs(xs[1] - 0.560) < 0.015
     assert abs(xs[2] - 0.725) < 0.015
+
+
+def test_unique_modal_not_falsely_confirmed_by_fight_button_and_falls_back_to_storage() -> None:
+    """When Fight! is visible alongside 'Choose a Unique', board rejection must retry into Storage."""
+    from backpack_brawl_bot.automation.actions import BackpackShopTurnAction
+    from backpack_brawl_bot.models import load_catalog
+
+    cal = load_calibration()
+    frame = np.full((1600, 720, 3), 25, dtype=np.uint8)
+    # Call 0: initial top header -> "Fight! Choose a Unique"
+    # Call 1: post-board-drag check -> still "Fight! Choose a Unique" (board rejected 1x4 Unique!)
+    # Call 2: post-Storage-drag check -> "Fight! Shop" (modal closed cleanly!)
+    ocr_plan = [
+        [
+            OcrBox(text="Fight!", score=0.99, x=520, y=40, w=120, h=40),
+            OcrBox(text="Choose a Unique", score=0.99, x=180, y=320, w=280, h=40),
+        ],
+        [
+            OcrBox(text="Fight!", score=0.99, x=520, y=40, w=120, h=40),
+            OcrBox(text="Choose a Unique", score=0.99, x=180, y=320, w=280, h=40),
+        ],
+        [
+            OcrBox(text="Fight!", score=0.99, x=520, y=40, w=120, h=40),
+            OcrBox(text="Shop", score=0.99, x=300, y=120, w=100, h=30),
+        ],
+    ]
+    call_idx = {"i": 0}
+
+    class _SeqOcr:
+        def __call__(self, _crop: np.ndarray) -> str:
+            return ""
+
+        def detect_boxes(self, _img: np.ndarray) -> list[OcrBox]:
+            idx = min(call_idx["i"], len(ocr_plan) - 1)
+            call_idx["i"] += 1
+            return ocr_plan[idx]
+
+    rec = BoardRecognizer(cal=cal, templates=TemplateLibrary(), ocr_fn=_SeqOcr())
+    ctrl = DryRunController(frames=[frame] * 6, resolution=(720, 1600))
+    mask = [[True] * 9 for _ in range(6)]
+    state = GameState(
+        screen=ScreenState.SHOP,
+        gold=16,
+        round_num=9,
+        lives=4,
+        trophies=5,
+        grid=GridState(rows=6, cols=9, unlocked_mask=mask),
+        shop_offers=[],
+    )
+    act = BackpackShopTurnAction(
+        recognizer=rec,
+        catalog=load_catalog(),
+        calibration=cal,
+        controller=ctrl,
+        hero="chana",
+        settle_delay_s=0.0,
+    )
+    ops: list[dict[str, Any]] = []
+    act._handle_preturn_relic_or_boon(
+        frame, state, cal.scale_to(1600, 720), 0, ops, lambda _r, _f: state
+    )
+    drags = [g for g in ctrl.gesture_log if g.get("op") == "drag"]
+    assert len(drags) == 2, f"Expected board drag + Storage fallback drag, got {drags}"
+    # Second drag must target the Storage tray (bottom strip, y >= 85% of frame height).
+    assert drags[1]["y2"] >= int(1600 * 0.85)

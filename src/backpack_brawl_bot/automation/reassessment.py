@@ -177,25 +177,28 @@ def build_reassessment_report(
                     wins_by_match[m_idx] += 1
                 elif outcome == "LOSS":
                     report.battle_losses += 1
-                    bn = str(rec.get("primary_bottleneck") or "unknown")
-                    bottlenecks[bn] += 1
-                    loss_val_deltas.append(float(player.get("items_value_delta") or 0.0))
-                    loss_dps_deltas.append(
-                        float(player.get("dps") or 0.0) - float(opp.get("dps") or 0.0)
-                    )
-                    loss_oos.append(float(player.get("out_of_stamina") or 0.0))
-                    loss_blocks.append(float(player.get("blocked") or 0.0))
-                    loss_armors.append(float(player.get("armor") or 0.0))
-                    loss_heals.append(float(player.get("health_healed") or 0.0))
-                    loss_misses.append(float(player.get("miss_rate") or 0.0) * 100.0)
-                    loss_buff_deltas.append(
-                        float(player.get("buffs_gained") or 0.0)
-                        - float(opp.get("buffs_gained") or 0.0)
-                    )
-                    loss_debuff_deltas.append(
-                        float(player.get("debuffs_inflicted") or 0.0)
-                        - float(opp.get("debuffs_inflicted") or 0.0)
-                    )
+                    if rec.get("stats_scraped", True):
+                        bn = str(rec.get("primary_bottleneck") or "unknown")
+                        bottlenecks[bn] += 1
+                        loss_val_deltas.append(float(player.get("items_value_delta") or 0.0))
+                        loss_dps_deltas.append(
+                            float(player.get("dps") or 0.0) - float(opp.get("dps") or 0.0)
+                        )
+                        loss_oos.append(float(player.get("out_of_stamina") or 0.0))
+                        loss_blocks.append(float(player.get("blocked") or 0.0))
+                        loss_armors.append(float(player.get("armor") or 0.0))
+                        loss_heals.append(float(player.get("health_healed") or 0.0))
+                        loss_misses.append(float(player.get("miss_rate") or 0.0) * 100.0)
+                        loss_buff_deltas.append(
+                            float(player.get("buffs_gained") or 0.0)
+                            - float(opp.get("buffs_gained") or 0.0)
+                        )
+                        loss_debuff_deltas.append(
+                            float(player.get("debuffs_inflicted") or 0.0)
+                            - float(opp.get("debuffs_inflicted") or 0.0)
+                        )
+                if not rec.get("stats_scraped", True):
+                    continue
                 val_delta = player.get("items_value_delta")
                 if val_delta is None and player.get("items_value") and opp.get("items_value"):
                     val_delta = int(player.get("items_value", 0)) - int(opp.get("items_value", 0))

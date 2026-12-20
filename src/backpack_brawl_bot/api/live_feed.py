@@ -2057,7 +2057,7 @@ def create_live_feed_server(
     explicit_file: Path | None = None,
     poll_interval_s: float = 0.25,
     feedback_path: Path = DEFAULT_FEEDBACK_PATH,
-    device_serial: str = "emulator-5554",
+    device_serial: str | None = None,
     screen_cache_ttl_s: float = 2.0,
     screen_max_width: int = 540,
     screen_jpeg_quality: int = 72,
@@ -2066,8 +2066,14 @@ def create_live_feed_server(
     auth_token: str | None = None,
     max_stream_clients: int = MAX_STREAM_CLIENTS,
 ) -> ThreadingHTTPServer:
-    """Create a stdlib ThreadingHTTPServer serving the live thought feed and emulator viewer PWA."""
-    clean_serial = _validate_device_serial(device_serial)
+    """Create a stdlib ThreadingHTTPServer serving the live thought feed and device viewer PWA."""
+    if device_serial is None:
+        from backpack_brawl_bot.automation.device_target import resolve_device_serial
+
+        resolved_serial = resolve_device_serial()
+    else:
+        resolved_serial = device_serial
+    clean_serial = _validate_device_serial(resolved_serial)
     expected_token = (auth_token or "").strip() or None
     stream_client_limit = max(1, int(max_stream_clients))
     feedback_rate_lock = threading.Lock()

@@ -112,7 +112,7 @@ def calibrate_from_live_runs(
                     run_hero = str(rec["hero"]).strip().lower()
                 run_ver = _parse_semver(rec.get("bot_version"))
                 break
-        if run_hero and run_hero != hero_low:
+        if hero_low != "all" and run_hero and run_hero != hero_low:
             continue
         if min_ver_tuple is not None and (run_ver is None or run_ver < min_ver_tuple):
             continue
@@ -135,6 +135,8 @@ def calibrate_from_live_runs(
                 extra_hearts_used += 1
                 continue
             if ev == "battle_log_assessment":
+                if not rec.get("stats_scraped", True):
+                    continue
                 pb = rec.get("primary_bottleneck")
                 if isinstance(pb, str) and pb:
                     bottleneck_counts[pb] += 1
@@ -276,8 +278,81 @@ def calibrate_from_live_runs(
 
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path = output_path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path.replace(output_path)
     return payload
+
+
+def discover_heroes_from_runs(
+    runs_dir: Path = Path("runs"),
+    *,
+    min_bytes: int = 1500,
+    min_bot_version: str | None = None,
+) -> list[str]:
+    """Return sorted distinct hero keys seen in substantial `run_*.jsonl` logs."""
+    if not runs_dir.is_dir():
+        return []
+    min_ver_tuple = _parse_semver(min_bot_version)
+    heroes: set[str] = set()
+    for path in sorted(runs_dir.glob("run_*.jsonl")):
+        try:
+            if path.stat().st_size < min_bytes:
+                continue
+        except OSError:
+            continue
+        for rec in _read_jsonl_safe(path):
+            if rec.get("event") == "live_start":
+                ver = _parse_semver(rec.get("bot_version"))
+                if min_ver_tuple is not None and (ver is None or ver < min_ver_tuple):
+                    break
+                h = str(rec.get("hero") or "").strip().lower()
+                if h:
+                    heroes.add(h)
+                break
+    return sorted(heroes)
+
+
+def calibrate_all_heroes_from_live_runs(
+    *,
+    runs_dir: Path = Path("runs"),
+    output_path: Path | None = DEFAULT_LIVE_FEEDBACK_PATH,
+    heroes: list[str] | None = None,
+    min_item_samples: int = 4,
+    include_active: bool = False,
+    min_bot_version: str | None = "0.9.19",
+) -> dict[str, Any]:
+    """Build combined + per-hero round-normalized live calibration feedback atomically."""
+    agg = calibrate_from_live_runs(
+        runs_dir=runs_dir,
+        output_path=None,
+        hero="all",
+        min_item_samples=min_item_samples,
+        include_active=include_active,
+        min_bot_version=min_bot_version,
+    )
+    target_heroes = heroes if heroes is not None else discover_heroes_from_runs(
+        runs_dir, min_bot_version=min_bot_version
+    )
+    by_hero: dict[str, Any] = {}
+    for h in target_heroes:
+        fb_h = calibrate_from_live_runs(
+            runs_dir=runs_dir,
+            output_path=None,
+            hero=h,
+            min_item_samples=min_item_samples,
+            include_active=include_active,
+            min_bot_version=min_bot_version,
+        )
+        if int(fb_h.get("battles_observed", 0)) > 0 or int(fb_h.get("shop_turns", 0)) > 0:
+            by_hero[h] = fb_h
+    agg["by_hero"] = by_hero
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = output_path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(agg, indent=2), encoding="utf-8")
+        tmp_path.replace(output_path)
+    return agg
 
 
 def run_closed_loop_calibration(

@@ -85,13 +85,19 @@ def test_prepare_disables_samsung_touch_lock_and_flags_battery() -> None:
     )
     report = dt.prepare_physical_device(TABLET_MDNS, run=adb)
 
-    assert report.changed == ["samsung_game_booster_disabled", "samsung_game_touch_lock_disabled"]
+    assert report.changed == [
+        "samsung_game_booster_disabled",
+        "samsung_game_touch_lock_disabled",
+        "display_reset_to_native",
+    ]
     assert any("pm disable-user --user 0 com.samsung.android.game.gametools" in c for c in adb.calls)
     assert any("settings put secure game_touchscreen_lock 0" in c for c in adb.calls)
+    assert any("wm size reset" in c for c in adb.calls)
+    assert any("wm density reset" in c for c in adb.calls)
     assert len(report.warnings) == 1 and "battery at 38%" in report.warnings[0]
 
 
-def test_prepare_warns_when_display_override_missing() -> None:
+def test_prepare_accepts_native_tablet_resolution_without_warnings() -> None:
     adb = _FakeAdb(
         {
             "settings get secure game_touchscreen_lock": "0",
@@ -102,7 +108,22 @@ def test_prepare_warns_when_display_override_missing() -> None:
     report = dt.prepare_physical_device(TABLET_MDNS, run=adb)
 
     assert report.changed == []
-    assert len(report.warnings) == 1 and "wm size 720x1600" in report.warnings[0]
+    assert report.warnings == []
+    assert not any("wm size" in c and "reset" in c for c in adb.calls)
+
+
+def test_prepare_warns_when_physical_resolution_is_unsupported() -> None:
+    adb = _FakeAdb(
+        {
+            "settings get secure game_touchscreen_lock": "0",
+            "wm size": "Physical size: 1440x3120",
+            "dumpsys battery": "  AC powered: true\n  level: 90",
+        }
+    )
+    report = dt.prepare_physical_device(TABLET_MDNS, run=adb)
+
+    assert report.changed == []
+    assert len(report.warnings) == 1 and "wm size 1752x2800" in report.warnings[0]
     assert not any("settings put" in c for c in adb.calls)
 
 
@@ -117,7 +138,7 @@ def test_boost_process_priority_never_raises() -> None:
 
 
 @pytest.mark.parametrize("override", ["720x1600", "1080x2400"])
-def test_prepare_accepts_both_calibrated_sizes(override: str) -> None:
+def test_prepare_resets_stale_lower_res_override_on_native_tablet(override: str) -> None:
     adb = _FakeAdb(
         {
             "settings get secure game_touchscreen_lock": "0",
@@ -126,4 +147,6 @@ def test_prepare_accepts_both_calibrated_sizes(override: str) -> None:
         }
     )
     report = dt.prepare_physical_device(TABLET_MDNS, run=adb)
-    assert report.changed == [] and report.warnings == []
+    assert report.changed == ["display_reset_to_native"] and report.warnings == []
+    assert any("wm size reset" in c for c in adb.calls)
+    assert any("wm density reset" in c for c in adb.calls)

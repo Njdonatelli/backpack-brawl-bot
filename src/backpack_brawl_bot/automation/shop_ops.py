@@ -24,7 +24,7 @@ from backpack_brawl_bot.automation.storage_vision import is_crafting_hammer_read
 from backpack_brawl_bot.models import Coord, GameState, ScreenState
 from backpack_brawl_bot.solver.board_ev import best_swap_for_offer
 from backpack_brawl_bot.solver.hero_policy import get_hero_policy
-from backpack_brawl_bot.solver.hero_strategy import score_hero_boon
+from backpack_brawl_bot.solver.hero_strategy import score_hero_boon, score_hero_relic_or_unique
 from backpack_brawl_bot.solver.macro_director import MacroCandidate
 from backpack_brawl_bot.state import TrackedItem
 from backpack_brawl_bot.vision import CalibrationConfig
@@ -84,12 +84,18 @@ def _say(
             logger.debug("Ignoring telemetry _think error (%s): %s", tag, exc)
 
 
-def _detect_reward_modal_slots_x(frame: Any, *, is_unique_modal: bool) -> tuple[float, ...]:
+def _detect_reward_modal_slots_x(
+    frame: Any,
+    *,
+    is_unique_modal: bool,
+    cal: CalibrationConfig | None = None,
+) -> tuple[float, ...]:
     """PM-068: Dynamically locate horizontal centers (x/w) of Unique/Relic sprites on the matte brown card.
 
     Handles narrow/asymmetric Unique sprites (e.g. Minecart + Tongs + Bird at 0.337/0.562/0.726w)
-    where static 0.215/0.500/0.790 fractions miss the sprite bodies. Returns () on synthetic/blank
-    frames so callers cleanly fall back to static calibrated coordinates.
+    where static 0.215/0.500/0.790 fractions miss the sprite bodies. When `cal` is provided,
+    bounds the horizontal scan inside the height-locked playfield (`cal.board_grid.x..x+w`) so
+    16:10 tablet wood borders never skew the matte-brown card background median.
     """
     if frame is None or getattr(frame, "ndim", 0) != 3:
         return ()
@@ -100,7 +106,14 @@ def _detect_reward_modal_slots_x(frame: Any, *, is_unique_modal: bool) -> tuple[
     import numpy as np
 
     y0, y1 = int(h * 0.25), int(h * 0.40)
-    x0, x1 = int(w * 0.08), int(w * 0.92)
+    if cal is not None:
+        scaled = cal.scale_to(h, w)
+        gx, gw = scaled.board_grid.x, scaled.board_grid.width
+        x0 = max(0, gx + int(gw * 0.08))
+        x1 = min(w, gx + int(gw * 0.92))
+    else:
+        gx, gw = 0, w
+        x0, x1 = int(w * 0.08), int(w * 0.92)
     roi = frame[y0:y1, x0:x1]
     if roi.size == 0:
         return ()
@@ -111,11 +124,11 @@ def _detect_reward_modal_slots_x(frame: Any, *, is_unique_modal: bool) -> tuple[
         return ()
     diff = np.linalg.norm(roi.astype(np.float32) - bg.astype(np.float32), axis=2)
     mask = (diff > 22.0).astype(np.uint8)
-    k = max(5, int(15 * w / 1080)) | 1
+    k = max(5, int(15 * gw / 1080)) | 1
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
     num, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    min_area = int(h * w * 0.0008)
-    min_bw = int(w * 0.035)
+    min_area = int(h * gw * 0.0008)
+    min_bw = int(gw * 0.035)
     min_bh = int(h * 0.022)
     blobs: list[tuple[int, float]] = []
     for idx in range(1, num):
@@ -165,10 +178,18 @@ class ShopOpsMixin:
                 meta={"modal": modal_kind.lower()},
             )
             # PM-068: Prefer dynamically detected sprite centers on the matte brown card so
-            # narrow/asymmetric Uniques (e.g. 0.337/0.562/0.726w) never miss tooltips or drags;
-            # fall back to pixel-verified 1080x2400 static fractions (PM-012 & PM-020) otherwise.
-            default_slots = (0.215, 0.500, 0.790) if is_unique_modal else (0.255, 0.422, 0.588, 0.756)
-            detected_slots = _detect_reward_modal_slots_x(last_frame, is_unique_modal=is_unique_modal)
+            # narrow/asymmetric Uniques never miss tooltips or drags; anchor static fallbacks
+            # to the height-locked playfield (`cal.board_grid.x + frac * width`) for 16:10 tablets.
+            scaled_modal_cal = cal.scale_to(fh_f, fw_f)
+            play_x = float(scaled_modal_cal.board_grid.x)
+            play_w = float(scaled_modal_cal.board_grid.width)
+            raw_defaults = (0.215, 0.500, 0.790) if is_unique_modal else (0.255, 0.422, 0.588, 0.756)
+            default_slots = tuple(
+                round((play_x + f * play_w) / float(fw_f), 4) for f in raw_defaults
+            )
+            detected_slots = _detect_reward_modal_slots_x(
+                last_frame, is_unique_modal=is_unique_modal, cal=scaled_modal_cal
+            )
             inspect_slots = detected_slots if detected_slots else default_slots
             icon_y = int(fh_f * (0.325 if is_unique_modal else 0.323))
             dismiss_xy = (int(fw_f * 0.05), int(fh_f * 0.22))
@@ -208,7 +229,7 @@ class ShopOpsMixin:
                         tip_texts = [b.text for b in tip_boxes]
                         tip = parse_tooltip_texts(tip_texts)
                         full_txt = " ".join(tip_texts)
-                        boon_sc = score_hero_boon(self._hero, full_txt) if full_txt else 0.0
+                        boon_sc = score_hero_relic_or_unique(self._hero, full_txt) if full_txt else 0.0
                         # Bonus when the inspected tooltip resolves to a known hero-aligned catalog item.
                         name_clean = tip.name.strip() if tip.name and tip.name.lower() != "unknown" else ""
                         if name_clean and self._hero.lower() in full_txt.lower():
@@ -263,7 +284,9 @@ class ShopOpsMixin:
                     ),
                     None,
                 )
-                best_inspected_score = inspected[0][0] if inspected else score_hero_boon(self._hero, top_joined)
+                best_inspected_score = (
+                    inspected[0][0] if inspected else score_hero_relic_or_unique(self._hero, top_joined)
+                )
                 # Opus R5 C1 + R9b W1 (zero-gem guard): require an EXPLICIT word-boundary "free" token
                 # on the freshly scanned Relic reroll button; never infer free from missing digits.
                 reroll_is_free = (
@@ -314,16 +337,18 @@ class ShopOpsMixin:
                 if xf not in ordered_x:
                     ordered_x.append(xf)
 
-            # PM-016: Always retry the top-scored Relic/Unique to Storage before ever
-            # falling back to lower-ranked slots when the board lacks a fit pocket.
-            drag_attempts: list[tuple[float, bool]] = []
+            # PM-016: Always retry the top-scored Relic/Unique to Storage (center, then left slot)
+            # before ever falling back to lower-ranked slots when the board lacks a fit pocket.
+            drag_attempts: list[tuple[float, bool, int]] = []
             if ordered_x:
-                drag_attempts.append((ordered_x[0], True))
-                drag_attempts.append((ordered_x[0], False))
+                drag_attempts.append((ordered_x[0], True, 0))
+                drag_attempts.append((ordered_x[0], False, 0))
+                drag_attempts.append((ordered_x[0], False, 1))
                 for xf in ordered_x[1:3]:
-                    drag_attempts.append((xf, False))
+                    drag_attempts.append((xf, False, 0))
 
-            for x_frac, prefer_board in drag_attempts:
+            scaled_storage_slots = scaled_modal_cal.storage_slots
+            for x_frac, prefer_board, storage_try in drag_attempts:
                 occ_r = (
                     self._recognizer.detect_occupied_cells(
                         last_frame, current_state.grid.unlocked_mask
@@ -342,8 +367,16 @@ class ShopOpsMixin:
                         is_1x1=True,
                     )[0]
                     drop_x, drop_y = dx_r, min(fh_f - 110, dy_r + _drag_offset_y(cal, 1))
+                elif scaled_storage_slots:
+                    s_idx = (
+                        len(scaled_storage_slots) // 2
+                        if storage_try == 0
+                        else 0
+                    )
+                    drop_x, drop_y = scaled_storage_slots[s_idx].center()
                 else:
-                    drop_x, drop_y = int(fw_f * 0.50), int(fh_f * 0.90)
+                    drop_x = int(fw_f * (0.50 if storage_try == 0 else 0.28))
+                    drop_y = int(fh_f * 0.92)
                 picked_label = chosen_name_by_x.get(x_frac, "")
                 dest_lbl = "board" if use_board else "Storage"
                 _say(
@@ -367,11 +400,10 @@ class ShopOpsMixin:
                     self._sleep(0.55)
                 last_frame = self._controller.screencap()
                 chk_joined = " ".join(b.text.lower() for b in detect_boxes(last_frame[:fh_top, :]))
-                # Opus R9b W4: Break out as soon as modal banner disappears OR Shop's Fight! button is visible.
-                if (
-                    ("relic" not in chk_joined and "unique" not in chk_joined)
-                    or "fight" in chk_joined
-                ):
+                # Verify the Relic/Unique modal header actually disappeared. Never treat
+                # `"fight" in chk_joined` as confirmation: Shop's top-right Fight! button stays
+                # visible while "Choose a Unique" / "Choose a Relic" is still open.
+                if "relic" not in chk_joined and "unique" not in chk_joined:
                     _say(
                         self,
                         "REWARD",
@@ -443,7 +475,17 @@ class ShopOpsMixin:
                 for idx_c, btn_c in enumerate(choose_btns):
                     col_x1 = int(fw_f * (idx_c / max(1, len(choose_btns))))
                     col_x2 = int(fw_f * ((idx_c + 1) / max(1, len(choose_btns))))
-                    col_txt = " ".join(b.text for b in top_boxes if col_x1 <= b.cx <= col_x2)
+                    # Bound vertically to the Boon card itself (above Choose) so HUD text like
+                    # "Gold 16" underneath center Boon #2 never leaks a phantom +3.0 "gold" bias.
+                    card_y1 = max(0, int(btn_c.cy - fh_f * 0.22))
+                    card_y2 = int(btn_c.cy - 4)
+                    col_txt = " ".join(
+                        b.text
+                        for b in top_boxes
+                        if col_x1 <= b.cx <= col_x2 and card_y1 <= b.cy <= card_y2
+                    )
+                    if not col_txt.strip():
+                        col_txt = " ".join(b.text for b in top_boxes if col_x1 <= b.cx <= col_x2)
                     boon_texts.append(col_txt)
                     sc = score_hero_boon(self._hero, col_txt)
                     _say(
@@ -552,6 +594,110 @@ class ShopOpsMixin:
                         )
                     else:
                         current_state = refreshed
+        else:
+            # Patch 8.1+ Special Shop modal (always R6 & R12; 16 APK-verified merchants).
+            # Scan down to 58% of screen height so all 3 merchant Enter buttons + Skip are visible.
+            sp_boxes = detect_boxes(last_frame[: int(fh_f * 0.58), :])
+            sp_joined = " ".join(b.text.lower() for b in sp_boxes)
+            _all_special_merchants = (
+                "bladesmith",
+                "quartermaster",
+                "toolmaker",
+                "fishmonger",
+                "arcanist",
+                "fletcher",
+                "geologist",
+                "outfitter",
+                "armorer",
+                "botanist",
+                "alchemist",
+                "bugcatcher",
+                "provisioner",
+                "beastmaster",
+                "curator",
+                "occultist",
+            )
+            matched_merchants = {
+                name: next((b for b in sp_boxes if name in b.text.lower()), None)
+                for name in _all_special_merchants
+            }
+            present_merchants = [m for m, b in matched_merchants.items() if b is not None]
+            if "special shop" in sp_joined or len(present_merchants) >= 2:
+                enter_btns = sorted(
+                    (b for b in sp_boxes if b.text.strip().lower() == "enter"),
+                    key=lambda b: b.cx,
+                )
+                skip_btn = next((b for b in sp_boxes if b.text.strip().lower() == "skip"), None)
+                unlocked_now = sum(sum(r) for r in current_state.grid.unlocked_mask)
+                round_now = int(current_state.round_num or 1)
+                hero_low = str(getattr(self, "_hero", "")).strip().lower()
+
+                _hero_merchant_prefs: dict[str, tuple[str, ...]] = {
+                    "ronan": ("armorer", "bladesmith", "outfitter", "curator", "alchemist", "provisioner"),
+                    "enoch": ("occultist", "alchemist", "outfitter", "armorer", "curator", "provisioner"),
+                    "dorf": ("geologist", "toolmaker", "armorer", "outfitter", "curator", "quartermaster"),
+                    "skara": ("quartermaster", "bladesmith", "armorer", "outfitter", "alchemist", "curator"),
+                    "buzz": ("botanist", "beastmaster", "outfitter", "curator", "alchemist", "provisioner"),
+                    "mycella": ("botanist", "occultist", "alchemist", "provisioner", "outfitter", "curator"),
+                    "pepper": ("provisioner", "outfitter", "botanist", "bladesmith", "curator", "alchemist"),
+                    "nymphedora": ("fletcher", "botanist", "outfitter", "bladesmith", "curator", "alchemist"),
+                    "chana": ("arcanist", "occultist", "alchemist", "outfitter", "curator", "geologist"),
+                    "zahir": ("curator", "outfitter", "arcanist", "alchemist", "bladesmith", "geologist"),
+                }
+                base_prefs = _hero_merchant_prefs.get(
+                    hero_low,
+                    ("outfitter", "curator", "armorer", "alchemist", "bladesmith", "provisioner"),
+                )
+                pref_order = (
+                    ("outfitter", *tuple(m for m in base_prefs if m != "outfitter"))
+                    if unlocked_now < 34
+                    else base_prefs
+                )
+
+                chosen_merchant = ""
+                chosen_btn = None
+                if enter_btns:
+                    for m_name in pref_order:
+                        m_box = matched_merchants.get(m_name)
+                        if m_box is not None:
+                            chosen_btn = min(enter_btns, key=lambda b: abs(b.cx - m_box.cx))
+                            chosen_merchant = m_name
+                            break
+                    # On R12, Skip if all 3 offered merchants are off-build; on R6, always enter.
+                    if chosen_btn is None:
+                        if round_now >= 11 and skip_btn is not None:
+                            chosen_btn = skip_btn
+                            chosen_merchant = "skip"
+                        else:
+                            chosen_btn = enter_btns[0]
+                            chosen_merchant = present_merchants[0] if present_merchants else "merchant_0"
+
+                if chosen_btn is not None and not any(
+                    k in sp_joined for k in ("buy", "gem", "unlock", "$")
+                ):
+                    _say(
+                        self,
+                        "REWARD",
+                        f"Special Shop detected ({present_merchants}) -> {chosen_merchant.title()} @({chosen_btn.cx},{chosen_btn.cy})",
+                        meta={
+                            "modal": "special_shop",
+                            "merchant": chosen_merchant,
+                            "offered": present_merchants,
+                        },
+                    )
+                    self._controller.click(int(chosen_btn.cx), int(chosen_btn.cy))
+                    executed_ops.append({"kind": "enter_special_shop", "merchant": chosen_merchant})
+                    if self._settle_delay_s > 0:
+                        self._sleep(1.1)
+                    last_frame = self._controller.screencap()
+                    refreshed = recognize_fn(self._recognizer, last_frame)
+                    if refreshed.screen == ScreenState.SHOP:
+                        if self._tracker is not None:
+                            current_state, weapons_bought = self._reconcile_tracker_state(
+                                refreshed, last_frame
+                            )
+                        else:
+                            current_state = refreshed
         return last_frame, current_state, weapons_bought
 
     def _apply_macro_choice_to_relics(
@@ -710,7 +856,14 @@ class ShopOpsMixin:
             elif board_counts[ing_a] >= 1 and board_counts[ing_b] >= 1:
                 protected_item_ids.add(ing_a)
                 protected_item_ids.add(ing_b)
-        if round_num < 10:
+        for m_ings, _m_res in getattr(self._catalog, "multi_recipes", ()):
+            req = Counter(m_ings)
+            have_ing = sum(min(cnt, board_counts[k]) for k, cnt in req.items())
+            if have_ing >= max(2, len(m_ings) - 1):
+                for k in req:
+                    if board_counts[k] >= 1:
+                        protected_item_ids.add(k)
+        if round_num <= 15:
             seen_prot: set[str] = set()
             for ti in self._tracker.placed_items:
                 if ti.item_id in protected_item_ids and ti.item_id not in seen_prot:
@@ -749,10 +902,13 @@ class ShopOpsMixin:
             base_power = float(item_def.base_power) if item_def is not None else 1.0
             sell_val = int(item_def.sell_value) if item_def is not None else 1
             norm_name = low_id.replace("_", " ")
-            is_junk = policy.is_junk_board(norm_name) or any(
-                k in low_id
-                for k in ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage", "torch", "skull")
+            hero_l = str(getattr(self, "_hero", "ronan") or "ronan").strip().lower()
+            base_junk_words = (
+                ("rat", "stick", "hook", "sausage", "torch", "skull")
+                if hero_l == "dorf"
+                else ("rock", "pebble", "coal", "rat", "stick", "hook", "sausage", "torch", "skull")
             )
+            is_junk = policy.is_junk_board(norm_name) or any(k in low_id for k in base_junk_words)
             is_macro_sell = (
                 ti.item_id in macro_sell_ids
                 and not is_wpn
@@ -824,12 +980,39 @@ class ShopOpsMixin:
             return False, last_frame
 
         policy = getattr(self, "_hero_policy", None) or get_hero_policy(getattr(self, "_hero", "ronan"))
+        hero_name_pre = str(getattr(policy, "hero", "") or getattr(self, "_hero", "ronan") or "ronan").lower()
+        offer_rar_pre = (offer_rarity or "").strip().lower()
+        offer_cat_pre = (offer_category or "").strip().lower()
+        empty_set = set(empty_cells or [])
+        excess_clutter_caps_pre: dict[str, int] = {
+            "potato": 4,
+            "starbloom": 4,
+            "bag_of_flour": 2,
+            "dragonleaf": 3,
+            "sunflower": 3,
+            "poppy": 3,
+            "manuka_honey": 2,
+            "carp": 2,
+            "caterpillar": 3,
+            "cactus": 3,
+            "spore": 2,
+            "bandage": 2,
+        }
+        if hero_name_pre != "dorf":
+            excess_clutter_caps_pre.update(
+                {"sheet_metal": 4, "scrap_metal": 4, "silver_sand": 4}
+            )
+        dorf_minerals_pre = frozenset({"rock", "pebble", "iron_ore", "lumps_of_coal", "coal"})
         tracked_occ: set[Coord] = set()
         protected_tracked_occ: set[Coord] = set()
         known_junk_tracked_occ: set[Coord] = set()
         tracked_item_cells_by_coord: dict[Coord, tuple[Coord, ...]] = {}
         if self._tracker is not None:
             item_id_counts = Counter(ti.item_id for ti in self._tracker.placed_items)
+            stam_wpn_cnt_pre = self._tracker.stamina_weapon_count(self._catalog)
+            dorf_total_min_pre = sum(
+                1 for ti in self._tracker.placed_items if ti.item_id in dorf_minerals_pre
+            )
             for ti in self._tracker.placed_items:
                 ti_cells = (
                     tuple(ti.occupied_cells(self._catalog))
@@ -840,25 +1023,90 @@ class ShopOpsMixin:
                 for tc in ti_cells:
                     tracked_item_cells_by_coord[tc] = ti_cells
                 ti_low = f"{ti.item_id.replace('_', ' ')} {ti.display_name or ''}".lower()
+                ti_clean = ti.item_id.replace("_", " ").strip().lower()
                 cat_def = self._catalog.items.get(ti.item_id)
                 cat_rar = str(getattr(cat_def, "rarity", "common") or "common").lower()
                 cat_tags = {str(t).lower() for t in getattr(cat_def, "tags", ())}
                 is_wpn = bool(cat_tags & {"weapon", "melee", "ranged"})
-                if (
-                    policy.is_protected_board(ti_low)
-                    or cat_rar in ("epic", "legendary", "mythic", "unique")
-                    or (is_wpn and not policy.is_disposable_starter_weapon(ti_low))
-                ):
-                    protected_tracked_occ.update(ti_cells)
-                elif policy.is_junk_board(ti_low) or (
-                    cat_rar == "common"
-                    and not is_wpn
-                    and not policy.is_tier_s(ti_low)
-                    and item_id_counts[ti.item_id] >= 3
-                ):
+                is_high_rar = cat_rar in ("epic", "legendary", "mythic", "unique", "special")
+                is_sellable_tracked = (
+                    cat_def is not None
+                    and not getattr(cat_def, "is_bag", False)
+                    and not is_high_rar
+                    and (
+                        policy.is_junk_board(ti_low)
+                        or (
+                            not policy.is_tier_s(ti_low)
+                            and not policy.is_tier_a(ti_low)
+                            and cat_rar in ("common", "uncommon")
+                            and any(w in ti_low for w in ("brown rat", "muck rat", "stinkbug"))
+                        )
+                        or (
+                            policy.is_disposable_starter_weapon(ti_low)
+                            and stam_wpn_cnt_pre > 1
+                        )
+                        or (round_num >= 8 and ti_clean == "dagger" and cat_rar == "common")
+                        or (round_num >= 9 and ti_clean == "broadsword" and stam_wpn_cnt_pre >= 2)
+                        or (
+                            hero_name_pre == "ronan"
+                            and round_num >= 7
+                            and ti_clean == "fanged axe"
+                            and offer_rar_pre in ("epic", "legendary", "mythic")
+                            and offer_cat_pre == "weapon"
+                            and stam_wpn_cnt_pre >= 2
+                        )
+                        or (
+                            round_num >= 10
+                            and ti.item_id == "banana"
+                            and item_id_counts["banana"] >= 2
+                        )
+                        or (
+                            hero_name_pre == "enoch"
+                            and ti.item_id == "harvest_pumpkin"
+                            and item_id_counts["harvest_pumpkin"] >= 3
+                        )
+                        or (
+                            ti.item_id == "spore"
+                            and cat_rar == "common"
+                            and (round_num >= 5 or (hero_name_pre == "mycella" and len(empty_set) == 0))
+                        )
+                        or (
+                            ti.item_id in excess_clutter_caps_pre
+                            and round_num >= (5 if ti.item_id == "bandage" else 6)
+                            and not policy.is_protected_board(ti_low)
+                            and item_id_counts[ti.item_id] >= excess_clutter_caps_pre[ti.item_id]
+                        )
+                        or (
+                            hero_name_pre == "dorf"
+                            and round_num >= 7
+                            and ti.item_id in dorf_minerals_pre
+                            and cat_rar == "common"
+                            and not policy.is_tier_s(ti_low)
+                            and not policy.is_tier_a(ti_low)
+                            and (
+                                item_id_counts[ti.item_id] >= 2
+                                or (dorf_total_min_pre >= 4 and ti.item_id != "iron_ore")
+                                or (round_num >= 9 and len(empty_set) == 0)
+                            )
+                        )
+                        or (
+                            round_num >= 7
+                            and offer_rar_pre in ("rare", "epic", "legendary", "mythic")
+                            and not policy.is_tier_s(ti_low)
+                            and any(
+                                w in ti_low
+                                for w in ("wooden sword", "training blade", "torch", "cactus")
+                            )
+                        )
+                    )
+                )
+                if is_sellable_tracked:
                     known_junk_tracked_occ.update(ti_cells)
+                elif cat_def is not None or policy.is_protected_board(ti_low) or is_high_rar or is_wpn:
+                    # Known tracked KEEP item (e.g. Mana Strudel, Longing Begonia, <4x Starbloom):
+                    # skip tapping its tooltip; untracked cells still remain eligible for inspection.
+                    protected_tracked_occ.update(ti_cells)
 
-        empty_set = set(empty_cells or [])
         scanned = already_scanned if already_scanned is not None else set()
 
         def _adj_empty(c: Coord) -> int:
@@ -868,12 +1116,14 @@ class ShopOpsMixin:
                 if Coord(row=c.row + dr, col=c.col + dc) in empty_set
             )
 
-        # Scan occupied cells not yet inspected this turn; skip known protected/weapon/high-rarity
-        # tracked items and prioritize known visual_sync/tracker junk & >=3x common surplus first.
-        unprotected_cands = [
+        # Scan occupied cells not yet inspected this turn; skip known KEEP tracked items and
+        # prioritize known sellable tracked clutter before untracked cells. Never fall back to
+        # tapping cells already verified as KEEP.
+        pool_src = [
             c for c in occupied if c not in scanned and c not in protected_tracked_occ
         ]
-        pool_src = unprotected_cands if unprotected_cands else [c for c in occupied if c not in scanned]
+        if not pool_src:
+            return False, last_frame
         pool = sorted(
             pool_src,
             key=lambda c: (
@@ -933,11 +1183,7 @@ class ShopOpsMixin:
                 f"Clicking board cell ({cell.row},{cell.col}) @({cx},{cy}) to inspect for sell-carve",
                 meta={"cell": [cell.row, cell.col], "xy": [cx, cy]},
             )
-            baseline_c = (
-                self._controller.screencap()
-                if type(self._controller).__name__ != "DryRunController"
-                else last_frame
-            )
+            baseline_c = last_frame
             self._controller.click(cx, cy)
             tip_frame, modal_visible = capture_tooltip_frame(
                 self._controller,

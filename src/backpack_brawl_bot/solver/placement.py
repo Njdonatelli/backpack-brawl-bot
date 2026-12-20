@@ -38,6 +38,17 @@ class _CandidatePlacement:
     static_score: int
 
 
+_FANNY_PACK_SPEED_TAGS: frozenset[str] = frozenset(
+    {"weapon", "accessory", "armor", "food", "pet", "potion", "tool"}
+)
+
+
+def _is_speed_only_bag(b_tags: tuple[str, ...]) -> bool:
+    """Return True if a special bag's bonus tags represent a speed/haste bag (e.g. Fanny Pack)."""
+    low = {t.lower() for t in b_tags}
+    return bool(low & {"speed", "haste"}) or _FANNY_PACK_SPEED_TAGS.issubset(low)
+
+
 @lru_cache(maxsize=4096)
 def _tags_match(required: tuple[str, ...], item_tags: tuple[str, ...]) -> bool:
     """Return True if `required` is empty or shares at least one tag with `item_tags`."""
@@ -149,6 +160,7 @@ def _generate_candidates_cached(
     bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] = {}
     bonus_bits = 0
     ronan_hero_bag_extra = 0.0
+    dorf_hero_bag_extra = 0.0
     if bag_bonuses_items:
         bag_bonuses = dict(bag_bonuses_items)
         for (br, bc), _ in bag_bonuses_items:
@@ -161,6 +173,26 @@ def _generate_candidates_cached(
             k in id_low for k in ("shield", "buckler", "aegis", "unbreakable_wall", "thornwall")
         ):
             ronan_hero_bag_extra = 3.0
+        if any(
+            k in id_low
+            for k in (
+                "ore",
+                "coal",
+                "ruby",
+                "emerald",
+                "sapphire",
+                "amethyst",
+                "diamond",
+                "crystal",
+                "lava_rock",
+                "quartz_sprite",
+                "pickaxe",
+                "mining_pick",
+                "warpick",
+                "forge_hammer",
+            )
+        ) or bool(tags_low & {"gem", "mineral", "ore", "rock"}):
+            dorf_hero_bag_extra = 3.5
 
     for rot, rcells_rc, n_cells, base_mask, max_r, max_c, rstars_idx_rc in geom:
         r_hi = min(rows - max_r, max_ur - max_r + 1)
@@ -194,20 +226,57 @@ def _generate_candidates_cached(
                 if bonus_bits and (cell_mask & bonus_bits):
                     bag_score = 0.0
                     touches_ronan_hero_bag = False
+                    touches_dorf_hero_bag = False
                     hero_bag_hits = 0
                     hero_bag_val = 0.0
+                    # Score non-hero special bags once per distinct connected special-bag cluster
+                    # touched + straddle bonus (so straddling two separate Fanny Packs earns 2x).
+                    special_hits: list[tuple[int, int, tuple[str, ...], float]] = []
                     for cr, cc in abs_cells:
                         bonus_entry = bag_bonuses.get((cr, cc))
                         if bonus_entry is not None:
                             b_tags, b_val = bonus_entry
                             if "cactus" in b_tags:
                                 touches_ronan_hero_bag = True
+                            if "mineral" in b_tags or "pickaxe" in b_tags:
+                                touches_dorf_hero_bag = True
                             if (cr == 2 or cr == 3) and (4 <= cc <= 6):
                                 hero_bag_hits += 1
                                 if _tags_match(b_tags, item_tags):
                                     hero_bag_val = max(hero_bag_val, b_val)
                             elif _tags_match(b_tags, item_tags):
-                                bag_score += b_val
+                                # RareCroqs (87tezi7MLpk): speed/haste bags do nothing for cooldownless items.
+                                if item_def.cooldown <= 0.0 and _is_speed_only_bag(b_tags):
+                                    continue
+                                special_hits.append((cr, cc, b_tags, b_val))
+
+                    if special_hits:
+                        # Group special-bag hits by (b_tags, connected component) so separate bags
+                        # with identical tags (e.g. two Fanny Packs) stack cleanly.
+                        cluster_vals: list[float] = []
+                        visited_hits: set[int] = set()
+                        for h_idx, (hr, hc, h_tags, h_val) in enumerate(special_hits):
+                            if h_idx in visited_hits:
+                                continue
+                            stack = [h_idx]
+                            visited_hits.add(h_idx)
+                            best_v = h_val
+                            while stack:
+                                cur_i = stack.pop()
+                                cr0, cc0, ct0, cv0 = special_hits[cur_i]
+                                best_v = max(best_v, cv0)
+                                for n_idx, (nr, nc, nt, _nv) in enumerate(special_hits):
+                                    if (
+                                        n_idx not in visited_hits
+                                        and nt == ct0
+                                        and abs(nr - cr0) + abs(nc - cc0) == 1
+                                    ):
+                                        visited_hits.add(n_idx)
+                                        stack.append(n_idx)
+                            cluster_vals.append(best_v)
+                        bag_score += sum(cluster_vals)
+                        if len(cluster_vals) >= 2:
+                            bag_score += 1.5 * (len(cluster_vals) - 1)
 
                     if hero_bag_hits > 0:
                         bag_score += hero_bag_val if hero_bag_val > 0.0 else 1.5
@@ -218,6 +287,8 @@ def _generate_candidates_cached(
                         # RareCroqs #1 Ronan rule: keep Cactus/Cactrio in Hero Bag (free Cactus/turn)
                         # and poke Shields into Hero Bag (every block procs Hero Bag Armor).
                         bag_score += ronan_hero_bag_extra
+                    elif touches_dorf_hero_bag and dorf_hero_bag_extra > 0.0:
+                        bag_score += dorf_hero_bag_extra
 
                     static_score = round((base_power + bag_score) * SCALE)
                 else:

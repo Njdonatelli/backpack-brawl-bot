@@ -21,12 +21,22 @@ from backpack_brawl_bot.solver.hero_strategy import (
     HERO_PROFILES,
     RONAN_PROFILE,
     HeroProfile,
+    _get_relic_unique_lookup,
+    _norm_relic_text,
     get_hero_profile,
     normalize_hero_id,
     score_hero_boon,
     score_hero_offer,
+    score_hero_relic_or_unique,
 )
 from backpack_brawl_bot.solver.ronan_strategy import score_ronan_boon, score_ronan_offer
+from backpack_brawl_bot.solver.synergy import (
+    evaluate_unused_benefit_penalty,
+    get_hero_capability_profile,
+    lookup_item_synergy_profile,
+    score_craft_path,
+    score_item_synergy,
+)
 from backpack_brawl_bot.vision.tooltip import ItemTooltip
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -343,7 +353,7 @@ def test_all_18_heroes_smoke_bag_junk_non_ascii_and_boons() -> None:
         has_craft=False,
     )
     junk_tip = ItemTooltip(
-        name="Coal",
+        name="Stinkbug",
         category="accessory",
         rarity="common",
         is_bag=False,
@@ -376,7 +386,7 @@ def test_all_18_heroes_smoke_bag_junk_non_ascii_and_boons() -> None:
         sc_junk, _ = score_hero_offer(
             hero_id,
             junk_tip,
-            "coal",
+            "stinkbug",
             cost=2,
             on_sale=False,
             round_num=4,
@@ -642,3 +652,471 @@ def test_tooltip_inspect_retries_shifted_offset_when_first_tap_misses(monkeypatc
     assert calls["n"] == 2
     assert clicks[0] == (300, 500)
     assert clicks[2] == (332, 532)
+
+
+def test_synergy_bracket_parsing_and_consumer_only_mana_hygiene() -> None:
+    """Encyclopedia bracket tags parse Mana consumers, and consumer-only items never claim Mana production."""
+    # Season 6-8 encyclopedia items wrap `[Mana]` in brackets; consumers must be detected.
+    for iid in ("codex_of_sins", "drillbot", "spellcap_colony", "hurricane_focus"):
+        prof = lookup_item_synergy_profile(iid)
+        assert prof is not None, f"Missing synergy profile for {iid}"
+        assert "mana" in prof.mechanics_consumed, f"{iid} failed to parse Mana consumer"
+
+    # Consumer-only Shared Mana items must NOT falsely claim Mana production.
+    for iid in ("speed_essence", "death_essence", "cleansing_crown", "holy_essence"):
+        prof = lookup_item_synergy_profile(iid)
+        assert prof is not None
+        assert "mana" in prof.mechanics_consumed
+        assert "mana" not in prof.mechanics_produced, f"{iid} falsely marked as Mana producer"
+
+    # Plaguebringer's Pendant consumes Poison without producing Poison.
+    plague = lookup_item_synergy_profile("plaguebringer_s_pendant")
+    assert plague is not None
+    assert "poison" in plague.mechanics_consumed
+    assert "poison" not in plague.mechanics_produced
+
+    # Opponent-Mana drain (`Use 3 Mana from opponent`) must not require self-Mana.
+    serpent = lookup_item_synergy_profile("serpent_s_tongue")
+    assert serpent is not None
+    assert "mana" not in serpent.mechanics_consumed
+
+    # Whetstone is excluded from pure star-tag penalties; Pet Trainer's Whistle isolates `pet`.
+    whetstone = lookup_item_synergy_profile("whetstone")
+    assert whetstone is not None and not whetstone.pure_star_target_tags
+    whistle = lookup_item_synergy_profile("pet_trainer_s_whistle")
+    assert whistle is not None and whistle.pure_star_target_tags == frozenset({"pet"})
+
+    # Exact 6 zero-Mana heroes verified from catalog.
+    zero_mana_heroes = {"fern", "harkon", "hob gang", "ronan", "skara", "zahir"}
+    for hid in HERO_PROFILES:
+        cap = get_hero_capability_profile(HERO_PROFILES[hid].item_hero_key)
+        expected_uses = cap.hero_id not in zero_mana_heroes
+        assert cap.uses_mana is expected_uses, f"{hid}: uses_mana={cap.uses_mana}, expected {expected_uses}"
+
+    # Hob Gang key normalization works for both `"hob gang"` and `"hob_gang"`.
+    syn_space = score_item_synergy("tactical_blowgun", "Tactical Blowgun", [], hero="hob gang")
+    syn_under = score_item_synergy("tactical_blowgun", "Tactical Blowgun", [], hero="hob_gang")
+    assert syn_space.hero_delta >= 6.0 and syn_under.hero_delta == syn_space.hero_delta
+    syn_pot = score_item_synergy("poison_potion", "Poison Potion", [], hero="hob gang")
+    assert syn_pot.hero_delta > 0.0
+
+
+@pytest.mark.parametrize(
+    ("hero", "native_id", "native_name", "native_cat"),
+    [
+        ("fern", "young_oakheart", "Young Oakheart", "pet"),
+        ("harkon", "royal_seax", "Royal Seax", "weapon"),
+        ("hob_gang", "tactical_blowgun", "Tactical Blowgun", "weapon"),
+        ("ronan", "spiked_shield", "Spiked Shield", "armor"),
+        ("skara", "bloody_bandages", "Bloody Bandages", "accessory"),
+        ("zahir", "stolen_moment", "Stolen Moment", "accessory"),
+    ],
+)
+def test_zero_mana_heroes_penalize_unused_mana_items_and_boons(
+    hero: str, native_id: str, native_name: str, native_cat: str
+) -> None:
+    """All 6 zero-Mana heroes penalize pure Mana items, suppress Tier-A on Mana casters, and penalize Mana Boons."""
+    cat = load_full_catalog()
+    native_tip = ItemTooltip(
+        name=native_name, category=native_cat, rarity="rare", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_native, _ = score_hero_offer(
+        hero,
+        native_tip,
+        native_id,
+        cost=5,
+        on_sale=False,
+        round_num=6,
+        unlocked_cells=30,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=[],
+        catalog=cat,
+    )
+    for iid, name, catg, rar, cost in (
+        ("mana_potion", "Mana Potion", "potion", "epic", 7),
+        ("amethyst_pendant", "Amethyst Pendant", "accessory", "epic", 7),
+        ("traveler_s_hat", "Traveler's Hat", "armor", "common", 3),
+        ("night_dahlia", "Night Dahlia", "plant", "rare", 5),
+        ("death_essence", "Death Essence", "accessory", "epic", 8),
+        ("holy_essence", "Holy Essence", "accessory", "epic", 8),
+    ):
+        tip = ItemTooltip(name=name, category=catg, rarity=rar, is_bag=False, stamina_cost=0.0, has_craft=True)
+        sc, rsn = score_hero_offer(
+            hero,
+            tip,
+            iid,
+            cost=cost,
+            on_sale=False,
+            round_num=6,
+            unlocked_cells=30,
+            weapons_count=2,
+            empty_cells=6,
+            board_item_ids=[],
+            catalog=cat,
+        )
+        assert sc < 0.0, f"{hero} should score {iid} negative, got {sc} ({rsn})"
+        assert sc < sc_native, f"{hero} native {native_id} ({sc_native}) should beat {iid} ({sc})"
+
+    # Pure Mana casters (`Willow Wand`, `Staff of Wisdom`) must not receive `_UNIVERSAL_TIER_A(+6)`.
+    for iid, name, rar, cost in (
+        ("willow_wand", "Willow Wand", "rare", 6),
+        ("staff_of_wisdom", "Staff of Wisdom", "legendary", 10),
+    ):
+        tip = ItemTooltip(name=name, category="weapon", rarity=rar, is_bag=False, stamina_cost=0.0, has_craft=True)
+        _sc_c, rsn_c = score_hero_offer(
+            hero,
+            tip,
+            iid,
+            cost=cost,
+            on_sale=False,
+            round_num=6,
+            unlocked_cells=30,
+            weapons_count=2,
+            empty_cells=6,
+            board_item_ids=[],
+            catalog=cat,
+        )
+        assert "tier_a(+6)" not in rsn_c, f"{hero} still gave tier_a(+6) to {iid}: {rsn_c}"
+
+    # Mana Boons are penalized below neutral text on every zero-Mana hero.
+    assert score_hero_boon(hero, "Gain 4 Mana at start of combat") < score_hero_boon(
+        hero, "Neutral flavor text"
+    )
+    assert "mana" not in HERO_PROFILES[hero].boon_keywords
+
+
+def test_skara_night_dahlia_dead_mana_craft_path_blocked() -> None:
+    """Skara holding Water Potion must NOT chase Night Dahlia -> Mana Potion -> Magic Dagger."""
+    cat = load_full_catalog()
+    cpath = score_craft_path("night_dahlia", ["wooden_club", "water_potion"], cat, hero="skara")
+    assert cpath.score_delta == 0.0, f"Dead Mana craft still credited: {cpath}"
+
+    dahlia_tip = ItemTooltip(
+        name="Night Dahlia", category="plant", rarity="rare", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc, rsn = score_hero_offer(
+        "skara",
+        dahlia_tip,
+        "night_dahlia",
+        cost=5,
+        on_sale=False,
+        round_num=5,
+        unlocked_cells=28,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["wooden_club", "water_potion"],
+        catalog=cat,
+    )
+    assert sc < 0.0, f"Skara should reject Night Dahlia: {sc} ({rsn})"
+    assert "craft_1step(mana_potion" not in rsn
+    assert "unused_mana_prod" in rsn
+
+    # Speed Essence + Death Essence must not trigger false `mech_pair(mana)`.
+    death_tip = ItemTooltip(
+        name="Death Essence", category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    sc_de, rsn_de = score_hero_offer(
+        "skara",
+        death_tip,
+        "death_essence",
+        cost=8,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["wooden_club", "speed_essence"],
+        catalog=cat,
+    )
+    assert "mech_pair(mana" not in rsn_de
+    assert sc_de < 0.0
+
+
+def test_board_aware_lifting_and_craft_ingredient_exemption() -> None:
+    """Board Mana synergy and direct 1-step crafts lift penalties, while 3-ing partial crafts do not."""
+    cat = load_full_catalog()
+
+    # Board Mana producer (Bargain of Shared Sorcery) lifts Death Essence penalty on Zahir.
+    death_tip = ItemTooltip(
+        name="Death Essence", category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    sc_no_supply, r_no = score_hero_offer(
+        "zahir",
+        death_tip,
+        "death_essence",
+        cost=8,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["jambiya"],
+        catalog=cat,
+    )
+    sc_with_supply, r_yes = score_hero_offer(
+        "zahir",
+        death_tip,
+        "death_essence",
+        cost=8,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["jambiya", "bargain_of_shared_sorcery"],
+        catalog=cat,
+    )
+    assert "unused_mana_cons" in r_no
+    assert "unused_mana_cons" not in r_yes
+    assert sc_with_supply > sc_no_supply + 12.0
+
+    # Ronan holding Fine Sword waives unused Mana penalty on Amethyst Pendant (both catalog=cat and catalog=None).
+    pend_tip = ItemTooltip(
+        name="Amethyst Pendant", category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_ronan_craft, r_rc = score_hero_offer(
+        "ronan",
+        pend_tip,
+        "amethyst_pendant",
+        cost=7,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=34,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["fine_sword"],
+        catalog=cat,
+    )
+    assert "unused_mana_prod" not in r_rc
+    assert sc_ronan_craft > 15.0
+    sc_ronan_nocat, r_rnc = score_hero_offer(
+        "ronan",
+        pend_tip,
+        "amethyst_pendant",
+        cost=7,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=34,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["fine_sword"],
+        catalog=None,
+    )
+    assert "unused_mana_prod" not in r_rnc
+    assert sc_ronan_nocat > 5.0
+
+    # Mycella holding Fleshcap Cluster crafts Apple Fritter Critter cleanly with Donut.
+    donut_tip = ItemTooltip(
+        name="Donut", category="food", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    sc_myc_craft, r_mc = score_hero_offer(
+        "mycella",
+        donut_tip,
+        "donut",
+        cost=8,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=34,
+        weapons_count=1,
+        empty_cells=6,
+        board_item_ids=["fleshcap_cluster", "walkermelon"],
+        catalog=cat,
+    )
+    assert "craft_1step(apple_fritter_critter" in r_mc
+    assert "unused_star_tag" not in r_mc
+    assert sc_myc_craft > 20.0
+
+    # Partial 3-ingredient craft (`Speed Essence` + `Fine Sword` missing `Whetstone`) must NOT waive penalty.
+    speed_tip = ItemTooltip(
+        name="Speed Essence", category="accessory", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    _sc_sp, r_sp = score_hero_offer(
+        "skara",
+        speed_tip,
+        "speed_essence",
+        cost=8,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["fine_sword"],
+        catalog=cat,
+    )
+    assert "partial_unused_mana(-5.0)" in r_sp
+
+
+def test_heavy_vs_light_mana_heroes_mana_battery_scoring() -> None:
+    """Heavy-Mana heroes get 0 penalty on Mana Potion/Amethyst Pendant; light-Mana heroes soften without a board sink."""
+    for heavy in ("chana", "tink", "sage", "mycella", "buzz", "celeste", "maximus"):
+        for iid, label in (("mana_potion", "Mana Potion"), ("amethyst_pendant", "Amethyst Pendant")):
+            pen, rsns = evaluate_unused_benefit_penalty(iid, label, [], hero=heavy)
+            assert pen == 0.0, f"{heavy} should not penalize {iid}: {pen} ({rsns})"
+
+    pen_no_sink, rsns_no = evaluate_unused_benefit_penalty("mana_potion", "Mana Potion", [], hero="nymphedora")
+    pen_with_sink, rsns_yes = evaluate_unused_benefit_penalty(
+        "mana_potion", "Mana Potion", ["sniper_scope"], hero="nymphedora"
+    )
+    assert pen_no_sink == -5.0 and "no_board_mana_sink(-5.0)" in rsns_no
+    assert pen_with_sink == 0.0 and not rsns_yes
+
+    # Celestial Teapot self-produces its Mana and stays unpenalized across all heroes.
+    for hero in ("ronan", "skara", "zahir", "chana", "mycella"):
+        tp_pen, tp_rsns = evaluate_unused_benefit_penalty("celestial_teapot", "Celestial Teapot", [], hero=hero)
+        assert tp_pen == 0.0 and not tp_rsns
+
+
+def test_unused_star_tags_non_mana_payoffs_and_relics() -> None:
+    """Pure star-tag items, non-Mana payoffs, and dead Relics are penalized while staples stay safe."""
+    cat = load_full_catalog()
+
+    # Donut penalized on non-Food heroes when 0 Food on board, lifted when Food on board.
+    donut_tip = ItemTooltip(
+        name="Donut", category="food", rarity="epic", is_bag=False, stamina_cost=0.0, has_craft=True
+    )
+    for hero in ("ronan", "skara", "dorf", "celeste", "tink"):
+        sc_no, r_no = score_hero_offer(
+            hero,
+            donut_tip,
+            "donut",
+            cost=7,
+            on_sale=False,
+            round_num=6,
+            unlocked_cells=30,
+            weapons_count=2,
+            empty_cells=6,
+            board_item_ids=[],
+            catalog=cat,
+        )
+        assert sc_no < 0.0, f"{hero} should reject standalone Donut: {sc_no} ({r_no})"
+        assert "unused_star_tag(food,-12.0)" in r_no
+    sc_with_food, r_food = score_hero_offer(
+        "skara",
+        donut_tip,
+        "donut",
+        cost=7,
+        on_sale=False,
+        round_num=6,
+        unlocked_cells=30,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["banana"],
+        catalog=cat,
+    )
+    assert "unused_star_tag(food" not in r_food
+    assert sc_with_food > 0.0
+
+    # Pet Collar penalized on Skara (0 class Pets), Ancient Vessel on Maximus (0 class Plants).
+    collar_tip = ItemTooltip(
+        name="Pet Collar", category="accessory", rarity="legendary", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    sc_collar, r_collar = score_hero_offer(
+        "skara",
+        collar_tip,
+        "pet_collar",
+        cost=9,
+        on_sale=False,
+        round_num=7,
+        unlocked_cells=32,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=["wooden_club"],
+        catalog=cat,
+    )
+    assert sc_collar < 0.0 and "unused_star_tag(pet,-12.0)" in r_collar
+
+    vessel_tip = ItemTooltip(
+        name="Ancient Vessel", category="accessory", rarity="mythic", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    _sc_vessel, r_vessel = score_hero_offer(
+        "maximus",
+        vessel_tip,
+        "ancient_vessel",
+        cost=11,
+        on_sale=False,
+        round_num=8,
+        unlocked_cells=34,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=[],
+        catalog=cat,
+    )
+    assert "unused_star_tag(plant,-12.0)" in r_vessel
+
+    # Non-self-producing mechanic payoffs: Plaguebringer's Pendant (Poison) on Chana/Celeste,
+    # Hot Blooded (Burn) on Mycella, Toxic Symbiosis (Poison) on Skara.
+    p_pen, p_rsns = evaluate_unused_benefit_penalty(
+        "plaguebringer_s_pendant", "Plaguebringer's Pendant", [], hero="chana"
+    )
+    assert p_pen == -9.0 and "unused_mech_cons(poison,-9.0)" in p_rsns
+
+    hot_tip = ItemTooltip(
+        name="Hot Blooded", category="accessory", rarity="relic", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    _sc_hot, r_hot = score_hero_offer(
+        "mycella",
+        hot_tip,
+        "hot_blooded",
+        cost=8,
+        on_sale=False,
+        round_num=8,
+        unlocked_cells=34,
+        weapons_count=1,
+        empty_cells=6,
+        board_item_ids=[],
+        catalog=cat,
+    )
+    assert "unused_mech_cons(burn,-9.0)" in r_hot
+
+    toxic_tip = ItemTooltip(
+        name="Toxic Symbiosis", category="accessory", rarity="relic", is_bag=False, stamina_cost=0.0, has_craft=False
+    )
+    _sc_tox, r_tox = score_hero_offer(
+        "skara",
+        toxic_tip,
+        "toxic_symbiosis",
+        cost=8,
+        on_sale=False,
+        round_num=8,
+        unlocked_cells=34,
+        weapons_count=2,
+        empty_cells=6,
+        board_item_ids=[],
+        catalog=cat,
+    )
+    assert "unused_mech_cons(poison,-9.0)" in r_tox
+
+    # Opponent-buff scaling (`Per Regeneration on opponent`) on Axe of Abraxas must NOT falsely penalize non-Regen heroes.
+    axe_pen, axe_rsns = evaluate_unused_benefit_penalty("axe_of_abraxas", "Axe of Abraxas", [], hero="nymphedora")
+    assert axe_pen == 0.0 and not axe_rsns
+
+    # Relic scoring: dead Relics downgraded below Gambler's Dice on mismatched heroes, high on matching heroes.
+    assert score_hero_relic_or_unique("tink", "Exhaustion Stone Relic") < 0.0
+    assert score_hero_relic_or_unique("nymphedora", "Exhaustion Stone Relic") > 4.0
+    assert score_hero_relic_or_unique("mycella", "Mega Strike Jewel Relic") < 0.0
+    assert score_hero_relic_or_unique("skara", "Mega Strike Jewel Relic") > 4.0
+    assert score_hero_relic_or_unique("ronan", "Gambler's Dice Relic") >= 5.0
+    assert score_hero_relic_or_unique("ronan", "Arcane Crystal Relic Gain 1 Mana and 5 Armor") < score_hero_relic_or_unique(
+        "ronan", "Gambler's Dice Relic"
+    )
+    assert score_hero_relic_or_unique(
+        "skara",
+        "Pet Trainer's Whistle Relic Gain 1 Luck per Star Pet On Star Melee Weapon hit 20% chance all Star Pet gain +1 Damage",
+    ) < score_hero_relic_or_unique("skara", "Gambler's Dice Relic")
+    assert score_hero_relic_or_unique(
+        "chana", "Plaguebringer's Pendant Relic Every 5 Poison gain 3 Mana Use 6 Mana to activate Poison"
+    ) < 0.0
+    assert score_hero_relic_or_unique(
+        "celeste", "Plaguebringer's Pendant Relic Every 5 Poison gain 3 Mana Use 6 Mana to activate Poison"
+    ) < 0.0
+
+    # Hyphenated Relic/Unique names normalize and match with word boundaries.
+    lookup = _get_relic_unique_lookup()
+    for card_name, expected_id in (
+        ("Proto-Golem Unique", "proto_golem"),
+        ("Six-Spoke Ship's Wheel Unique", "six_spoke_ship_s_wheel"),
+    ):
+        norm_txt = _norm_relic_text(card_name)
+        matched = next((rid for pat, rid in lookup if pat.search(norm_txt)), None)
+        assert matched == expected_id, f"{card_name!r} resolved to {matched!r}, expected {expected_id!r}"

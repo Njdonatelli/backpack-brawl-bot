@@ -13,10 +13,10 @@
   New strategies take effect on the next `bbb run` launch.
 #>
 param(
-    [ValidateSet("ColabSync", "Local")]
-    [string]$Mode = "ColabSync",
+    [ValidateSet("Local", "ColabSync")]
+    [string]$Mode = "Local",
     [switch]$WikiRefresh,
-    [string]$Hero = "ronan",
+    [string]$Hero = "auto",
     [string]$Rank = "gold",
     [int]$NMatches = 24
 )

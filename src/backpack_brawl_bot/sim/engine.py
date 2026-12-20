@@ -27,7 +27,9 @@ from backpack_brawl_bot.models import (
 from backpack_brawl_bot.sim.combat import simulate_combat
 from backpack_brawl_bot.sim.ghosts import RARITY_ORDER, generate_ghost_board
 from backpack_brawl_bot.solver import PlacementSolver, compute_board_stats
+from backpack_brawl_bot.solver.hero_strategy import score_hero_offer
 from backpack_brawl_bot.state import PersistentBoardTracker
+from backpack_brawl_bot.vision.tooltip import ItemTooltip
 
 
 class StrategyConfig(BaseModel):
@@ -385,60 +387,67 @@ class VirtualMatchEngine:
         owned_ids: set[str],
         owned_tags: set[str],
     ) -> float:
-        """Fast heuristic shop value score (no CP-SAT per slot)."""
+        """Score a shop offer through the live hero_strategy.score_hero_offer pipeline."""
+        del owned_tags
         if offer.item_id is None or offer.item_id not in self.catalog.items:
             return -999.0
         item_def = self.catalog.get_item(offer.item_id)
         cost = offer.cost if offer.cost is not None else item_def.cost
-
-        # Bag expansion scoring
-        if item_def.is_bag:
-            unlocked = tracker.unlocked_cell_count()
-            if unlocked >= 56:
-                return -10.0
-            if unlocked < strategy.target_bag_cells and tracker.round_num <= strategy.bag_priority_until_round:
-                return 24.0 + len(item_def.cells) * 2.0 - cost
-            if unlocked < strategy.target_bag_cells:
-                return 12.0 - cost
-            return 2.0 - cost
-
-        score = item_def.base_power * 1.15
-        rarity_tier = RARITY_ORDER.get(item_def.rarity.strip().lower(), 0)
-        score += rarity_tier * 2.0
-
-        # Recipe completion bonus
-        for partner_id, bonus in self._recipe_partners.get(item_def.id, ()):
-            if partner_id in owned_ids:
-                score += bonus * 1.2
-
-        # Tag synergy with current board
         tags_lower = {t.lower() for t in item_def.tags}
-        overlap = sum(1 for t in tags_lower if t in owned_tags)
-        score += min(3, overlap) * 1.5
 
-        # Hero-specific item bonus
-        item_hero = str(getattr(item_def, "hero", "Shared")).strip().lower()
-        if item_hero == tracker.hero:
-            score += 2.0
+        if item_def.is_bag:
+            category = "bag"
+        elif "weapon" in tags_lower or float(item_def.stamina_cost or 0.0) > 0.0:
+            category = "weapon"
+        elif "armor" in tags_lower:
+            category = "armor"
+        elif "food" in tags_lower:
+            category = "food"
+        elif "potion" in tags_lower:
+            category = "potion"
+        else:
+            category = "accessory"
 
-        # Stamina guard
-        stamina_rate = _item_stamina_rate(item_def)
-        if stamina_rate > 0.0 and strategy.use_stamina_guard:
-            regen = float(hero_def.stamina_regen) if hero_def is not None else 1.1
-            cur_demand = tracker.stamina_demand_per_sec(self.catalog)
-            if cur_demand + stamina_rate > regen * strategy.max_stamina_ratio:
-                score -= strategy.stamina_overdraft_penalty
-            elif tracker.weapon_count(self.catalog) == 0:
-                score += 6.0
+        has_craft = bool(self._recipe_partners.get(item_def.id))
+        tooltip = ItemTooltip(
+            name=item_def.name,
+            category=category,
+            rarity=item_def.rarity.strip().lower() or "common",
+            is_bag=item_def.is_bag,
+            stamina_cost=float(item_def.stamina_cost or 0.0),
+            has_craft=has_craft,
+        )
 
-        # Avoid duplicate low-tier common weapons
-        if item_def.id in owned_ids and "weapon" in tags_lower and rarity_tier == 0:
-            score -= 8.0
+        unlocked = tracker.unlocked_cell_count()
+        occupied = sum(len(ti.occupied_cells(self.catalog)) for ti in tracker.placed_items)
+        empty_cells = max(0, unlocked - occupied)
+        board_item_ids = [ti.item_id for ti in tracker.placed_items] + list(tracker.storage_items)
+        if not board_item_ids and owned_ids:
+            board_item_ids = list(owned_ids)
 
-        if offer.on_sale:
-            score += 2.0
-
-        return score - float(cost)
+        score, _reason = score_hero_offer(
+            tracker.hero,
+            tooltip=tooltip,
+            item_id=item_def.id,
+            cost=int(cost),
+            on_sale=offer.on_sale,
+            round_num=tracker.round_num,
+            unlocked_cells=unlocked,
+            weapons_count=tracker.weapon_count(self.catalog),
+            empty_cells=empty_cells,
+            board_item_ids=board_item_ids,
+            catalog=self.catalog,
+            stamina_demand_per_sec=tracker.stamina_demand_per_sec(self.catalog),
+            stamina_regen=float(hero_def.stamina_regen) if hero_def is not None else None,
+            target_bag_cells=strategy.target_bag_cells,
+            bag_priority_until_round=strategy.bag_priority_until_round,
+            max_stamina_ratio=strategy.max_stamina_ratio if strategy.use_stamina_guard else 99.0,
+            stamina_overdraft_penalty=(
+                strategy.stamina_overdraft_penalty if strategy.use_stamina_guard else 0.0
+            ),
+            gold=tracker.gold,
+        )
+        return float(score)
 
     def _sell_weakest_item(
         self,

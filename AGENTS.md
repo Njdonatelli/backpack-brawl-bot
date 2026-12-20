@@ -8,7 +8,7 @@ Last verified: 2026-12-10 against `__version__ = "0.9.45"`. Owner of record: Nic
 The bot now targets the Galaxy Tab S8+ by default (`config/device.yaml`). The emulator stays halted.
 
 - `emulator-5554`: local save blank since 2026-12-09 and stuck loading, likely Play Integrity (KI-02). Do not run it. Do not try to bypass Play Integrity.
-- Tablet: taps verified 2026-12-10 after disabling Samsung Game Booster (KI-13). Display runs at 720x1600 for speed. A full bot match has not completed yet.
+- Tablet: taps verified 2026-12-10 after disabling Samsung Game Booster (KI-13). Display runs at native `1752x2800` / density `340` (`config/calibration_1752x2800.yaml`; Nick 2026-12-14 — do not override to `720x1600`). A full bot match has not completed yet.
 - The `BBB Emulator` scheduled task is **disabled** (it re-launched the emulator every 15 minutes and used about 4 CPU cores). Re-enable with `Enable-ScheduledTask -TaskName 'BBB Emulator'` only if you switch back to the emulator.
 - The tablet drops off ADB when it sleeps on battery (KI-14). Keep it plugged in.
 
@@ -52,7 +52,7 @@ These protect Nick's account and money. Each one exists because it was broken or
 
 ### Where things live (only the non-obvious)
 
-- Calibration: `config/calibration_1080x2400.yaml`. All coordinates assume a 1080x2400 portrait display.
+- Calibration: `config/calibration_1752x2800.yaml` (native Tab S8+ default, auto-selected by `_resolve_live_calibration`) and `config/calibration_1080x2400.yaml` (9:20 emulator fallback).
 - Item catalog: `data/catalog_compiled.json` (`load_compiled_catalog`). Tooltip cache keyed by sprite hash: `data/tooltip_cache.json`.
 - Per-hero buy/sell rules: `solver/hero_policy.py`. Per-hero scoring: `solver/hero_strategy.py`.
 - Live viewer (when running): http://192.168.1.90:8766/live on the LAN, http://127.0.0.1:8766/live on the PC.
@@ -69,7 +69,7 @@ Which device the bot drives: `--device` flag, else the `BBB_DEVICE` env var, els
 Tablet notes:
 - Use the mDNS serial above, not `192.168.1.211:<port>`. The port changes every time wireless debugging restarts; the mDNS name does not, and `adb connect <mDNS serial>` re-attaches it.
 - `bbb run --live` checks the device first: it re-runs `adb connect` for Wi-Fi serials, disables Samsung Game Booster and its touch lock (KI-13), raises the bot to High CPU priority, and warns about battery power or a display that is not 9:20 portrait. The supervisor never cold-boots the emulator for a real device.
-- Display override: `adb -s <serial> shell wm size 720x1600` and `wm density 280` (current). `1080x2400` / `420` also works but is slower: MaaFramework downscales every frame to 720x1600 anyway, so 720 halves screen-grab transfer (0.67 s vs 0.95 s) and OCR time (1.5 s vs 3.6 s) with identical recognition (HOME 0.924 vs 0.927, same OCR text). Undo with `wm size reset` and `wm density reset`.
+- Display resolution: keep the Tab S8+ at its **native physical resolution** (`1752x2800`, density `340`) paired with `config/calibration_1752x2800.yaml`. Do NOT set `wm size 720x1600` (Nick 2026-12-14). `prepare_physical_device()` automatically runs `wm size reset` / `wm density reset` if a stale lower-resolution override is found.
 - Keep it plugged in (`stay_on_while_plugged_in=3` is set), portrait locked, Do Not Disturb on.
 
 Emulator notes:

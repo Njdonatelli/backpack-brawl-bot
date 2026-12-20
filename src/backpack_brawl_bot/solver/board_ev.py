@@ -15,9 +15,12 @@ All functions are pure and side-effect free.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.guide_rules import is_season_2_present
@@ -54,6 +57,52 @@ class EvWeights:
     max_stamina_ratio: float | None = None
     stamina_overdraft_unit: float = 8.0
     craft_pair_bonus: float = 3.5
+
+
+_DEFAULT_EV_WEIGHTS_PATH = Path(__file__).resolve().parents[3] / "data" / "ev_weights_calibrated.json"
+_EV_WEIGHTS_CACHE: tuple[Path, float, dict[str, EvWeights]] | None = None
+
+
+def load_calibrated_ev_weights(hero: str, path: Path | None = None) -> EvWeights:
+    """Load empirically calibrated ``EvWeights`` for ``hero`` if present, else defaults."""
+    global _EV_WEIGHTS_CACHE
+    resolved = path or _DEFAULT_EV_WEIGHTS_PATH
+    if not resolved.is_file():
+        return EvWeights()
+    try:
+        mtime = resolved.stat().st_mtime
+    except OSError:
+        return EvWeights()
+    if _EV_WEIGHTS_CACHE is None or _EV_WEIGHTS_CACHE[0] != resolved or _EV_WEIGHTS_CACHE[1] != mtime:
+        parsed: dict[str, EvWeights] = {}
+        try:
+            raw: Any = json.loads(resolved.read_text(encoding="utf-8"))
+            by_hero = raw.get("by_hero") if isinstance(raw, dict) else None
+            if isinstance(by_hero, dict):
+                for h_key, entry in by_hero.items():
+                    w_dict = entry.get("weights") if isinstance(entry, dict) else None
+                    if not isinstance(w_dict, dict):
+                        continue
+                    parsed[str(h_key).strip().lower()] = EvWeights(
+                        base_power_weight=max(0.5, min(2.0, float(w_dict.get("base_power_weight", 1.0)))),
+                        star_weight=max(0.5, min(2.5, float(w_dict.get("star_weight", 1.0)))),
+                        hero_bag_weight=max(0.5, min(2.0, float(w_dict.get("hero_bag_weight", 1.0)))),
+                        mechanic_weight=max(0.5, min(2.5, float(w_dict.get("mechanic_weight", 1.0)))),
+                        stamina_penalty_weight=max(0.5, min(2.0, float(w_dict.get("stamina_penalty_weight", 1.0)))),
+                        star_realization_factor=max(0.4, min(0.9, float(w_dict.get("star_realization_factor", 0.65)))),
+                        max_stamina_ratio=(
+                            float(w_dict["max_stamina_ratio"])
+                            if w_dict.get("max_stamina_ratio") is not None
+                            else None
+                        ),
+                        stamina_overdraft_unit=max(4.0, min(16.0, float(w_dict.get("stamina_overdraft_unit", 8.0)))),
+                        craft_pair_bonus=max(1.0, min(8.0, float(w_dict.get("craft_pair_bonus", 3.5)))),
+                    )
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            parsed = {}
+        _EV_WEIGHTS_CACHE = (resolved, mtime, parsed)
+    hero_lower = hero.strip().lower()
+    return _EV_WEIGHTS_CACHE[2].get(hero_lower, EvWeights())
 
 
 @dataclass(frozen=True)
@@ -158,6 +207,92 @@ def _hero_bag_slot_value(
             val += round(2.0 * (3.5 / max(1.6, cooldown)), 3)
         elif cooldown > 3.5 and item_hero == "enoch":
             val += 0.75
+    elif hero_lower == "dorf":
+        is_mineral_gem = any(
+            k in id_low
+            for k in (
+                "ore",
+                "coal",
+                "ruby",
+                "emerald",
+                "sapphire",
+                "amethyst",
+                "diamond",
+                "crystal",
+                "lava_rock",
+                "quartz_sprite",
+                "pickaxe",
+                "mining_pick",
+                "warpick",
+                "forge_hammer",
+            )
+        ) or bool(tags_low & {"gem", "mineral", "ore", "rock"})
+        is_raw_common_mat = id_low in ("rock", "lumps_of_coal", "iron_ore")
+        if is_mineral_gem:
+            # Mining Chest econ peaks early/mid; decay raw mats late so combat gems/weapons win.
+            if is_raw_common_mat and effective_unlocked >= 36:
+                val += 1.0
+            else:
+                val += 3.5
+        elif item_hero == "dorf":
+            val += 2.0
+    elif hero_lower == "mycella":
+        # RareCroqs Mycella VODs: Sporeweaver's Sac only procs on Mushroom/Fungus activations
+        # (never Axolotl Familiar or Spore Print Scroll).
+        if id_low in ("axolotl_familiar", "spore_print_scroll"):
+            val += 0.0
+        elif bool(tags_low & {"fungus", "mushroom"}) or (
+            id_low != "spore_print_scroll"
+            and any(k in id_low for k in ("spore", "cap", "agaric", "mushroom", "walkermelon"))
+        ):
+            val += 4.5
+    elif hero_lower == "buzz":
+        if id_low == "sunflower":
+            val += 4.5
+        elif item_hero == "buzz" or bool(tags_low & {"plant", "pet"}):
+            val += 2.0
+    elif hero_lower == "zahir":
+        # Bag of Bargains procs Burn (Day) / Poison (Night) on Weapon or Pet hits inside.
+        if bool(tags_low & {"weapon", "melee", "ranged", "pet"}):
+            val += 3.5
+        elif item_hero == "zahir":
+            val += 1.5
+    elif hero_lower == "nymphedora":
+        # Ranger's Satchel grants Blind at Dawn per Dragonleaf inside + proc on hits.
+        if "dragonleaf" in id_low:
+            val += 5.0
+        elif bool(tags_low & {"weapon", "ranged", "melee"}):
+            val += 2.5
+        elif item_hero == "nymphedora":
+            val += 1.5
+    elif hero_lower == "pepper":
+        # Cutting Board Bag procs Max HP on Melee/Ranged/Rat hit per Food inside; Potato spawns free food.
+        if id_low == "potato":
+            val += 4.5
+        elif bool(tags_low & {"food", "weapon", "rat"}):
+            val += 3.0
+        elif item_hero == "pepper":
+            val += 1.5
+    elif hero_lower == "chana":
+        # Wizard's Pouch grants Mana on fast inside activations; Starbloom is the 6-star mana anchor.
+        if id_low == "starbloom":
+            val += 4.5
+        elif 0.0 < cooldown <= 3.5 and (item_hero == "chana" or bool(tags_low & {"weapon", "magic", "wand", "staff"})):
+            val += 3.0
+        elif item_hero == "chana":
+            val += 1.5
+    elif hero_lower == "skara":
+        # Bloody Backpack procs dual Bleed on weapon hits inside to feed Bandage/Wyrmblood scaling.
+        if bool(tags_low & {"weapon", "melee", "ranged"}):
+            val += 3.5
+        elif item_hero == "skara":
+            val += 1.5
+    elif hero_lower == "maximus":
+        # Templar's Backpack procs Armor on inside activations and triggers Light shop bonus.
+        if "light" in tags_low or id_low == "lumen":
+            val += 4.0
+        elif item_hero == "maximus":
+            val += 2.0
     else:
         if item_hero == hero_lower:
             val += 1.5
@@ -207,8 +342,8 @@ def evaluate_board(
     ``base_power_ev + star_potential_ev + hero_bag_ev + mechanic_synergy_ev - stamina_penalty``.
     For boards with duplicate item IDs, ``per_item_ev[item_id]`` reports the mean EV per copy.
     """
-    w = weights or EvWeights()
     hero_lower = hero.strip().lower() or "enoch"
+    w = weights if weights is not None else load_calibrated_ev_weights(hero_lower)
     items_list = [str(iid) for iid in board_item_ids if str(iid).strip()]
     if not items_list:
         return BoardEval(
@@ -308,6 +443,9 @@ def evaluate_board(
             continue
         # Track how many of i's stars each neighbor j has already activated (preferring
         # distinct neighbors first, and capping any single neighbor by min(2, cells_j)).
+        idef_i = item_defs[i]
+        rar_i = (idef_i.rarity or "").strip().lower() if idef_i is not None else ""
+        hub_mult = 1.8 if rar_i in ("relic", "unique") else 1.0
         neighbor_uses: dict[int, int] = defaultdict(int)
         for req_tags, bonus in specs:
             best_j: int | None = None
@@ -327,7 +465,7 @@ def evaluate_board(
                     best_j = j
             if best_j is not None:
                 neighbor_uses[best_j] += 1
-                val = bonus * realization * fit_scale * w.star_weight
+                val = bonus * hub_mult * realization * fit_scale * w.star_weight
                 inst_star[i] += 0.6 * val
                 inst_star[best_j] += 0.4 * val
 
@@ -400,6 +538,9 @@ def evaluate_board(
         for j in range(i + 1, n):
             if is_bag_flags[j]:
                 continue
+            # Identical duplicate Foods do not trigger Backpack Brawl's distinct-Food adjacency haste.
+            if items_list[i].lower() == items_list[j].lower() and "food" in item_tags[i]:
+                continue
             direct = (prod_mechs[i] & cons_mechs[j]) | (cons_mechs[i] & prod_mechs[j])
             stacked = ((prod_mechs[i] & prod_mechs[j]) & hero_mech_keys) - direct
             pair_pts = min(5.0, 2.5 * len(direct)) + min(2.5, 1.0 * len(stacked))
@@ -409,6 +550,37 @@ def evaluate_board(
 
     for i in range(n):
         inst_mech[i] += min(8.0, pairwise_mech[i])
+
+    # Distinct-type Food Adjacency Haste (+10% faster per distinct adjacent Food type)
+    # and On-Shop-Entered economy generators (Cauldron, Rat King's Crown, Mystery Stew, etc.).
+    food_indices = [i for i in range(n) if not is_bag_flags[i] and "food" in item_tags[i]]
+    if len(food_indices) >= 2:
+        distinct_food_ids = {items_list[i].lower() for i in food_indices}
+        if len(distinct_food_ids) >= 2:
+            for fi in food_indices:
+                other_types = len(distinct_food_ids - {items_list[fi].lower()})
+                inst_mech[fi] += min(4.8, 1.25 * other_types)
+
+    _on_shop_econ_per_round: dict[str, float] = {
+        "cauldron": 0.95,
+        "shovel": 0.85,
+        "gold_attuned_shovel": 0.95,
+        "fishing_rod": 0.70,
+        "rickety_mining_cart": 0.90,
+        "rat_king_s_crown": 1.0,
+        "mystery_stew": 0.90,
+        "trick_or_treat_bucket": 0.85,
+        "golden_egg": 0.70,
+        "treasure_chest": 0.75,
+    }
+    rem_rounds = max(0, 13 - int(round_num))
+    if rem_rounds > 0:
+        for i in range(n):
+            if is_bag_flags[i]:
+                continue
+            rate = _on_shop_econ_per_round.get(items_list[i].lower(), 0.0)
+            if rate > 0.0:
+                inst_mech[i] += min(8.0, rate * rem_rounds)
 
     # On-board 2-ingredient craft pairs (each instance can participate in at most one pair).
     used_for_craft: set[int] = set()

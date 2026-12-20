@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Any
 
 import cv2
 import numpy as np
@@ -122,7 +121,14 @@ class BoardRecognizer:
             gray = cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY) if tmpl.ndim == 3 else tmpl
             t_gray = cv2.resize(gray, (t_w, t_h), interpolation=cv2.INTER_AREA)
             self._screen_gray_half_cache[cache_key] = t_gray
-        res = cv2.matchTemplate(half_gray, t_gray, cv2.TM_CCOEFF_NORMED)
+        # The battle template is the top-bar Pause (||) icon (y ~ 2.8% of height).
+        # Searching the full frame lets vertical gold shapes on Victory! (y ~ 29%)
+        # false-match above 0.75 and trap the runner in BATTLE forever.
+        search = half_gray
+        if name == "battle":
+            top_h = max(t_h + 1, int(roi_h * 0.14))
+            search = half_gray[: min(roi_h, top_h), :]
+        res = cv2.matchTemplate(search, t_gray, cv2.TM_CCOEFF_NORMED)
         _, max_val, _, _ = cv2.minMaxLoc(res)
         return float(max_val)
 
@@ -137,6 +143,10 @@ class BoardRecognizer:
         non_popup = {k: v for k, v in self.templates.screens.items() if k != "popup"}
 
         if min(height, width) >= 480:
+            # Screen templates were cropped at 1080x2400 and Unity renders UI height-locked
+            # across aspect ratios (same u = height / 2400 law as shop offers at line 467).
+            u = height / 2400.0
+            screen_scale = (u, u)
             half_bgr = cv2.resize(
                 image,
                 (max(1, width // 2), max(1, height // 2)),
@@ -147,14 +157,16 @@ class BoardRecognizer:
             )
             # Prioritize POPUP over SHOP since dimmed shop Fight! remains visible behind modals.
             if popup_tmpl is not None:
-                popup_score = self._match_screen_template_fast(half_gray, "popup", popup_tmpl, scale)
+                popup_score = self._match_screen_template_fast(
+                    half_gray, "popup", popup_tmpl, screen_scale
+                )
                 if popup_score >= self.screen_threshold:
                     return ScreenState.POPUP, popup_score
 
             best_name: str | None = None
             best_score = 0.0
             for name, tmpl in non_popup.items():
-                score = self._match_screen_template_fast(half_gray, name, tmpl, scale)
+                score = self._match_screen_template_fast(half_gray, name, tmpl, screen_scale)
                 if score > best_score:
                     best_score = score
                     best_name = name
@@ -173,6 +185,29 @@ class BoardRecognizer:
             state = ScreenState(best_name.upper())
         except ValueError:
             return ScreenState.UNKNOWN, best_score
+
+        # Guard against dark-brown screens (e.g. Fight statistics) matching the stretched
+        # 9:20 shop template on 16:10 tablets: real Shop screens always have a green Fight!
+        # button (green_frac ~0.74 bright, >0.25 even when dimmed under a Boon/Relic modal),
+        # whereas Fight statistics has 0.000.
+        if (
+            state == ScreenState.SHOP
+            and image.ndim == 3
+            and min(height, width) >= 480
+            and "fight" in self.cal.buttons
+        ):
+            scaled = self.cal.scale_to(height, width)
+            fx, fy, fw, fh = scaled.buttons["fight"].to_tuple()
+            fight_patch = _crop_roi(image, (fx, fy, fw, fh))
+            if fight_patch.size > 0 and float(image.std()) >= 5.0:
+                hsv = cv2.cvtColor(fight_patch, cv2.COLOR_BGR2HSV)
+                h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+                green_frac = float(
+                    ((h_ch >= 30) & (h_ch <= 88) & (s_ch >= 50) & (v_ch >= 35)).mean()
+                )
+                if green_frac < 0.12:
+                    return ScreenState.UNKNOWN, best_score
+
         return state, best_score
 
     @staticmethod
@@ -439,12 +474,16 @@ class BoardRecognizer:
 
         height, width = image.shape[:2]
         sx, sy = self._scale_factors(image)
-        # PM-066 + Opus R10 C1: Scan x=0 on the left so left-edge 3x1 bags (coin at cx=17) are
-        # never cropped out, while keeping right bound 1040*sx to exclude the Android sidebar.
+        # Unity renders Backpack Brawl height-locked across aspect ratios (9:20 phone & 16:10 tablet).
+        # Using u = height / 2400 matches sx==sy identically on 9:20 while preserving exact coin/drag
+        # offsets on wider 16:10 screens (e.g. Tab S8+ native 1752x2800 -> 720x1151).
+        u = height / 2400.0
+        # PM-066 + Opus R10 C1: Scan x=0 on the left so left-edge 3x1 bags are never cropped out,
+        # while trimming ~3.7% on the right edge (1040/1080) to exclude the Android sidebar.
         bx = 0
-        by = max(0, int(330 * sy))
-        bw = max(1, min(width, int(1040 * sx)))
-        bh = max(1, min(height - by, int(745 * sy)))
+        by = max(0, int(330 * u))
+        bw = max(1, min(width, int(width * (1040.0 / 1080.0))))
+        bh = max(1, min(height - by, int(745 * u)))
         band = _crop_roi(image, (bx, by, bw, bh))
         boxes = detect_boxes(band, offset_xy=(bx, by))
         if not boxes:
@@ -452,53 +491,107 @@ class BoardRecognizer:
 
         band_is_live = image.ndim == 3 and float(band.std()) >= 5.0
 
-        def _has_coin_badge(box: Any) -> bool:
+        def _has_coin_badge_xy(cx: float, cy: float) -> bool:
             """Opus R10 C1: Verify gold-yellow or SALE-green coin badge pixels around OCR cost."""
             if not band_is_live:
                 return True
-            if int(box.cx) > bx + bw:
+            if int(cx) > bx + bw:
                 return False
-            r_px = max(14, int(24 * sx))
-            y0_c = max(0, int(box.cy) - r_px)
-            y1_c = min(height, int(box.cy) + r_px)
-            x0_c = max(0, int(box.cx) - r_px)
-            x1_c = min(width, int(box.cx) + r_px)
+            r_px = max(12, int(24 * u))
+            y0_c = max(0, int(cy) - r_px)
+            y1_c = min(height, int(cy) + r_px)
+            x0_c = max(0, int(cx) - r_px)
+            x1_c = min(width, int(cx) + r_px)
             patch = image[y0_c:y1_c, x0_c:x1_c]
             if patch.size == 0:
                 return False
             hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
             h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
             # Measured across live shop frames: bare wood = 0.000, real gold & SALE coins = 0.369-0.542.
+            # Slightly wider green range + 0.14 floor catches SALE coins over dark/wooden sprites.
             gold = (h_ch >= 16) & (h_ch <= 36) & (s_ch >= 125) & (v_ch >= 155)
-            sale_green = (h_ch >= 38) & (h_ch <= 85) & (s_ch >= 100) & (v_ch >= 115)
-            return float((gold | sale_green).mean()) >= 0.18
+            sale_green = (h_ch >= 35) & (h_ch <= 90) & (s_ch >= 85) & (v_ch >= 100)
+            return float((gold | sale_green).mean()) >= 0.14
 
-        coin_boxes = [
-            b
-            for b in boxes
-            if b.text.isdigit()
-            and 1 <= int(b.text) <= 30
-            and b.score >= 0.75
-            and _has_coin_badge(b)
-        ]
+        def _parse_coin_text(text: str) -> tuple[int | None, bool]:
+            cleaned = text.strip()
+            if cleaned.isdigit():
+                val = int(cleaned)
+                return (val, False) if 1 <= val <= 30 else (None, False)
+            m = re.match(r"^(\d{1,2})\s*sale\b", cleaned, flags=re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                return (val, True) if 1 <= val <= 30 else (None, False)
+            return None, False
+
         sale_boxes = [b for b in boxes if "sale" in b.text.lower()]
-        row_bucket = max(1, int(220 * sy))
-        coin_boxes.sort(key=lambda b: (b.cy // row_bucket, b.cx))
+        # Tuples of (cx, cy, cost, inline_on_sale)
+        coin_entries: list[tuple[float, float, int, bool]] = []
+        for b in boxes:
+            cost_val, inline_sale = _parse_coin_text(b.text)
+            if cost_val is None:
+                continue
+            # Single-digit SALE coins ("1"/"2") often score 0.55-0.74; HSV badge gates false positives.
+            min_score = 0.55 if band_is_live else 0.75
+            if b.score >= min_score and _has_coin_badge_xy(b.cx, b.cy):
+                coin_entries.append((float(b.cx), float(b.cy), cost_val, inline_sale))
+
+        # Recover orphan SALE badges whose digit OCR was missed or below threshold.
+        if band_is_live and sale_boxes:
+            for sb in sale_boxes:
+                already_matched = any(
+                    abs(cx - sb.cx) < 60 * u and 0 < sb.cy - cy < 70 * u
+                    for cx, cy, _cost, _sale in coin_entries
+                )
+                if already_matched:
+                    continue
+                cand_cx = float(sb.cx)
+                cand_cy = max(10.0, float(sb.cy) - 28.0 * u)
+                if not _has_coin_badge_xy(cand_cx, cand_cy):
+                    continue
+                r_crop = max(14, int(30 * u))
+                coin_patch = _crop_roi(
+                    image,
+                    (
+                        int(cand_cx) - r_crop,
+                        int(cand_cy) - r_crop,
+                        r_crop * 2,
+                        r_crop * 2,
+                    ),
+                )
+                recovered_cost: int | None = None
+                if coin_patch.size > 0 and callable(self.ocr_fn):
+                    upscaled = cv2.resize(
+                        coin_patch,
+                        (0, 0),
+                        fx=2.0,
+                        fy=2.0,
+                        interpolation=cv2.INTER_CUBIC,
+                    )
+                    m = _INT_RE.search(str(self.ocr_fn(upscaled) or ""))
+                    if m:
+                        val = int(m.group(0))
+                        if 1 <= val <= 30:
+                            recovered_cost = val
+                if recovered_cost is not None:
+                    coin_entries.append((cand_cx, cand_cy, recovered_cost, True))
+
+        row_bucket = max(1, int(220 * u))
+        coin_entries.sort(key=lambda item: (item[1] // row_bucket, item[0]))
 
         offers: list[ShopOffer] = []
-        win_w = max(1, int(240 * sx))
-        win_h = max(1, int(260 * sy))
-        edge_margin = max(10, int(80 * sx))
-        for idx, cb in enumerate(coin_boxes):
-            cost = int(cb.text)
-            on_sale = any(
-                abs(sb.cx - cb.cx) < 60 * sx and 0 < sb.cy - cb.cy < 70 * sy
+        win_w = max(1, int(240 * u))
+        win_h = max(1, int(260 * u))
+        edge_margin = max(10, int(80 * u))
+        for idx, (cb_cx, cb_cy, cost, inline_sale) in enumerate(coin_entries):
+            on_sale = inline_sale or any(
+                abs(sb.cx - cb_cx) < 60 * u and 0 < sb.cy - cb_cy < 70 * u
                 for sb in sale_boxes
             )
             # PM-066 + Opus R10 C1: Symmetric edge clamp [edge_margin, width - edge_margin] so
             # both left-edge and right-edge wide bags drag from inside the sprite body.
-            drag_x = min(width - edge_margin, max(edge_margin, int(cb.cx + 45 * sx)))
-            drag_y = min(height - 10, max(10, int(cb.cy + 65 * sy)))
+            drag_x = min(width - edge_margin, max(edge_margin, int(cb_cx + 45 * u)))
+            drag_y = min(height - 10, max(10, int(cb_cy + 65 * u)))
             crop = _crop_roi(image, (drag_x - win_w // 2, drag_y - win_h // 2, win_w, win_h))
             best_name, best_score = _match_best(crop, self.templates.items, scale=(sx, sy))
             item_id = (

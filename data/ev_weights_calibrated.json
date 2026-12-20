@@ -1,0 +1,272 @@
+{
+  "generated_at": "2026-12-20T02:30:25.973497+00:00",
+  "by_hero": {
+    "buzz": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 0.983,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.175,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 76.2303,
+      "star_lift_ratio": 0.849,
+      "mechanic_lift_ratio": 1.1968,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=buzz,bias=0.85)"
+      ]
+    },
+    "chana": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 0.994,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.5,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 181.165,
+      "star_lift_ratio": 0.8679,
+      "mechanic_lift_ratio": 2.4282,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=chana,bias=0.85)"
+      ]
+    },
+    "dorf": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 1.135,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.389,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 132.1024,
+      "star_lift_ratio": 1.1254,
+      "mechanic_lift_ratio": 1.5871,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=dorf,bias=0.85)"
+      ]
+    },
+    "enoch": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 0.993,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 0.87,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 7,
+      "early_sample_count": 11,
+      "ev_separation": -87.7458,
+      "star_lift_ratio": 0.8658,
+      "mechanic_lift_ratio": 0.6423,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "empirical_runs_jsonl(wins=7,losses=11)",
+        "loaded_explicit_ghost_cohorts(late=7,early=11)"
+      ]
+    },
+    "mycella": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 1.199,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.296,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 131.5508,
+      "star_lift_ratio": 1.2415,
+      "mechanic_lift_ratio": 1.4177,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=mycella,bias=0.85)"
+      ]
+    },
+    "nymphedora": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 1.077,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.202,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 130.7482,
+      "star_lift_ratio": 1.0189,
+      "mechanic_lift_ratio": 1.2474,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=nymphedora,bias=0.85)"
+      ]
+    },
+    "pepper": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 1.176,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.141,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 108.5817,
+      "star_lift_ratio": 1.1989,
+      "mechanic_lift_ratio": 1.1348,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=pepper,bias=0.85)"
+      ]
+    },
+    "random": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 1.085,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.066,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 183,
+      "early_sample_count": 136,
+      "ev_separation": -37.8739,
+      "star_lift_ratio": 1.033,
+      "mechanic_lift_ratio": 0.9994,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "empirical_runs_jsonl(wins=183,losses=136)",
+        "loaded_explicit_ghost_cohorts(late=183,early=136)"
+      ]
+    },
+    "ronan": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 1.022,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 0.947,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 99.014,
+      "star_lift_ratio": 0.9187,
+      "mechanic_lift_ratio": 0.7825,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=ronan,bias=0.85)"
+      ]
+    },
+    "skara": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 0.982,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 0.975,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 20,
+      "early_sample_count": 23,
+      "ev_separation": -72.7792,
+      "star_lift_ratio": 0.8464,
+      "mechanic_lift_ratio": 0.8343,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "empirical_runs_jsonl(wins=20,losses=23)",
+        "loaded_explicit_ghost_cohorts(late=20,early=23)"
+      ]
+    },
+    "tink": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 0.967,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.304,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 97.8449,
+      "star_lift_ratio": 0.8194,
+      "mechanic_lift_ratio": 1.4329,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=tink,bias=0.85)"
+      ]
+    },
+    "zahir": {
+      "weights": {
+        "base_power_weight": 1.0,
+        "star_weight": 0.997,
+        "hero_bag_weight": 1.093,
+        "mechanic_weight": 1.26,
+        "stamina_penalty_weight": 1.0,
+        "star_realization_factor": 0.72,
+        "max_stamina_ratio": null,
+        "stamina_overdraft_unit": 8.0,
+        "craft_pair_bonus": 3.5
+      },
+      "late_sample_count": 12,
+      "early_sample_count": 12,
+      "ev_separation": 124.3091,
+      "star_lift_ratio": 0.8737,
+      "mechanic_lift_ratio": 1.3516,
+      "calibrated_synergy_bias": 0.85,
+      "notes": [
+        "synthesized_from_calibrated_profiles(hero=zahir,bias=0.85)"
+      ]
+    }
+  }
+}

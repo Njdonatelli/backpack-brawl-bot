@@ -22,12 +22,13 @@ DEFAULT_DEVICE = "emulator-5554"
 DEVICE_ENV_VAR = "BBB_DEVICE"
 DEVICE_CONFIG_PATH = Path(__file__).resolve().parents[3] / "config" / "device.yaml"
 
-# Calibration is in fractions of a 9:20 portrait screen. MaaFramework hands the bot 720x1600
-# frames either way, so a 720x1600 override sends 2.25x fewer pixels per grab (measured on the
-# Tab S8+ 2026-12-10: 0.67 s vs 0.95 s per grab, OCR 1.5 s vs 3.6 s) with identical recognition.
-PREFERRED_DISPLAY_SIZE = "720x1600"
-PREFERRED_DISPLAY_DENSITY = 280
-SUPPORTED_DISPLAY_SIZES = ("720x1600", "1080x2400")
+# Native Samsung Galaxy Tab S8+ (SM-X800) portrait resolution.
+# Nick's rule (2026-12-14): always run physical tablets at native resolution
+# (1752x2800 / density 340, paired with config/calibration_1752x2800.yaml) rather
+# than overriding `wm size` down to 720x1600.
+PREFERRED_DISPLAY_SIZE = "1752x2800"
+PREFERRED_DISPLAY_DENSITY = 340
+SUPPORTED_DISPLAY_SIZES = ("1752x2800", "1080x2400", "720x1600")
 GAME_BOOSTER_PACKAGE = "com.samsung.android.game.gametools"
 
 _VALID_SERIAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -125,6 +126,18 @@ def _shell(serial: str, command: str, run: RunFn) -> str:
     return (res.stdout or "").strip()
 
 
+def get_device_display_size(serial: str, *, run: RunFn = _default_run) -> str:
+    """Return effective ``WxH`` display size (override if set, else physical) or empty string."""
+    clean = validate_serial(serial)
+    wm_size = _shell(clean, "wm size", run)
+    if not wm_size:
+        return ""
+    override = re.search(r"Override size: (\d+x\d+)", wm_size)
+    physical = re.search(r"Physical size: (\d+x\d+)", wm_size)
+    match = override or physical
+    return match.group(1) if match else ""
+
+
 def prepare_physical_device(serial: str, *, run: RunFn = _default_run) -> DevicePrepReport:
     """Undo device settings that silently break automation on a real phone or tablet.
 
@@ -150,11 +163,18 @@ def prepare_physical_device(serial: str, *, run: RunFn = _default_run) -> Device
     if wm_size:
         override = re.search(r"Override size: (\d+x\d+)", wm_size)
         physical = re.search(r"Physical size: (\d+x\d+)", wm_size)
+        physical_size = physical.group(1) if physical else ""
         effective = (override or physical).group(1) if (override or physical) else ""
-        if effective not in SUPPORTED_DISPLAY_SIZES:
+        if override and physical_size in SUPPORTED_DISPLAY_SIZES:
+            # Restore native tablet resolution whenever a stale lower-res override is active.
+            _shell(clean, "wm size reset", run)
+            _shell(clean, "wm density reset", run)
+            report.changed.append("display_reset_to_native")
+            effective = physical_size
+        elif effective not in SUPPORTED_DISPLAY_SIZES:
             report.warnings.append(
-                f"display is {effective or 'unknown'}, calibration needs 9:20 portrait; run: "
-                f"adb -s {clean} shell wm size {PREFERRED_DISPLAY_SIZE}; "
+                f"display is {effective or 'unknown'}, calibration supports {SUPPORTED_DISPLAY_SIZES}; "
+                f"run: adb -s {clean} shell wm size {PREFERRED_DISPLAY_SIZE}; "
                 f"adb -s {clean} shell wm density {PREFERRED_DISPLAY_DENSITY}"
             )
 
@@ -181,6 +201,11 @@ def boost_process_priority() -> bool:
         return False
     try:
         kernel32 = ctypes.windll.kernel32
-        return bool(kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), _HIGH_PRIORITY_CLASS))
+        get_current_process = kernel32.GetCurrentProcess
+        get_current_process.restype = ctypes.c_void_p
+        set_priority_class = kernel32.SetPriorityClass
+        set_priority_class.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        set_priority_class.restype = ctypes.c_bool
+        return bool(set_priority_class(get_current_process(), _HIGH_PRIORITY_CLASS))
     except (AttributeError, OSError):
         return False

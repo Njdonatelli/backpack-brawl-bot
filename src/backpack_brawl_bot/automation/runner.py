@@ -101,6 +101,80 @@ def _save_preview(frame: np.ndarray, path: Path, max_bytes: int = 150_000) -> Pa
     return path
 
 
+def _detect_rolled_shop_hero(
+    frame: np.ndarray | None,
+    cal: CalibrationConfig,
+    catalog: Catalog,
+    dinov2_matcher: Any | None = None,
+    unlocked_mask: list[list[bool]] | None = None,
+) -> tuple[str | None, str]:
+    """Identify which owned hero was rolled after entering SHOP via Random Hero.
+
+    Checks Round-1 DINOv2 board/storage items for a hero-exclusive item first (100% skin-independent),
+    then falls back to multi-scale matching against `data/hero_portraits/*.png`.
+    """
+    if frame is None or frame.size == 0:
+        return None, "empty_frame"
+
+    # 1. Skin-independent check: hero-exclusive starting item via DINOv2.
+    if dinov2_matcher is not None and unlocked_mask is not None:
+        try:
+            vis_placed, vis_storage, _meta = dinov2_matcher.recognize_board_and_storage(
+                frame, cal, unlocked_mask, scan_storage=True
+            )
+            votes: dict[str, int] = {}
+            for p in vis_placed:
+                idef = catalog.items.get(p.item_id)
+                if idef is not None and idef.hero:
+                    h_key = idef.hero.strip().lower()
+                    if h_key and h_key not in ("shared", "neutral"):
+                        votes[h_key] = votes.get(h_key, 0) + 2
+            for sid in vis_storage:
+                idef = catalog.items.get(sid)
+                if idef is not None and idef.hero:
+                    h_key = idef.hero.strip().lower()
+                    if h_key and h_key not in ("shared", "neutral"):
+                        votes[h_key] = votes.get(h_key, 0) + 1
+            if votes:
+                best_h, best_v = max(votes.items(), key=lambda kv: kv[1])
+                return best_h, f"dinov2_hero_item(votes={best_v})"
+        except (RuntimeError, ValueError, TypeError, OSError, AttributeError):
+            pass
+
+    # 2. Multi-scale portrait template match on top-left circular hero portrait.
+    pdir = Path("data/hero_portraits")
+    if pdir.is_dir():
+        fh, fw = int(frame.shape[0]), int(frame.shape[1])
+        play_x = max(0, int(cal.board_grid.x))
+        play_w = max(200, int(cal.board_grid.width))
+        x0 = max(0, play_x - int(play_w * 0.04))
+        x1 = min(fw, play_x + int(play_w * 0.34))
+        y0 = int(fh * 0.01)
+        y1 = int(fh * 0.17)
+        search = frame[y0:y1, x0:x1]
+        if search.size > 0:
+            best_score = -1.0
+            best_name: str | None = None
+            for p_file in sorted(pdir.glob("*.png")):
+                ref = cv2.imread(str(p_file))
+                if ref is None or ref.size == 0:
+                    continue
+                ref_sq = cv2.resize(ref, (64, 64))
+                for scale in (0.75, 0.90, 1.05, 1.20, 1.35):
+                    sz = max(24, int(play_w * 0.16 * scale))
+                    if sz >= search.shape[0] or sz >= search.shape[1]:
+                        continue
+                    tpl = cv2.resize(ref_sq, (sz, sz))
+                    sc = float(cv2.matchTemplate(search, tpl, cv2.TM_CCOEFF_NORMED).max())
+                    if sc > best_score:
+                        best_score = sc
+                        best_name = p_file.stem.lower()
+            if best_name is not None and best_score >= 0.32:
+                return best_name, f"portrait_match({best_score:.3f})"
+
+    return None, "unmatched"
+
+
 def _read_shop_trophies(frame: np.ndarray, recognizer: BoardRecognizer) -> int | None:
     """Read the trophy counter next to the heart on SHOP screens (returns 0..15)."""
     if recognizer.ocr_fn is None or frame is None or frame.size == 0:
@@ -177,6 +251,22 @@ def _send_trophy_milestone_sms(
     )
 
 
+BATTLE_VICTORY_POLL_S = 5.0
+
+
+def _sleep_until_next_battle_check(battle_started_ts: float | None, poll_delay_s: float) -> None:
+    """Sleep until the next 5-second victory-status check after battle start."""
+    if poll_delay_s <= 0:
+        return
+    if battle_started_ts is None:
+        time.sleep(BATTLE_VICTORY_POLL_S)
+        return
+    elapsed = max(0.0, time.monotonic() - battle_started_ts)
+    next_tick = (int(elapsed // BATTLE_VICTORY_POLL_S) + 1) * BATTLE_VICTORY_POLL_S
+    wait_s = next_tick - elapsed
+    time.sleep(max(0.5, min(BATTLE_VICTORY_POLL_S, wait_s)))
+
+
 def _handle_unknown_screen(
     frame: np.ndarray,
     recognizer: BoardRecognizer,
@@ -186,16 +276,17 @@ def _handle_unknown_screen(
     allow_extra_heart: bool = True,
     loading_elapsed_s: float = 0.0,
     optional_update_dismiss_attempts: int = 0,
+    precomputed_boxes: list[Any] | None = None,
 ) -> tuple[str, bool, list[str]]:
     """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Extra Hearts, Relic picks, and modals.
 
     Returns `(action_taken, is_match_end_signal, ocr_texts)`.
     """
     detect_boxes = getattr(recognizer.ocr_fn, "detect_boxes", None)
-    if detect_boxes is None:
+    if precomputed_boxes is None and detect_boxes is None:
         return "none", False, []
 
-    boxes = detect_boxes(frame)
+    boxes = precomputed_boxes if precomputed_boxes is not None else detect_boxes(frame)
     texts = [b.text for b in boxes[:12]]
     if not boxes:
         if idle_polls >= 6:
@@ -206,10 +297,21 @@ def _handle_unknown_screen(
 
     joined = " ".join(b.text.lower() for b in boxes)
 
+    # 0. Safety exit if an Android system popup (e.g. Samsung Software Update) stole focus.
+    if "software update" in joined or "update ready to install" in joined:
+        ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
+        return "relaunch_over_os_popup", False, texts
+
     # 0. Safety exit if left on the Fight Statistics screen.
     if "fight statistics" in joined:
         h, w = frame.shape[:2]
-        ctrl.click(int(w * 0.083), int(h * 0.046))
+        scaled_cal = recognizer.cal.scale_to(h, w)
+        back_btn = scaled_cal.buttons.get("battle_log_back")
+        if back_btn is not None:
+            bx, by = back_btn.center()
+            ctrl.click(bx, by)
+        else:
+            ctrl.click(int(w * 0.083), int(h * 0.046))
         return "battle_log_back", False, texts
 
     # 0a. Safety exit if stranded on a Home/Daily-Revenue sub-screen (e.g. Chests, Quests,
@@ -231,7 +333,10 @@ def _handle_unknown_screen(
             "wild garden",
             "flower market",
         )
-    ) and not any(k in joined for k in ("fight!", "next fight", "trophies", "defeat!", "victory!")):
+    ) and not any(
+        k in joined
+        for k in ("play", "ranked", "fight!", "next fight", "trophies", "defeat!", "victory!")
+    ):
         h, w = frame.shape[:2]
         if idle_polls <= 2:
             ctrl.click(int(w * 0.082), int(h * 0.960))
@@ -428,13 +533,12 @@ def _handle_unknown_screen(
         ctrl.click(int(w * 0.08), int(h * 0.22))
         return "tap_start_battle", False, texts
 
-    # 3b. Post-battle Board Review / inspection screen (non-zero timer e.g. "22.4s" + HP/stamina "/"
-    # bars, NOT the "0.0s"/"0.0x" pre-battle VS splash, and no Victory/Defeat/Next fight overlay)
-    # -> tap top-left Back Arrow to return to round summary.
+    # 3b. Active battle vs post-battle Board Review (non-zero timer e.g. "22.4s" + HP/stamina "/"
+    # bars, NOT the "0.0s"/"0.0x" pre-battle VS splash, and no Victory/Defeat/Next fight overlay).
+    # Live battles display a speed button (1.0x / 2.0x / 3.0x); do not tap Back mid-fight.
     timer_m = re.search(r"\b(\d+\.\d+)s\b", joined)
     if (
-        idle_polls >= 2
-        and timer_m is not None
+        timer_m is not None
         and float(timer_m.group(1)) > 0.0
         and "0.0x" not in joined
         and "/" in joined
@@ -442,9 +546,12 @@ def _handle_unknown_screen(
             kw in joined for kw in ("fight!", "gold", "next fight", "finish", "defeat", "victory")
         )
     ):
-        h, w = frame.shape[:2]
-        ctrl.click(int(w * 0.083), int(h * 0.047))
-        return "battle_review_back", False, texts
+        if any(spd in joined for spd in ("1.0x", "2.0x", "3.0x")):
+            return "battle_in_progress", False, texts
+        if idle_polls >= 2:
+            h, w = frame.shape[:2]
+            ctrl.click(int(w * 0.083), int(h * 0.047))
+            return "battle_review_back", False, texts
 
     if idle_polls >= 8 and not any(
         kw in joined for kw in ("loading", "connecting", "battle", "fight", "defeat")
@@ -737,6 +844,7 @@ class BotRunner:
         collect_rewards: bool = True,
         daily_revenue: bool = True,
         rewards_cooldown_s: float = 600.0,
+        battle_stats_mode: str = "losses",
         thought_feed: ThoughtFeed | None = None,
         device_supervisor: DeviceHealthAdapter | None = None,
     ) -> RunReport:
@@ -811,7 +919,11 @@ class BotRunner:
             for note in prep_report.warnings:
                 feed.emit("ALERT", f"Device: {note}", level="warn")
 
-        tracker = self._new_tracker(hero, live_start=True)
+        is_random_hero_mode = hero.strip().lower() == "random"
+        active_hero = "ronan" if is_random_hero_mode else hero.strip().lower()
+        random_hero_resolved = not is_random_hero_mode
+
+        tracker = self._new_tracker(active_hero, live_start=True)
         shop_action = BackpackShopTurnAction(
             recognizer=self._recognizer,
             catalog=self._catalog,
@@ -822,7 +934,7 @@ class BotRunner:
             # Live turns now have up to 10 minutes, so give CP-SAT 6 s (was 1.5 s) to pack
             # bigger late-game boards to OPTIMAL instead of settling for FEASIBLE.
             solver=PlacementSolver(time_limit_s=6.0) if poll_delay_s > 0 else None,
-            hero=hero,
+            hero=active_hero,
             tracker=tracker,
             hero_def=self._get_hero_def(hero),
             thought_feed=feed,
@@ -856,6 +968,7 @@ class BotRunner:
         static_battle_polls = 0
         last_unknown_act: str = ""
         same_unknown_act_streak = 0
+        battle_started_ts: float | None = None
         loading_since_ts: float | None = None
         optional_update_dismiss_attempts = 0
         consecutive_screencap_fails = 0
@@ -867,6 +980,51 @@ class BotRunner:
         last_rule_sweep_ts = 0.0
         rule_sweep_attempts: dict[str, int] = {}
         last_recorded_ledger_match_idx = -1
+
+        def _should_scrape_battle_stats(outcome: str, is_match_end: bool) -> bool:
+            norm_mode = (battle_stats_mode or "losses").strip().lower().replace("-", "_")
+            if norm_mode == "all":
+                return True
+            if norm_mode == "match_end_loss":
+                return outcome != "WIN" and is_match_end
+            # Default ("losses"): scrape on losses (and unreadable banners), skip wins.
+            return outcome != "WIN"
+
+        def _record_banner_battle_outcome(outcome: str, *, is_match_end: bool) -> None:
+            nonlocal last_battle_summary
+            if outcome not in ("WIN", "LOSS"):
+                return
+            summary_txt = f"{outcome} (banner fast-path; Fight Statistics skipped)"
+            bn_tag = "banner_win" if outcome == "WIN" else "banner_loss"
+            last_battle_summary = summary_txt
+            # Clear stale prior loss assessment on a fast-path WIN so mid-game macro audit
+            # never re-triggers on an older defeat.
+            if outcome == "WIN":
+                shop_action.record_battle_assessment(None)
+            self._append_jsonl(
+                log_path,
+                {
+                    "event": "battle_log_assessment",
+                    "match_idx": match_idx,
+                    "round_num": match_turns,
+                    "is_match_end": is_match_end,
+                    "stats_scraped": False,
+                    "outcome": outcome,
+                    "duration_s": 0.0,
+                    "primary_bottleneck": bn_tag,
+                    "summary_line": summary_txt,
+                },
+            )
+            feed.emit(
+                "STATS",
+                summary_txt,
+                level="ok" if outcome == "WIN" else "bad",
+                meta={
+                    "outcome": outcome,
+                    "is_match_end": is_match_end,
+                    "stats_scraped": False,
+                },
+            )
 
         def _record_match_to_ledger(trophies_val: int, m_idx: int) -> None:
             """Opus R8b C2: Gate, deduplicate, and error-handle ranked ladder ledger writes."""
@@ -929,7 +1087,7 @@ class BotRunner:
                         frame = ctrl.screencap()
                         if frame is not None:
                             break
-                    except RuntimeError:
+                    except (RuntimeError, OSError):
                         if poll_delay_s > 0:
                             time.sleep(1.5)
                 if frame is None:
@@ -1303,7 +1461,11 @@ class BotRunner:
                             round_start_ts = time.monotonic()
                             sent_milestones.clear()
                             last_shop_unlocked = 0
-                            tracker = self._new_tracker(hero, live_start=True)
+                            random_hero_resolved = not is_random_hero_mode
+                            if is_random_hero_mode:
+                                active_hero = "ronan"
+                            tracker = self._new_tracker(active_hero, live_start=True)
+                            shop_action.set_hero(active_hero)
                             shop_action.set_tracker(tracker)
                     # Sweep due/badged Home revenue surfaces (Chests, Endless Riches, Quests, Yule/Advent,
                     # Store Free Gift + Coin Daily Deals, Wild Garden, Relic Mining, Events, Pass, Guilds)
@@ -1659,6 +1821,9 @@ class BotRunner:
                         time.sleep(poll_delay_s)
 
                 elif screen == ScreenState.SHOP:
+                    last_unknown_act = ""
+                    same_unknown_act_streak = 0
+                    battle_started_ts = None
                     was_after_battle = saw_battle_this_round
                     if saw_battle_this_round:
                         dur = time.monotonic() - round_start_ts
@@ -1887,15 +2052,60 @@ class BotRunner:
                         round_start_ts = time.monotonic()
                         sent_milestones.clear()
                         last_shop_unlocked = cur_shop_unlocked
-                        tracker = self._new_tracker(hero, live_start=True)
+                        random_hero_resolved = not is_random_hero_mode
+                        if is_random_hero_mode:
+                            active_hero = "ronan"
+                        tracker = self._new_tracker(active_hero, live_start=True)
+                        shop_action.set_hero(active_hero)
                         shop_action.set_tracker(tracker)
+                    if is_random_hero_mode and not random_hero_resolved:
+                        rolled, roll_src = _detect_rolled_shop_hero(
+                            frame,
+                            cal,
+                            self._catalog,
+                            dinov2_matcher=getattr(shop_action, "_dinov2_matcher", None),
+                            unlocked_mask=state.grid.unlocked_mask,
+                        )
+                        if rolled:
+                            active_hero = rolled
+                            tracker = self._new_tracker(active_hero, live_start=True)
+                            shop_action.set_hero(active_hero)
+                            shop_action.set_tracker(tracker)
+                            if hasattr(feed, "_hero"):
+                                feed._hero = active_hero
+                            feed.emit(
+                                "SESSION",
+                                f"Random Hero resolved -> {active_hero.title()} ({roll_src})",
+                                level="ok",
+                                meta={"rolled_hero": active_hero, "source": roll_src},
+                            )
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "random_hero_detected",
+                                    "match_idx": match_idx,
+                                    "rolled_hero": active_hero,
+                                    "source": roll_src,
+                                },
+                            )
+                        random_hero_resolved = True
                     turns += 1
                     match_turns += 1
+                    shop_trophies = _read_shop_trophies(frame, self._recognizer)
+                    # When resuming a live match mid-run (e.g. after watchdog/restart), infer
+                    # approximate round from trophies/unlocked cells so R12+ boards never run R1 rules.
+                    if match_turns == 1 and poll_delay_s > 0 and (
+                        cur_shop_unlocked >= 28 or (shop_trophies is not None and shop_trophies >= 3)
+                    ):
+                        inferred_r = max(
+                            (shop_trophies or 0) + 1,
+                            max(1, (cur_shop_unlocked - 8) // 3),
+                        )
+                        match_turns = max(match_turns, min(20, inferred_r))
                     tracker.round_num = match_turns
                     state.round_num = match_turns
                     idle_polls = 0
                     round_dest = round_email_to or (milestone_sms_to if every_round_sms else None)
-                    shop_trophies = _read_shop_trophies(frame, self._recognizer)
                     hit_milestone: int | None = None
                     if shop_trophies is not None and shop_trophies <= match_turns + 1:
                         tracker.trophies = shop_trophies
@@ -1925,9 +2135,44 @@ class BotRunner:
                             _save_preview(frame, save_previews_dir / f"{prefix}_r1_shop.jpg")
                         elif match_turns == 5:
                             _save_preview(frame, save_previews_dir / f"{prefix}_mid_shop.jpg")
-                    summary = shop_action.execute_turn(
-                        state, frame_shape=(fh, fw), initial_frame=frame
-                    )
+                    try:
+                        summary = shop_action.execute_turn(
+                            state, frame_shape=(fh, fw), initial_frame=frame
+                        )
+                    except (RuntimeError, OSError) as exc:
+                        # KI-03 / wireless ADB drop mid-shop: recover via DeviceSupervisor
+                        # instead of crashing bbb run.
+                        feed.emit(
+                            "WARN",
+                            f"Shop turn interrupted by ADB/screencap error ({exc}); recovering",
+                            level="warn",
+                        )
+                        self._append_jsonl(
+                            log_path,
+                            {"event": "shop_turn_error", "error": str(exc), "turn": turns},
+                        )
+                        if supervisor is not None:
+                            rec_res = supervisor.attempt_recovery(
+                                ctrl,
+                                serial=device_address,
+                                poll_delay_s=(
+                                    None if configured_supervisor is not None else poll_delay_s
+                                ),
+                            )
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "device_recovery",
+                                    "recovered": rec_res.recovered,
+                                    "action": rec_res.action,
+                                    "detail": rec_res.detail,
+                                    "attempts_in_window": rec_res.attempts_in_window,
+                                    "device": device_address,
+                                },
+                            )
+                        if poll_delay_s > 0:
+                            time.sleep(2.0)
+                        continue
                     eff_unlocked = max(cur_shop_unlocked, int(summary.get("unlocked_cells") or 0))
                     if eff_unlocked >= 8:
                         last_shop_unlocked = eff_unlocked
@@ -1955,6 +2200,7 @@ class BotRunner:
                         # Shop turn completed cleanly (Fight! tapped); reset the round timer so
                         # the immediate Shop->Battle UNKNOWN transition never trips round_watchdog.
                         round_start_ts = time.monotonic()
+                        battle_started_ts = round_start_ts
                     if round_dest:
                         pre_frame = (
                             shop_action.last_prefight_frame
@@ -2001,6 +2247,10 @@ class BotRunner:
                             },
                             move_to_label_id=round_email_label if round_email_to else None,
                         )
+                    if consecutive_shop_turns == 1 and poll_delay_s > 0:
+                        # Check victory status at 5s after battle start (avoids wasted mid-fight polls
+                        # while catching quick 3s wins right on the first 5s check).
+                        _sleep_until_next_battle_check(battle_started_ts, poll_delay_s)
 
                 elif screen == ScreenState.POPUP:
                     if idle_polls >= 2:
@@ -2203,6 +2453,10 @@ class BotRunner:
 
                 elif screen == ScreenState.BATTLE:
                     idle_polls = 0
+                    last_unknown_act = ""
+                    same_unknown_act_streak = 0
+                    if battle_started_ts is None:
+                        battle_started_ts = time.monotonic()
                     saw_battle_this_round = True
                     assessed_battle_this_round = False
                     extra_heart_taps_this_battle = 0
@@ -2215,20 +2469,64 @@ class BotRunner:
                     ):
                         static_battle_polls += 1
                         if static_battle_polls >= 2:
-                            # An accidental tooltip popup during BATTLE pauses the fight; tap safe border to dismiss it.
                             fh_b, fw_b = int(frame.shape[0]), int(frame.shape[1])
-                            feed.emit(
-                                "ACTION",
-                                "BATTLE paused/static — tapping safe border to dismiss stray tooltip",
-                                level="warn",
-                            )
-                            ctrl.click(int(fw_b * 0.04), int(fh_b * 0.14))
-                            gestures += 1
-                            static_battle_polls = 0
-                            self._append_jsonl(
-                                log_path,
-                                {"event": "battle_tooltip_dismissed", "match_idx": match_idx, "round_num": match_turns},
-                            )
+                            # Defense-in-depth: before assuming a stray mid-battle tooltip, check
+                            # whether OCR shows a Victory!/Defeat! post-battle button so a false
+                            # BATTLE match can never trap the runner until round_watchdog.
+                            escaped_pb = False
+                            detect_boxes_b = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                            if detect_boxes_b is not None:
+                                b_boxes = detect_boxes_b(frame)
+                                b_joined = " ".join(b.text.lower() for b in b_boxes)
+                                if any(
+                                    k in b_joined
+                                    for k in ("victory", "defeat", "bonus rounds", "your rewards")
+                                ):
+                                    pb_btn = next(
+                                        (
+                                            b
+                                            for b in b_boxes
+                                            if any(
+                                                lbl in b.text.strip().lower()
+                                                for lbl in ("next fight", "finish", "claim", "tap to continue")
+                                            )
+                                        ),
+                                        None,
+                                    )
+                                    if pb_btn is not None:
+                                        bx, by = int(pb_btn.cx), int(pb_btn.cy)
+                                        feed.emit(
+                                            "ACTION",
+                                            f"BATTLE static screen is post-battle -> tapping '{pb_btn.text}' @({bx},{by})",
+                                            level="warn",
+                                        )
+                                        ctrl.click(bx, by)
+                                        gestures += 1
+                                        static_battle_polls = 0
+                                        escaped_pb = True
+                                        self._append_jsonl(
+                                            log_path,
+                                            {
+                                                "event": "battle_static_postbattle_escape",
+                                                "match_idx": match_idx,
+                                                "round_num": match_turns,
+                                                "button": pb_btn.text,
+                                            },
+                                        )
+                            if not escaped_pb:
+                                # An accidental tooltip popup during BATTLE pauses the fight; tap safe border to dismiss it.
+                                feed.emit(
+                                    "ACTION",
+                                    "BATTLE paused/static — tapping safe border to dismiss stray tooltip",
+                                    level="warn",
+                                )
+                                ctrl.click(int(fw_b * 0.04), int(fh_b * 0.14))
+                                gestures += 1
+                                static_battle_polls = 0
+                                self._append_jsonl(
+                                    log_path,
+                                    {"event": "battle_tooltip_dismissed", "match_idx": match_idx, "round_num": match_turns},
+                                )
                     else:
                         static_battle_polls = 0
                     last_battle_frame = frame
@@ -2237,8 +2535,7 @@ class BotRunner:
                             frame, save_previews_dir / f"{hero.lower()}_m{match_idx}_late_battle.jpg"
                         )
                     self._append_jsonl(log_path, {"screen": "BATTLE", "conf": round(conf, 3)})
-                    if poll_delay_s > 0:
-                        time.sleep(max(1.2, poll_delay_s * 0.6))
+                    _sleep_until_next_battle_check(battle_started_ts, poll_delay_s)
 
                 elif screen == ScreenState.POST_BATTLE:
                     detect_pb = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
@@ -2251,42 +2548,68 @@ class BotRunner:
                             else ("LOSS" if "defeat" in pb_joined else "UNKNOWN")
                         )
                         is_pb_match_end = any(k in pb_joined for k in ("finish", "claim"))
-                        capture_full_diag = pb_out != "WIN" or is_pb_match_end
-                        if poll_delay_s > 0 and capture_full_diag:
-                            end_frame, end_g = self._archive_fight_end(
+                        if _should_scrape_battle_stats(pb_out, is_pb_match_end):
+                            capture_full_diag = pb_out != "WIN" or is_pb_match_end
+                            if poll_delay_s > 0 and capture_full_diag:
+                                end_frame, end_g = self._archive_fight_end(
+                                    ctrl,
+                                    save_dir=save_previews_dir,
+                                    prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                                    log_path=log_path,
+                                    tracker=tracker,
+                                    match_idx=match_idx,
+                                    round_num=match_turns,
+                                    outcome=pb_out,
+                                )
+                                gestures += end_g
+                                if end_frame is not None:
+                                    frame = end_frame
+                            feed.emit(
+                                "INSPECT",
+                                f"POST_BATTLE ({pb_out}) -> opening Fight Statistics"
+                                + (" & Items log" if capture_full_diag else " (fast Stats)"),
+                            )
+                            assessment, log_g = capture_and_assess_battle_log(
                                 ctrl,
+                                self._recognizer,
+                                frame,
+                                self._calibration,
+                                outcome=pb_out,
+                                capture_opponent=True,
+                                save_opponent=capture_full_diag,
+                                capture_items=capture_full_diag,
+                                capture_opponent_items=False,
+                                settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                                 save_dir=save_previews_dir,
                                 prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
-                                log_path=log_path,
-                                tracker=tracker,
-                                match_idx=match_idx,
-                                round_num=match_turns,
-                                outcome=pb_out,
                             )
-                            gestures += end_g
-                            if end_frame is not None:
-                                frame = end_frame
-                        feed.emit(
-                            "INSPECT",
-                            f"POST_BATTLE ({pb_out}) -> opening Fight Statistics"
-                            + (" & Items log" if capture_full_diag else " (fast Stats)"),
-                        )
-                        assessment, log_g = capture_and_assess_battle_log(
-                            ctrl,
-                            self._recognizer,
-                            frame,
-                            self._calibration,
-                            outcome=pb_out,
-                            capture_opponent=True,
-                            save_opponent=capture_full_diag,
-                            capture_items=capture_full_diag,
-                            capture_opponent_items=False,
-                            settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
-                            save_dir=save_previews_dir,
-                            prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
-                        )
-                        assessed_battle_this_round = True
-                        gestures += log_g
+                            assessed_battle_this_round = True
+                            gestures += log_g
+                            if assessment is not None:
+                                last_battle_summary = assessment.summary_line
+                                shop_action.record_battle_assessment(assessment.to_dict())
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "battle_log_assessment",
+                                        "match_idx": match_idx,
+                                        "round_num": match_turns,
+                                        "is_match_end": is_pb_match_end,
+                                        **assessment.to_dict(),
+                                    },
+                                )
+                                feed.emit(
+                                    "STATS",
+                                    assessment.summary_line,
+                                    level="ok" if assessment.outcome == "WIN" else "bad",
+                                    meta={"outcome": assessment.outcome, "is_match_end": is_pb_match_end},
+                                )
+                                frame = ctrl.screencap()
+                                pb_boxes = detect_pb(frame) if detect_pb is not None else []
+                                pb_joined = " ".join(b.text.lower() for b in pb_boxes)
+                        else:
+                            assessed_battle_this_round = True
+                            _record_banner_battle_outcome(pb_out, is_match_end=is_pb_match_end)
                         crafted_live = tracker.apply_pending_crafts(self._catalog)
                         if crafted_live:
                             self._append_jsonl(
@@ -2307,28 +2630,6 @@ class BotRunner:
                                 + ", ".join(r for _, _, r in crafted_live),
                                 level="ok",
                             )
-                        if assessment is not None:
-                            last_battle_summary = assessment.summary_line
-                            shop_action.record_battle_assessment(assessment.to_dict())
-                            self._append_jsonl(
-                                log_path,
-                                {
-                                    "event": "battle_log_assessment",
-                                    "match_idx": match_idx,
-                                    "round_num": match_turns,
-                                    "is_match_end": is_pb_match_end,
-                                    **assessment.to_dict(),
-                                },
-                            )
-                            feed.emit(
-                                "STATS",
-                                assessment.summary_line,
-                                level="ok" if assessment.outcome == "WIN" else "bad",
-                                meta={"outcome": assessment.outcome, "is_match_end": is_pb_match_end},
-                            )
-                            frame = ctrl.screencap()
-                            pb_boxes = detect_pb(frame) if detect_pb is not None else []
-                            pb_joined = " ".join(b.text.lower() for b in pb_boxes)
                     hb_pb, h_uses_pb = detect_extra_heart_offer(pb_boxes)
                     if (
                         hb_pb is not None
@@ -2386,60 +2687,65 @@ class BotRunner:
                             if ("victory" in me_joined and "defeat" not in me_joined)
                             else ("LOSS" if "defeat" in me_joined else "UNKNOWN")
                         )
-                        if poll_delay_s > 0:
-                            end_frame, end_g = self._archive_fight_end(
+                        if _should_scrape_battle_stats(me_out, True):
+                            if poll_delay_s > 0:
+                                end_frame, end_g = self._archive_fight_end(
+                                    ctrl,
+                                    save_dir=save_previews_dir,
+                                    prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                                    log_path=log_path,
+                                    tracker=tracker,
+                                    match_idx=match_idx,
+                                    round_num=match_turns,
+                                    outcome=me_out,
+                                )
+                                gestures += end_g
+                                if end_frame is not None:
+                                    frame = end_frame
+                            feed.emit("INSPECT", f"MATCH_END ({me_out}) -> opening Fight Statistics & Items log")
+                            assessment, log_g = capture_and_assess_battle_log(
                                 ctrl,
+                                self._recognizer,
+                                frame,
+                                self._calibration,
+                                outcome=me_out,
+                                capture_opponent=True,
+                                save_opponent=True,
+                                capture_items=True,
+                                capture_opponent_items=False,
+                                settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                                 save_dir=save_previews_dir,
                                 prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
-                                log_path=log_path,
-                                tracker=tracker,
-                                match_idx=match_idx,
-                                round_num=match_turns,
-                                outcome=me_out,
                             )
-                            gestures += end_g
-                            if end_frame is not None:
-                                frame = end_frame
-                        feed.emit("INSPECT", f"MATCH_END ({me_out}) -> opening Fight Statistics & Items log")
-                        assessment, log_g = capture_and_assess_battle_log(
-                            ctrl,
-                            self._recognizer,
-                            frame,
-                            self._calibration,
-                            outcome=me_out,
-                            capture_opponent=True,
-                            save_opponent=True,
-                            capture_items=True,
-                            capture_opponent_items=False,
-                            settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
-                            save_dir=save_previews_dir,
-                            prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
-                        )
-                        assessed_battle_this_round = True
-                        saw_battle_this_round = True
-                        gestures += log_g
-                        if assessment is not None:
-                            last_battle_summary = assessment.summary_line
-                            shop_action.record_battle_assessment(assessment.to_dict())
-                            self._append_jsonl(
-                                log_path,
-                                {
-                                    "event": "battle_log_assessment",
-                                    "match_idx": match_idx,
-                                    "round_num": match_turns,
-                                    "is_match_end": True,
-                                    **assessment.to_dict(),
-                                },
-                            )
-                            feed.emit(
-                                "STATS",
-                                assessment.summary_line,
-                                level="ok" if assessment.outcome == "WIN" else "bad",
-                                meta={"outcome": assessment.outcome, "is_match_end": True},
-                            )
-                            frame = ctrl.screencap()
-                            me_boxes = detect_me(frame) if detect_me is not None else []
-                            me_joined = " ".join(b.text.lower() for b in me_boxes)
+                            assessed_battle_this_round = True
+                            saw_battle_this_round = True
+                            gestures += log_g
+                            if assessment is not None:
+                                last_battle_summary = assessment.summary_line
+                                shop_action.record_battle_assessment(assessment.to_dict())
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "battle_log_assessment",
+                                        "match_idx": match_idx,
+                                        "round_num": match_turns,
+                                        "is_match_end": True,
+                                        **assessment.to_dict(),
+                                    },
+                                )
+                                feed.emit(
+                                    "STATS",
+                                    assessment.summary_line,
+                                    level="ok" if assessment.outcome == "WIN" else "bad",
+                                    meta={"outcome": assessment.outcome, "is_match_end": True},
+                                )
+                                frame = ctrl.screencap()
+                                me_boxes = detect_me(frame) if detect_me is not None else []
+                                me_joined = " ".join(b.text.lower() for b in me_boxes)
+                        else:
+                            assessed_battle_this_round = True
+                            saw_battle_this_round = True
+                            _record_banner_battle_outcome(me_out, is_match_end=True)
                     # Always claim free extra hearts (Uses: 2/2 or 1/2) BEFORE ending the match on Finish!
                     hb_me, h_uses_me = detect_extra_heart_offer(me_boxes)
                     if (
@@ -2501,16 +2807,22 @@ class BotRunner:
                     if matches < max_matches:
                         match_idx += 1
                         match_turns = 0
-                        tracker = self._new_tracker(hero, live_start=True)
+                        random_hero_resolved = not is_random_hero_mode
+                        if is_random_hero_mode:
+                            active_hero = "ronan"
+                        tracker = self._new_tracker(active_hero, live_start=True)
+                        shop_action.set_hero(active_hero)
                         shop_action.set_tracker(tracker)
                     if poll_delay_s > 0:
                         time.sleep(poll_delay_s)
 
                 else:
                     # Capture post-battle Fight Statistics once per battle before dismissing overlay.
+                    pre_boxes_for_unk: list[Any] | None = None
                     if not assessed_battle_this_round:
                         detect_unk = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
                         pre_boxes = detect_unk(frame) if detect_unk is not None else []
+                        pre_boxes_for_unk = pre_boxes if detect_unk is not None else None
                         pre_joined = " ".join(b.text.lower() for b in pre_boxes)
                         is_pb_overlay = (
                             "fight statistics" not in pre_joined
@@ -2529,58 +2841,66 @@ class BotRunner:
                                 else "LOSS"
                             )
                             is_unk_match_end = any(k in pre_joined for k in ("finish", "claim"))
-                            capture_full_unk = pb_out != "WIN" or is_unk_match_end
-                            if poll_delay_s > 0 and capture_full_unk:
-                                end_frame, end_g = self._archive_fight_end(
+                            if _should_scrape_battle_stats(pb_out, is_unk_match_end):
+                                capture_full_unk = pb_out != "WIN" or is_unk_match_end
+                                if poll_delay_s > 0 and capture_full_unk:
+                                    end_frame, end_g = self._archive_fight_end(
+                                        ctrl,
+                                        save_dir=save_previews_dir,
+                                        prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
+                                        log_path=log_path,
+                                        tracker=tracker,
+                                        match_idx=match_idx,
+                                        round_num=match_turns,
+                                        outcome=pb_out,
+                                    )
+                                    gestures += end_g
+                                    if end_frame is not None:
+                                        frame = end_frame
+                                        pre_boxes_for_unk = None
+                                assessment, log_g = capture_and_assess_battle_log(
                                     ctrl,
+                                    self._recognizer,
+                                    frame,
+                                    self._calibration,
+                                    outcome=pb_out,
+                                    capture_opponent=True,
+                                    save_opponent=capture_full_unk,
+                                    capture_items=capture_full_unk,
+                                    capture_opponent_items=False,
+                                    settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
                                     save_dir=save_previews_dir,
                                     prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
-                                    log_path=log_path,
-                                    tracker=tracker,
-                                    match_idx=match_idx,
-                                    round_num=match_turns,
-                                    outcome=pb_out,
                                 )
-                                gestures += end_g
-                                if end_frame is not None:
-                                    frame = end_frame
-                            assessment, log_g = capture_and_assess_battle_log(
-                                ctrl,
-                                self._recognizer,
-                                frame,
-                                self._calibration,
-                                outcome=pb_out,
-                                capture_opponent=True,
-                                save_opponent=capture_full_unk,
-                                capture_items=capture_full_unk,
-                                capture_opponent_items=False,
-                                settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
-                                save_dir=save_previews_dir,
-                                prefix=f"{hero.lower()}_m{match_idx}_r{max(1, match_turns)}",
-                            )
-                            assessed_battle_this_round = True
-                            saw_battle_this_round = True
-                            gestures += log_g
-                            if assessment is not None:
-                                last_battle_summary = assessment.summary_line
-                                shop_action.record_battle_assessment(assessment.to_dict())
-                                self._append_jsonl(
-                                    log_path,
-                                    {
-                                        "event": "battle_log_assessment",
-                                        "match_idx": match_idx,
-                                        "round_num": match_turns,
-                                        "is_match_end": is_unk_match_end,
-                                        **assessment.to_dict(),
-                                    },
-                                )
-                                feed.emit(
-                                    "STATS",
-                                    assessment.summary_line,
-                                    level="ok" if assessment.outcome == "WIN" else "bad",
-                                    meta={"outcome": assessment.outcome, "is_match_end": is_unk_match_end},
-                                )
-                                frame = ctrl.screencap()
+                                assessed_battle_this_round = True
+                                saw_battle_this_round = True
+                                gestures += log_g
+                                pre_boxes_for_unk = None
+                                if assessment is not None:
+                                    last_battle_summary = assessment.summary_line
+                                    shop_action.record_battle_assessment(assessment.to_dict())
+                                    self._append_jsonl(
+                                        log_path,
+                                        {
+                                            "event": "battle_log_assessment",
+                                            "match_idx": match_idx,
+                                            "round_num": match_turns,
+                                            "is_match_end": is_unk_match_end,
+                                            **assessment.to_dict(),
+                                        },
+                                    )
+                                    feed.emit(
+                                        "STATS",
+                                        assessment.summary_line,
+                                        level="ok" if assessment.outcome == "WIN" else "bad",
+                                        meta={"outcome": assessment.outcome, "is_match_end": is_unk_match_end},
+                                    )
+                                    frame = ctrl.screencap()
+                                    pre_boxes_for_unk = None
+                            else:
+                                assessed_battle_this_round = True
+                                saw_battle_this_round = True
+                                _record_banner_battle_outcome(pb_out, is_match_end=is_unk_match_end)
 
                     loading_elapsed = (
                         (time.monotonic() - loading_since_ts)
@@ -2596,6 +2916,7 @@ class BotRunner:
                         allow_extra_heart=(extra_heart_taps_this_battle < 2),
                         loading_elapsed_s=loading_elapsed,
                         optional_update_dismiss_attempts=optional_update_dismiss_attempts,
+                        precomputed_boxes=pre_boxes_for_unk,
                     )
                     if act == "cloud_sync_blocked_needs_human":
                         # KI-01: Stop instead of idling, so later fallback taps (neutral-bottom,
@@ -2663,6 +2984,7 @@ class BotRunner:
                         )
                     if act.lower().startswith("ocr_tap:next fight"):
                         saw_battle_this_round = True
+                        battle_started_ts = None
                     if act.startswith("extra_heart:"):
                         gestures += 1
                         idle_polls = 0
@@ -2689,6 +3011,22 @@ class BotRunner:
                         round_start_ts = time.monotonic()
                         if poll_delay_s > 0:
                             time.sleep(1.0)
+                        continue
+                    if act == "battle_in_progress":
+                        if battle_started_ts is None:
+                            battle_started_ts = time.monotonic()
+                        saw_battle_this_round = True
+                        idle_polls = 0
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "screen": "BATTLE",
+                                "conf": round(conf, 3),
+                                "action": "battle_in_progress",
+                                "ocr_texts": ocr_texts,
+                            },
+                        )
+                        _sleep_until_next_battle_check(battle_started_ts, poll_delay_s)
                         continue
                     if act == "relaunch_app":
                         # Reset round watchdog timer at most once per round across cold app relaunch

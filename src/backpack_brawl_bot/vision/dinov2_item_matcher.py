@@ -7,6 +7,7 @@ import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -23,9 +24,13 @@ DEFAULT_DINOV2_FP16 = _MODELS_DIR / "dinov2_small_fp16.onnx"
 DEFAULT_DINOV2_INT8 = _MODELS_DIR / "dinov2_small_int8.onnx"
 DEFAULT_INDEX_NPZ = Path(__file__).resolve().parents[3] / "data" / "dinov2_sprite_index_v2.npz"
 DEFAULT_INDEX_META = Path(__file__).resolve().parents[3] / "data" / "dinov2_sprite_index_v2.json"
+DEFAULT_SHOP_INDEX_NPZ = Path(__file__).resolve().parents[3] / "data" / "dinov2_shop_index_v1.npz"
+DEFAULT_SHOP_INDEX_META = Path(__file__).resolve().parents[3] / "data" / "dinov2_shop_index_v1.json"
 
 # Neutral empty-bag BGR backdrop matching in-game backpack cells.
 _BAG_BACKDROP_BGR = (42, 54, 68)
+# Warm wooden shop-shelf BGR backdrop measured from live Tab S8+ & phone shop frames.
+_SHOP_WOOD_BGR = (93, 135, 192)
 _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 _ALL_ROTATIONS: tuple[Rotation, ...] = (0, 90, 180, 270)
@@ -138,15 +143,206 @@ def _masked_ncc(query_bgr: np.ndarray, tmpl_bgr: np.ndarray, mask_u8: np.ndarray
     return float(np.dot(q, t) / denom)
 
 
-def _preprocess_batch(bgr_list: list[np.ndarray], size: int = 224) -> np.ndarray:
+def _preprocess_batch(
+    bgr_list: list[np.ndarray],
+    size: int = 224,
+    pad_value: tuple[int, ...] = _BAG_BACKDROP_BGR,
+) -> np.ndarray:
     """Aspect-preserving letterbox + vectorized ImageNet normalization to (N, 3, size, size) float32."""
     n = len(bgr_list)
     rgb_u8 = np.empty((n, size, size, 3), dtype=np.uint8)
     for i, bgr in enumerate(bgr_list):
-        sq = _letterbox_square(bgr, size=size, pad_value=_BAG_BACKDROP_BGR)
+        sq = _letterbox_square(bgr, size=size, pad_value=pad_value)
         rgb_u8[i] = sq[:, :, ::-1]
     normed = (rgb_u8.astype(np.float32) * (1.0 / 255.0) - _IMAGENET_MEAN) / _IMAGENET_STD
     return np.ascontiguousarray(np.transpose(normed, (0, 3, 1, 2)))
+
+
+def _shop_cost_plausible_and_bonus(
+    cat_cost: int,
+    offer_cost: int | None,
+    on_sale: bool,
+) -> tuple[bool, float]:
+    """Soft cost plausibility gate + exact-cost bonus tolerant of +/-3g patch cost drift."""
+    if offer_cost is None or offer_cost <= 0:
+        return True, 0.0
+    if cat_cost <= 0:
+        return True, -0.04
+    if on_sale:
+        if offer_cost > cat_cost + 1 or cat_cost > offer_cost * 2 + 4:
+            return False, 0.0
+        expected_sale = max(1, round(cat_cost * 0.5))
+        diff = abs(offer_cost - expected_sale)
+        return True, (0.03 if diff <= 1 else -0.02 * (diff - 1))
+    diff = abs(cat_cost - offer_cost)
+    if diff > 3:
+        return False, 0.0
+    if diff == 0:
+        return True, 0.04
+    if diff == 1:
+        return True, 0.01
+    return True, -0.02 * (diff - 1)
+
+
+def _segment_shop_offer_crop(
+    frame: np.ndarray,
+    drag_xy: tuple[int, int],
+    *,
+    on_sale: bool = False,
+    all_coin_xys: list[tuple[int, int]] | None = None,
+) -> tuple[np.ndarray, np.ndarray, float, bool]:
+    """Extract a coin-anchored, wood-normalized tight foreground crop for a shop offer.
+
+    Uses row-wise Lab wood medians to cancel horizontal wooden plank seams, masks out the
+    coin/SALE badge and Voronoi neighbor regions, fills black-ink item contours (preserving
+    wood-colored items like Wooden Sword/Club), and returns ``(crop_bgr, mask, aspect_ratio, used_fallback)``.
+    """
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    u = fh / 2400.0 if fh > 400 else (1151.0 / 2400.0)
+    sx, sy = int(drag_xy[0]), int(drag_xy[1])
+    cb_x = round(sx - 45.0 * u)
+    cb_y = round(sy - 65.0 * u)
+
+    x0 = max(0, cb_x - round(34.0 * u))
+    y0 = max(0, cb_y - round(32.0 * u))
+    x1 = min(fw, cb_x + round(290.0 * u))
+    y1 = min(fh, cb_y + round(310.0 * u))
+    if fh > 400:
+        y0 = max(y0, round(305.0 * u))
+        y1 = min(y1, round(1115.0 * u))
+    patch = frame[y0:y1, x0:x1].copy()
+    ph, pw = int(patch.shape[0]), int(patch.shape[1])
+    if ph < 16 or pw < 16:
+        return patch, np.full((max(1, ph), max(1, pw)), 255, dtype=np.uint8), 1.0, True
+
+    p_lab = cv2.cvtColor(patch, cv2.COLOR_BGR2LAB).astype(np.float32)
+    if fh > 400:
+        margin_x = max(0, int(20.0 * u))
+        row_strip = frame[y0:y1, margin_x : max(margin_x + 1, fw - margin_x)]
+        row_med_lab = np.median(
+            cv2.cvtColor(row_strip, cv2.COLOR_BGR2LAB).astype(np.float32),
+            axis=1,
+            keepdims=True,
+        )
+    else:
+        row_med_lab = np.median(
+            cv2.cvtColor(frame, cv2.COLOR_BGR2LAB).astype(np.float32).reshape(-1, 3),
+            axis=0,
+        ).reshape(1, 1, 3)
+
+    da = np.abs(p_lab[:, :, 1] - row_med_lab[:, :, 1])
+    db = np.abs(p_lab[:, :, 2] - row_med_lab[:, :, 2])
+    fg = (
+        (p_lab[:, :, 0] < 74.0)
+        | (da >= 7.5)
+        | (db >= 9.5)
+        | ((p_lab[:, :, 0] - row_med_lab[:, :, 0]) >= 18.0)
+    ).astype(np.uint8) * 255
+
+    lx, ly = cb_x - x0, cb_y - y0
+    coin_r = max(10, round(27.0 * u))
+    badge_mask = np.zeros((ph, pw), dtype=np.uint8)
+    cv2.circle(badge_mask, (lx, ly), coin_r, 255, -1)
+    if on_sale:
+        pill_hw = max(10, round(26.0 * u))
+        cv2.rectangle(
+            badge_mask,
+            (lx - pill_hw, ly + round(12.0 * u)),
+            (lx + pill_hw, ly + round(36.0 * u)),
+            255,
+            -1,
+        )
+
+    if all_coin_xys:
+        yy, xx = np.ogrid[:ph, :pw]
+        d_self_sq = (xx - lx) ** 2 + (yy - ly) ** 2
+        for ox, oy in all_coin_xys:
+            if abs(ox - cb_x) < 10 and abs(oy - cb_y) < 10:
+                continue
+            d_other_sq = (xx - (ox - x0)) ** 2 + (yy - (oy - y0)) ** 2
+            fg[d_other_sq < d_self_sq * 0.65] = 0
+
+    fg[badge_mask > 0] = 0
+    patch_clean = patch.copy()
+    patch_clean[badge_mask > 0] = _SHOP_WOOD_BGR
+
+    fg_clean = cv2.morphologyEx(
+        fg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    )
+    fg_clean = cv2.morphologyEx(
+        fg_clean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    )
+
+    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(fg_clean, connectivity=8)
+    anchor_x = lx + round(24.0 * u)
+    anchor_y = ly + round(24.0 * u)
+    best_lbl = -1
+    best_dist = 1e9
+    min_area = max(60, int(180.0 * u * u))
+    for lbl in range(1, n_lbl):
+        if int(stats[lbl, cv2.CC_STAT_AREA]) < min_area:
+            continue
+        bx = int(stats[lbl, cv2.CC_STAT_LEFT])
+        by = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw_c = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh_c = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        if bx + bw_c < lx + round(4.0 * u) or by + bh_c < ly - round(10.0 * u):
+            continue
+        if bw_c > pw * 0.90 and bh_c > ph * 0.90:
+            continue
+        dx = max(0, bx - anchor_x, anchor_x - (bx + bw_c))
+        dy = max(0, by - anchor_y, anchor_y - (by + bh_c))
+        dist = math.hypot(dx, dy)
+        if dist < best_dist:
+            best_dist = dist
+            best_lbl = lbl
+
+    if best_lbl < 0 or best_dist > 70.0 * u:
+        return patch_clean, np.full((ph, pw), 255, dtype=np.uint8), 1.0, True
+
+    comp_mask = (labels == best_lbl).astype(np.uint8) * 255
+    pbx = int(stats[best_lbl, cv2.CC_STAT_LEFT])
+    pby = int(stats[best_lbl, cv2.CC_STAT_TOP])
+    pbw = int(stats[best_lbl, cv2.CC_STAT_WIDTH])
+    pbh = int(stats[best_lbl, cv2.CC_STAT_HEIGHT])
+    merge_gap = max(8, round(22.0 * u))
+    sub_min_area = max(30, int(90.0 * u * u))
+    for lbl in range(1, n_lbl):
+        if lbl == best_lbl or int(stats[lbl, cv2.CC_STAT_AREA]) < sub_min_area:
+            continue
+        bx = int(stats[lbl, cv2.CC_STAT_LEFT])
+        by = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw_c = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh_c = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        if bx + bw_c < lx + round(4.0 * u):
+            continue
+        if (
+            max(0, bx - (pbx + pbw), pbx - (bx + bw_c)) <= merge_gap
+            and max(0, by - (pby + pbh), pby - (by + bh_c)) <= merge_gap
+        ):
+            comp_mask[labels == lbl] = 255
+
+    contours, _ = cv2.findContours(comp_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(comp_mask)
+    cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
+    ys, xs = np.nonzero(filled)
+    if len(ys) == 0:
+        return patch_clean, np.full((ph, pw), 255, dtype=np.uint8), 1.0, True
+    xm0, xm1 = int(xs.min()), int(xs.max()) + 1
+    ym0, ym1 = int(ys.min()), int(ys.max()) + 1
+    sub_bgr = patch_clean[ym0:ym1, xm0:xm1].copy()
+    sub_mask = filled[ym0:ym1, xm0:xm1]
+    sub_bgr[sub_mask == 0] = _SHOP_WOOD_BGR
+    crop_ar = float(ym1 - ym0) / max(1.0, float(xm1 - xm0))
+    pad_y = max(2, round((ym1 - ym0) * 0.10))
+    pad_x = max(2, round((xm1 - xm0) * 0.10))
+    out_bgr = cv2.copyMakeBorder(
+        sub_bgr, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=_SHOP_WOOD_BGR
+    )
+    out_mask = cv2.copyMakeBorder(
+        sub_mask, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=(0,)
+    )
+    return out_bgr, out_mask, crop_ar, False
 
 
 def _create_ort_session(model_path: Path, dml_device_id: int | None = None) -> tuple[ort.InferenceSession, str]:
@@ -276,12 +472,25 @@ class Dinov2ItemMatcher:
         self._entry_long_dims = np.array(synced_long, dtype=np.int16)
         self._entry_dims = list(zip(synced_short, synced_long, strict=True))
         self._hero_slice_cache: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._shop_index_npz: Path | None = DEFAULT_SHOP_INDEX_NPZ if index_npz is not None else None
+        self._shop_index_meta: Path | None = DEFAULT_SHOP_INDEX_META if index_meta is not None else None
+        self._shop_loaded: bool = False
+        self._shop_emb_matrix: np.ndarray = np.zeros((0, 384), dtype=np.float32)
+        self._shop_hsv_matrix: np.ndarray = np.zeros((0, 144), dtype=np.float32)
+        self._shop_thumb_bgr: np.ndarray = np.zeros((0, _STAGE2_SIZE, _STAGE2_SIZE, 3), dtype=np.uint8)
+        self._shop_thumb_mask: np.ndarray = np.zeros((0, _STAGE2_SIZE, _STAGE2_SIZE), dtype=np.uint8)
+        self._shop_entries: list[dict[str, object]] = []
 
-    def _embed_batch(self, bgr_list: list[np.ndarray]) -> np.ndarray:
+    def _embed_batch(
+        self,
+        bgr_list: list[np.ndarray],
+        *,
+        pad_value: tuple[int, ...] = _BAG_BACKDROP_BGR,
+    ) -> np.ndarray:
         if not bgr_list:
             return np.zeros((0, 384), dtype=np.float32)
         n = len(bgr_list)
-        inp = _preprocess_batch(bgr_list)
+        inp = _preprocess_batch(bgr_list, pad_value=pad_value)
         # Pad dynamic DirectML batches to fixed chunk size 16 so DML compiles only ONE shader graph.
         if self.active_provider.startswith("DmlExecutionProvider"):
             outs: list[np.ndarray] = []
@@ -485,6 +694,209 @@ class Dinov2ItemMatcher:
             results.append(reranked[:top_k])
         return results
 
+    def _ensure_shop_index(self, *, rebuild: bool = False) -> None:
+        """Lazily load or build the rot=0 wood-shelf shop index (~830 buyable sprites)."""
+        if self._shop_loaded and not rebuild:
+            return
+        if (
+            not rebuild
+            and self._shop_index_npz is not None
+            and self._shop_index_meta is not None
+            and self._shop_index_npz.exists()
+            and self._shop_index_meta.exists()
+        ):
+            npz = np.load(self._shop_index_npz)
+            self._shop_emb_matrix = npz["embeddings"].astype(np.float32)
+            self._shop_hsv_matrix = npz["hsv_hists"].astype(np.float32)
+            self._shop_thumb_bgr = npz["thumb_bgr"].astype(np.uint8)
+            self._shop_thumb_mask = npz["thumb_mask"].astype(np.uint8)
+            self._shop_entries = json.loads(self._shop_index_meta.read_text(encoding="utf-8"))
+            self._shop_loaded = True
+            return
+
+        chosen: dict[str, Path] = {}
+        for d in self._template_dirs:
+            if not d.exists():
+                continue
+            for p in sorted(d.glob("*.png")):
+                iid = p.stem
+                if iid in self._catalog.items and iid not in chosen:
+                    chosen[iid] = p
+
+        bgrs: list[np.ndarray] = []
+        hsvs: list[np.ndarray] = []
+        thumbs: list[np.ndarray] = []
+        masks: list[np.ndarray] = []
+        entries: list[dict[str, object]] = []
+        for iid, png_path in sorted(chosen.items()):
+            cat = self._catalog.items[iid]
+            if str(cat.rarity).lower() == "unique":
+                continue
+            raw = cv2.imread(str(png_path), cv2.IMREAD_UNCHANGED)
+            if raw is None or raw.size == 0:
+                continue
+            if raw.ndim == 3 and raw.shape[2] == 4:
+                ys, xs = np.nonzero(raw[:, :, 3] > 30)
+                raw_tight = (
+                    raw[int(ys.min()) : int(ys.max()) + 1, int(xs.min()) : int(xs.max()) + 1]
+                    if len(ys) > 10
+                    else raw
+                )
+            else:
+                raw_tight = raw
+            sh, sw = int(raw_tight.shape[0]), int(raw_tight.shape[1])
+            ar = float(sh) / max(1.0, float(sw))
+            comp_w, mask_w = _composite_sprite_cell_padded(
+                raw_tight, margin_frac=0.10, backdrop_bgr=_SHOP_WOOD_BGR
+            )
+            bgrs.append(comp_w)
+            hsvs.append(_hsv_hist(comp_w, mask_w))
+            thumbs.append(_letterbox_square(comp_w, size=_STAGE2_SIZE, pad_value=_SHOP_WOOD_BGR))
+            masks.append(_letterbox_square(mask_w, size=_STAGE2_SIZE, pad_value=(0,)))
+            entries.append(
+                {
+                    "item_id": iid,
+                    "hero": (cat.hero or "shared").strip().lower(),
+                    "ar": round(ar, 4),
+                }
+            )
+
+        emb_chunks: list[np.ndarray] = []
+        for i in range(0, len(bgrs), 32):
+            emb_chunks.append(self._embed_batch(bgrs[i : i + 32], pad_value=_SHOP_WOOD_BGR))
+        self._shop_emb_matrix = (
+            np.vstack(emb_chunks) if emb_chunks else np.zeros((0, 384), dtype=np.float32)
+        )
+        self._shop_hsv_matrix = (
+            np.vstack(hsvs).astype(np.float32) if hsvs else np.zeros((0, 144), dtype=np.float32)
+        )
+        self._shop_thumb_bgr = (
+            np.stack(thumbs, axis=0)
+            if thumbs
+            else np.zeros((0, _STAGE2_SIZE, _STAGE2_SIZE, 3), dtype=np.uint8)
+        )
+        self._shop_thumb_mask = (
+            np.stack(masks, axis=0)
+            if masks
+            else np.zeros((0, _STAGE2_SIZE, _STAGE2_SIZE), dtype=np.uint8)
+        )
+        self._shop_entries = entries
+        self._shop_loaded = True
+
+        if self._shop_index_npz is not None and self._shop_index_meta is not None:
+            self._shop_index_npz.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(
+                self._shop_index_npz,
+                embeddings=self._shop_emb_matrix,
+                hsv_hists=self._shop_hsv_matrix,
+                thumb_bgr=self._shop_thumb_bgr,
+                thumb_mask=self._shop_thumb_mask,
+            )
+            self._shop_index_meta.write_text(json.dumps(entries), encoding="utf-8")
+
+    def identify_shop_offers(
+        self,
+        frame: np.ndarray,
+        offers: list[Any],
+        *,
+        hero: str | None = None,
+        score_threshold: float = 0.66,
+        bag_score_threshold: float = 0.76,
+        margin_threshold: float = 0.08,
+    ) -> dict[int, tuple[str, float]]:
+        """Batch-match live shop offers using wood-shelf rot=0 DINOv2 + cost/aspect priors."""
+        if frame is None or getattr(frame, "ndim", 0) < 3 or not offers:
+            return {}
+        self._ensure_shop_index()
+        if self._shop_emb_matrix.shape[0] == 0:
+            return {}
+
+        fh = int(frame.shape[0])
+        u = fh / 2400.0 if fh > 400 else (1151.0 / 2400.0)
+        all_coins: list[tuple[int, int]] = []
+        valid_offers: list[Any] = []
+        for o in offers:
+            dxy = getattr(o, "drag_xy", None)
+            if dxy is None:
+                continue
+            valid_offers.append(o)
+            all_coins.append((round(int(dxy[0]) - 45.0 * u), round(int(dxy[1]) - 65.0 * u)))
+        if not valid_offers:
+            return {}
+
+        crops: list[np.ndarray] = []
+        masks: list[np.ndarray] = []
+        ars: list[float] = []
+        fbs: list[bool] = []
+        for o in valid_offers:
+            dxy = o.drag_xy
+            crop, mask, crop_ar, fb = _segment_shop_offer_crop(
+                frame,
+                (int(dxy[0]), int(dxy[1])),
+                on_sale=bool(getattr(o, "on_sale", False)),
+                all_coin_xys=all_coins,
+            )
+            crops.append(crop)
+            masks.append(mask)
+            ars.append(crop_ar)
+            fbs.append(fb)
+
+        q_embs = self._embed_batch(crops, pad_value=_SHOP_WOOD_BGR)
+        dino_mat = q_embs @ self._shop_emb_matrix.T
+        hero_low = hero.strip().lower() if hero else None
+        hits: dict[int, tuple[str, float]] = {}
+
+        for qi, o in enumerate(valid_offers):
+            q_sq = _letterbox_square(crops[qi], size=_STAGE2_SIZE, pad_value=_SHOP_WOOD_BGR)
+            q_m_sq = _letterbox_square(masks[qi], size=_STAGE2_SIZE, pad_value=(0,))
+            q_hsv = _hsv_hist(q_sq, q_m_sq)
+            offer_cost = getattr(o, "cost", None)
+            on_sale = bool(getattr(o, "on_sale", False))
+            crop_ar = ars[qi]
+            fb = fbs[qi]
+
+            cands: list[tuple[float, float, float, float, int, str, bool]] = []
+            for idx, e in enumerate(self._shop_entries):
+                e_hero = str(e["hero"])
+                if hero_low is not None and e_hero not in ("shared", hero_low):
+                    continue
+                iid = str(e["item_id"])
+                cat = self._catalog.items.get(iid)
+                if cat is None or str(cat.rarity).lower() == "unique":
+                    continue
+                ok_c, c_bonus = _shop_cost_plausible_and_bonus(int(cat.cost), offer_cost, on_sale)
+                if not ok_c:
+                    continue
+                ar_d = abs(math.log(max(0.1, crop_ar) / max(0.1, float(e["ar"]))))
+                if not fb and ar_d > 0.72:
+                    continue
+                d_cos = float(dino_mat[qi, idx])
+                h_cos = float(np.dot(self._shop_hsv_matrix[idx], q_hsv))
+                cands.append((d_cos, h_cos, ar_d, c_bonus, idx, iid, bool(cat.is_bag)))
+
+            if not cands:
+                continue
+            cands.sort(key=lambda x: x[0], reverse=True)
+            scored: list[tuple[float, str, bool]] = []
+            for d_cos, h_cos, ar_d, c_bonus, idx, iid, is_bag in cands[:12]:
+                ncc = max(0.0, _masked_ncc(q_sq, self._shop_thumb_bgr[idx], self._shop_thumb_mask[idx]))
+                tot = (
+                    0.68 * d_cos
+                    + 0.16 * h_cos
+                    + 0.16 * ncc
+                    + c_bonus
+                    - (0.05 * ar_d if not fb else 0.0)
+                )
+                scored.append((tot, iid, is_bag))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            top_sc, top_id, top_is_bag = scored[0]
+            margin = (top_sc - scored[1][0]) if len(scored) >= 2 else 1.0
+            req_sc = bag_score_threshold if top_is_bag else score_threshold
+            if top_sc >= req_sc and margin >= margin_threshold:
+                hits[int(o.slot_index)] = (top_id, float(top_sc))
+
+        return hits
+
     def recognize_board_and_storage(
         self,
         frame: np.ndarray,
@@ -547,7 +959,7 @@ class Dinov2ItemMatcher:
 
         # Pair detections with predictions and process board items highest-score first to avoid overlaps.
         board_pairs: list[tuple[float, object, MatchCandidate]] = []
-        storage_pairs: list[tuple[int, str, float]] = []
+        storage_pairs: list[tuple[int, int, str, float]] = []
         for d, cands in zip(kept_dets, preds):
             if not cands:
                 continue
@@ -564,7 +976,7 @@ class Dinov2ItemMatcher:
                 if top.score >= board_min_score:
                     board_pairs.append((top.score, d, top))
             elif d.region == "storage" and top.score >= storage_min_score:
-                storage_pairs.append((int(d.cx), top.item_id, top.score))
+                storage_pairs.append((int(d.cx), int(d.cy), top.item_id, float(top.score)))
 
         board_pairs.sort(key=lambda x: x[0], reverse=True)
         claimed: set[Coord] = set()
@@ -620,7 +1032,11 @@ class Dinov2ItemMatcher:
             )
 
         storage_pairs.sort(key=lambda x: x[0])
-        storage_ids = [iid for _x, iid, _sc in storage_pairs]
+        storage_ids = [iid for _x, _y, iid, _sc in storage_pairs]
+        storage_detections = [
+            {"x": x, "y": y, "item_id": iid, "score": round(sc, 3)}
+            for x, y, iid, sc in storage_pairs
+        ]
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         meta: dict[str, object] = {
             "elapsed_ms": elapsed_ms,
@@ -629,6 +1045,7 @@ class Dinov2ItemMatcher:
             "storage_count": len(storage_ids),
             "board_ids": [p.item_id for p in placed],
             "storage_ids": list(storage_ids),
+            "storage_detections": storage_detections,
             "scanned_storage": True,
         }
         return placed, storage_ids, meta

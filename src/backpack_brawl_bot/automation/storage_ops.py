@@ -783,7 +783,8 @@ class StorageOpsMixin:
             occ_after_mv = len(occ_after_set)
             unintended_displaced = (occ_before_set - set(mv.src_cells)) - occ_after_set
             dst_landed = bool(occ_after_set & set(mv.dst_cells))
-            if occ_after_mv < occ_before_mv or len(unintended_displaced) >= 1 or not dst_landed:
+            # Tolerate 1-cell visual shimmer when total occupancy did not drop and destination landed.
+            if occ_after_mv < occ_before_mv or len(unintended_displaced) >= 2 or not dst_landed:
                 _say(
                     self,
                     "REPACK",
@@ -889,17 +890,73 @@ class StorageOpsMixin:
                     skipped.append((sx, sy))
                     attempts += 1
                     continue
+                # Fast visual KEEP skip: if CUDA DINOv2 already identified this Storage blob
+                # with high confidence (>=0.72) as definitely KEEP, skip the 8-11s tooltip tap.
+                # Fail-closed: sellable or unmatched/low-confidence blobs still get tooltip OCR.
+                vis_sync = getattr(self, "_last_visual_sync", None)
+                vis_dets = vis_sync.get("storage_detections") if isinstance(vis_sync, dict) else None
+                catalog_s = getattr(self, "_catalog", None)
+                if isinstance(vis_dets, list) and catalog_s is not None:
+                    best_det: dict[str, Any] | None = None
+                    best_dist = float(skip_radius + 1)
+                    for det in vis_dets:
+                        if not isinstance(det, dict):
+                            continue
+                        dx = abs(int(det.get("x", -9999)) - sx)
+                        dy = abs(int(det.get("y", -9999)) - sy)
+                        dist = float(max(dx, dy))
+                        if dist <= skip_radius and dist < best_dist and float(det.get("score", 0.0)) >= 0.72:
+                            best_det = det
+                            best_dist = dist
+                    if best_det is not None:
+                        vis_id = str(best_det.get("item_id", ""))
+                        cat_vis = catalog_s.items.get(vis_id)
+                        if cat_vis is not None and not cat_vis.is_bag:
+                            vis_low = cat_vis.name.lower()
+                            vis_rar = str(cat_vis.rarity or "common").lower()
+                            vis_non_bag = sum(1 for b in blobs if not b.get("is_likely_bag"))
+                            vis_round = int(current_state.round_num or 1)
+                            vis_definitely_keep = (
+                                vis_rar in ("epic", "legendary", "mythic", "unique", "special")
+                                or (vis_rar == "rare" and vis_non_bag < 8)
+                                or policy.is_protected_storage(vis_low)
+                                or policy.is_tier_s(vis_low)
+                                or policy.is_tier_a(vis_low)
+                                or (
+                                    not policy.is_junk_storage(vis_low)
+                                    and vis_non_bag < 4
+                                    and vis_low.strip() != "spore"
+                                    and "harvest pumpkin" not in vis_low
+                                    and not (
+                                        policy.hero == "dorf"
+                                        and vis_round >= 7
+                                        and vis_low.strip()
+                                        in ("rock", "pebble", "iron ore", "lumps of coal", "coal")
+                                    )
+                                )
+                                or (
+                                    not policy.is_junk_storage(vis_low)
+                                    and "starbloom" in vis_low
+                                    and vis_non_bag < 6
+                                )
+                            )
+                            if vis_definitely_keep:
+                                _say(
+                                    self,
+                                    "INSPECT",
+                                    f"Storage @({sx},{sy}) -> {cat_vis.name} ({vis_rar}, dinov2 {float(best_det.get('score', 0.0)):.2f}) -> KEEP (visual fast-skip)",
+                                    level="muted",
+                                )
+                                skipped.append((sx, sy))
+                                attempts += 1
+                                continue
                 _say(
                     self,
                     "INSPECT",
                     f"Clicking Storage item @({sx},{sy}) to inspect tooltip before selling",
                     meta={"xy": [sx, sy]},
                 )
-                baseline_s = (
-                    self._controller.screencap()
-                    if type(self._controller).__name__ != "DryRunController"
-                    else last_frame
-                )
+                baseline_s = last_frame
                 self._controller.click(sx, sy)
                 tip_frame, modal_visible = capture_tooltip_frame(
                     self._controller,
@@ -1013,6 +1070,10 @@ class StorageOpsMixin:
                             >= 4
                         )
                     )
+                    severe_storage_overflow = stable_non_bag_cnt >= 10
+                    can_purge_storage_item = policy.is_purgeable_storage(
+                        low_name, tip.category, severe_overflow=severe_storage_overflow
+                    )
                     # Delegate Dorf mineral & saturation-purge allowlist checks exclusively to policy.
                     is_excess_generated_overflow = (
                         not policy.is_tier_s(low_name)
@@ -1038,7 +1099,7 @@ class StorageOpsMixin:
                                         stable_non_bag_cnt >= 5
                                         and clean_s_tip is not None
                                         and low_rar in ("common", "uncommon")
-                                        and policy.is_purgeable_storage(low_name, tip.category)
+                                        and can_purge_storage_item
                                         and low_name.strip()
                                         in (
                                             "potato",
@@ -1047,6 +1108,9 @@ class StorageOpsMixin:
                                             "sunflower",
                                             "poppy",
                                             "manuka honey",
+                                            "honey bee",
+                                            "worker bee",
+                                            "succulent",
                                             "carp",
                                             "caterpillar",
                                             "brown rat",
@@ -1068,21 +1132,35 @@ class StorageOpsMixin:
                                         stable_non_bag_cnt >= 8
                                         and clean_s_tip is not None
                                         and low_rar in ("common", "uncommon")
-                                        and policy.is_purgeable_storage(low_name, tip.category)
+                                        and can_purge_storage_item
                                     )
                                 )
                             )
                         )
                     )
+                    is_overflow_rare_junk = (
+                        stable_non_bag_cnt >= 8
+                        and clean_s_tip is not None
+                        and low_rar == "rare"
+                        and (policy.is_junk_storage(low_name) or can_purge_storage_item)
+                        and not is_protected_gear
+                        and not policy.is_tier_s(low_name)
+                        and not policy.is_tier_a(low_name)
+                    )
                     is_known_storage_junk = (
                         policy.is_junk_storage(low_name)
                         or is_excess_enoch_storage_pumpkin
                         or is_excess_generated_overflow
+                        or is_overflow_rare_junk
                     )
                     # Strict allowlist: ONLY sell explicitly verified junk/clutter names so a partial
                     # OCR read (e.g. "Unknown" or "Damage" on Knight's Aegis / Jagged Blade / Hooked Blade)
                     # can NEVER sell real carry gear out of Storage!
-                    if is_protected_tier or is_protected_gear or not is_known_storage_junk:
+                    if (
+                        (is_protected_tier and not is_overflow_rare_junk)
+                        or is_protected_gear
+                        or not is_known_storage_junk
+                    ):
                         keep_why = (
                             f"protected rarity {low_rar}"
                             if is_protected_tier
@@ -1217,7 +1295,9 @@ class StorageOpsMixin:
         # (< 65.0); never tap the X coordinate on a 65-82 tooltip scrim!
         if _is_dimmed_modal_open(refreshed, max_mean=65.0):
             _say(self, "ACTION", "Modal still open — tapping top-right X to dismiss")
-            self._controller.click(int(fw * 0.785), int(fh * 0.298))
+            s_cal = self._calibration.scale_to(fh, fw)
+            modal_x = s_cal.board_grid.x + int(s_cal.board_grid.width * 0.785)
+            self._controller.click(modal_x, int(fh * 0.298))
             time.sleep(0.22)
             refreshed = self._controller.screencap()
         return refreshed
@@ -1250,7 +1330,7 @@ class StorageOpsMixin:
                 )
                 for b in gate_blobs
             )
-            if (len(gate_blobs) >= 2 and len(gate_empty) >= 3) or has_fittable_bag:
+            if (len(gate_blobs) >= 1 and len(gate_empty) >= 1) or has_fittable_bag:
                 has_combat_blobs = any(not b["is_likely_bag"] for b in gate_blobs)
                 gate_budget_s = min(30.0, max(14.0, len(gate_blobs) * 4.5))
                 _say(
@@ -1338,7 +1418,8 @@ class StorageOpsMixin:
                 p_boxes = p_detect(post_fight)
             p_joined = " ".join(b.text.lower() for b in p_boxes)
             if "don't show" in p_joined or "gold unspent" in p_joined:
-                self._controller.click(int(pfw * 0.854), int(pfh * 0.538))
+                chk_x = p_cal.board_grid.x + int(p_cal.board_grid.width * 0.854)
+                self._controller.click(chk_x, int(pfh * 0.538))
                 time.sleep(0.22)
             fight_b = next(
                 (

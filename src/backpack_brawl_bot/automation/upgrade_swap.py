@@ -38,6 +38,20 @@ MAX_SWAPS_PER_TURN = 3
 STORAGE_KEEP_MAX_BLOBS = 4
 KEEP_RARITIES = frozenset({"epic", "legendary", "mythic"})
 NEVER_SWAP_RARITIES = frozenset({"relic", "unique"})
+# Tempo Relics / econ Uniques verified as optimal R13+ liquidations in S6-S8 high-ELO playbooks.
+LIQUIDATABLE_TEMPO_RELICS_UNIQUES = frozenset(
+    {
+        "jovial_jewel",
+        "fire_lord_s_brand",
+        "venomous_pincer",
+        "exhaustion_stone",
+        "rickety_mining_cart",
+        "sponsor_s_banner",
+        "grandpaw_s_pepper_mill",
+        "rat_king_s_crown",
+        "frostwing",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -78,9 +92,15 @@ def _protected_instances(
     weapons = [ti for ti in placed if ti.is_weapon(catalog)]
     for ti in placed:
         idef = catalog.items.get(ti.item_id)
-        if idef is None or idef.is_bag or idef.rarity.lower() in NEVER_SWAP_RARITIES or ti.acquired_round == round_num and ti.source == "shop":
+        is_never_swap_rar = (
+            idef is not None
+            and idef.rarity.lower() in NEVER_SWAP_RARITIES
+            and not (round_num >= 13 and ti.item_id.lower() in LIQUIDATABLE_TEMPO_RELICS_UNIQUES)
+        )
+        if idef is None or idef.is_bag or is_never_swap_rar or ti.acquired_round == round_num and ti.source == "shop":
             protected.add(ti.instance_id)
-    if len(weapons) <= 1:
+    # Allow 0-weapon endgame pivots at R12+ when the board already holds >=8 items.
+    if len(weapons) <= 1 and not (round_num >= 12 and len(placed) >= 8):
         protected.update(ti.instance_id for ti in weapons)
     paired: set[str] = set()
     for rec in catalog.recipes.values():

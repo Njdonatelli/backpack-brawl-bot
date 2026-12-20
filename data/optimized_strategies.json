@@ -11,7 +11,12 @@
       "gold"
     ],
     "total_evaluations": 19,
-    "elapsed_s": 803.463
+    "elapsed_s": 803.463,
+    "updated_at": "2026-12-20T03:08:10.741556+00:00",
+    "last_promoted": {
+      "hero": "skara",
+      "rank": "gold"
+    }
   },
   "strategies": {
     "ronan": {
@@ -783,6 +788,2109 @@
               "target_bag_cells": 34,
               "bag_priority_until_round": 10,
               "enable_sell_weak": false,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "buzz": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.7083,
+          "r1_r5_win_rate": 0.5083,
+          "avg_round_win_rate": 0.7257,
+          "avg_trophies": 12.04,
+          "avg_star_hits": 24.04,
+          "avg_crafts": 2.71,
+          "avg_stamina_starved_ticks": 49.92
+        },
+        "best_label": "target_bag_cells=28",
+        "best_config": {
+          "name": "buzz_gold_cand_1",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 28,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.75,
+          "r1_r5_win_rate": 0.5167,
+          "avg_round_win_rate": 0.7198,
+          "avg_trophies": 12.25,
+          "avg_star_hits": 23.7,
+          "avg_crafts": 2.54,
+          "avg_stamina_starved_ticks": 44.92
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0417,
+          "r1_r5_win_rate_delta": 0.0084,
+          "trophy_delta": 0.21
+        },
+        "pareto_front": [
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.0,
+              "match_win_rate": 0.75,
+              "r1_r5_win_rate": 0.5167,
+              "avg_round_win_rate": 0.7198,
+              "avg_trophies": 12.25,
+              "avg_star_hits": 23.7,
+              "avg_crafts": 2.54,
+              "avg_stamina_starved_ticks": 44.92
+            },
+            "config": {
+              "name": "buzz_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=46",
+            "metrics": {
+              "perfect_run_rate": 0.0,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.5083,
+              "avg_round_win_rate": 0.7343,
+              "avg_trophies": 12.33,
+              "avg_star_hits": 24.66,
+              "avg_crafts": 2.79,
+              "avg_stamina_starved_ticks": 52.25
+            },
+            "config": {
+              "name": "buzz_gold_cand_3",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 46,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "dorf": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.7917,
+          "r1_r5_win_rate": 0.55,
+          "avg_round_win_rate": 0.7842,
+          "avg_trophies": 13.21,
+          "avg_star_hits": 23.76,
+          "avg_crafts": 2.08,
+          "avg_stamina_starved_ticks": 2.62
+        },
+        "best_label": "target_bag_cells=40",
+        "best_config": {
+          "name": "dorf_gold_cand_2",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 40,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.8333,
+          "r1_r5_win_rate": 0.55,
+          "avg_round_win_rate": 0.7893,
+          "avg_trophies": 13.42,
+          "avg_star_hits": 24.42,
+          "avg_crafts": 2.21,
+          "avg_stamina_starved_ticks": 2.62
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0416,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.21
+        },
+        "pareto_front": [
+          {
+            "label": "target_bag_cells=40",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.8333,
+              "r1_r5_win_rate": 0.55,
+              "avg_round_win_rate": 0.7893,
+              "avg_trophies": 13.42,
+              "avg_star_hits": 24.42,
+              "avg_crafts": 2.21,
+              "avg_stamina_starved_ticks": 2.62
+            },
+            "config": {
+              "name": "dorf_gold_cand_2",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 40,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=46",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.8333,
+              "r1_r5_win_rate": 0.55,
+              "avg_round_win_rate": 0.7893,
+              "avg_trophies": 13.42,
+              "avg_star_hits": 24.61,
+              "avg_crafts": 2.29,
+              "avg_stamina_starved_ticks": 2.62
+            },
+            "config": {
+              "name": "dorf_gold_cand_3",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 46,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.7917,
+              "r1_r5_win_rate": 0.5583,
+              "avg_round_win_rate": 0.794,
+              "avg_trophies": 13.21,
+              "avg_star_hits": 22.91,
+              "avg_crafts": 2.38,
+              "avg_stamina_starved_ticks": 2.62
+            },
+            "config": {
+              "name": "dorf_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "enable_sell_weak=False",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.875,
+              "r1_r5_win_rate": 0.55,
+              "avg_round_win_rate": 0.7869,
+              "avg_trophies": 13.46,
+              "avg_star_hits": 23.94,
+              "avg_crafts": 1.04,
+              "avg_stamina_starved_ticks": 2.62
+            },
+            "config": {
+              "name": "dorf_gold_cand_16",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": false,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "mycella": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0417,
+          "match_win_rate": 0.7917,
+          "r1_r5_win_rate": 0.4917,
+          "avg_round_win_rate": 0.7357,
+          "avg_trophies": 12.92,
+          "avg_star_hits": 26.03,
+          "avg_crafts": 2.58,
+          "avg_stamina_starved_ticks": 41.83
+        },
+        "best_label": "target_bag_cells=28",
+        "best_config": {
+          "name": "mycella_gold_cand_1",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 28,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0417,
+          "match_win_rate": 0.875,
+          "r1_r5_win_rate": 0.4917,
+          "avg_round_win_rate": 0.7446,
+          "avg_trophies": 13.17,
+          "avg_star_hits": 26.12,
+          "avg_crafts": 2.38,
+          "avg_stamina_starved_ticks": 65.04
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0833,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.25
+        },
+        "pareto_front": [
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.875,
+              "r1_r5_win_rate": 0.4917,
+              "avg_round_win_rate": 0.7446,
+              "avg_trophies": 13.17,
+              "avg_star_hits": 26.12,
+              "avg_crafts": 2.38,
+              "avg_stamina_starved_ticks": 65.04
+            },
+            "config": {
+              "name": "mycella_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_stamina_ratio=1.35",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7917,
+              "r1_r5_win_rate": 0.5,
+              "avg_round_win_rate": 0.7398,
+              "avg_trophies": 12.92,
+              "avg_star_hits": 25.92,
+              "avg_crafts": 2.58,
+              "avg_stamina_starved_ticks": 54.62
+            },
+            "config": {
+              "name": "mycella_gold_cand_11",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.35,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "nymphedora": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.125,
+          "match_win_rate": 0.75,
+          "r1_r5_win_rate": 0.4917,
+          "avg_round_win_rate": 0.7238,
+          "avg_trophies": 12.04,
+          "avg_star_hits": 23.6,
+          "avg_crafts": 2.21,
+          "avg_stamina_starved_ticks": 142.42
+        },
+        "best_label": "target_bag_cells=40",
+        "best_config": {
+          "name": "nymphedora_gold_cand_2",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 40,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.125,
+          "match_win_rate": 0.7917,
+          "r1_r5_win_rate": 0.4917,
+          "avg_round_win_rate": 0.7339,
+          "avg_trophies": 12.42,
+          "avg_star_hits": 24.04,
+          "avg_crafts": 2.17,
+          "avg_stamina_starved_ticks": 144.71
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0417,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.38
+        },
+        "pareto_front": [
+          {
+            "label": "target_bag_cells=40",
+            "metrics": {
+              "perfect_run_rate": 0.125,
+              "match_win_rate": 0.7917,
+              "r1_r5_win_rate": 0.4917,
+              "avg_round_win_rate": 0.7339,
+              "avg_trophies": 12.42,
+              "avg_star_hits": 24.04,
+              "avg_crafts": 2.17,
+              "avg_stamina_starved_ticks": 144.71
+            },
+            "config": {
+              "name": "nymphedora_gold_cand_2",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 40,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=46",
+            "metrics": {
+              "perfect_run_rate": 0.125,
+              "match_win_rate": 0.7917,
+              "r1_r5_win_rate": 0.4917,
+              "avg_round_win_rate": 0.7339,
+              "avg_trophies": 12.42,
+              "avg_star_hits": 24.08,
+              "avg_crafts": 2.17,
+              "avg_stamina_starved_ticks": 144.5
+            },
+            "config": {
+              "name": "nymphedora_gold_cand_3",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 46,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.125,
+              "match_win_rate": 0.75,
+              "r1_r5_win_rate": 0.5,
+              "avg_round_win_rate": 0.7341,
+              "avg_trophies": 12.29,
+              "avg_star_hits": 23.65,
+              "avg_crafts": 1.92,
+              "avg_stamina_starved_ticks": 109.04
+            },
+            "config": {
+              "name": "nymphedora_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "pepper": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0,
+          "match_win_rate": 0.5417,
+          "r1_r5_win_rate": 0.5086,
+          "avg_round_win_rate": 0.6213,
+          "avg_trophies": 9.42,
+          "avg_star_hits": 21.36,
+          "avg_crafts": 2.88,
+          "avg_stamina_starved_ticks": 62.29
+        },
+        "best_label": "target_bag_cells=28",
+        "best_config": {
+          "name": "pepper_gold_cand_1",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 28,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0417,
+          "match_win_rate": 0.5833,
+          "r1_r5_win_rate": 0.5086,
+          "avg_round_win_rate": 0.6377,
+          "avg_trophies": 9.88,
+          "avg_star_hits": 21.75,
+          "avg_crafts": 3.08,
+          "avg_stamina_starved_ticks": 81.21
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0417,
+          "match_win_rate_delta": 0.0416,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.46
+        },
+        "pareto_front": [
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.5833,
+              "r1_r5_win_rate": 0.5086,
+              "avg_round_win_rate": 0.6377,
+              "avg_trophies": 9.88,
+              "avg_star_hits": 21.75,
+              "avg_crafts": 3.08,
+              "avg_stamina_starved_ticks": 81.21
+            },
+            "config": {
+              "name": "pepper_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "skara": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.8333,
+          "r1_r5_win_rate": 0.55,
+          "avg_round_win_rate": 0.7389,
+          "avg_trophies": 12.67,
+          "avg_star_hits": 22.74,
+          "avg_crafts": 2.17,
+          "avg_stamina_starved_ticks": 52.08
+        },
+        "best_label": "stamina_overdraft_penalty=20.0",
+        "best_config": {
+          "name": "skara_gold_cand_15",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 20.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 34,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.125,
+          "match_win_rate": 0.8333,
+          "r1_r5_win_rate": 0.55,
+          "avg_round_win_rate": 0.7397,
+          "avg_trophies": 12.67,
+          "avg_star_hits": 22.88,
+          "avg_crafts": 2.17,
+          "avg_stamina_starved_ticks": 41.29
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0417,
+          "match_win_rate_delta": 0.0,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.0
+        },
+        "pareto_front": [
+          {
+            "label": "stamina_overdraft_penalty=20.0",
+            "metrics": {
+              "perfect_run_rate": 0.125,
+              "match_win_rate": 0.8333,
+              "r1_r5_win_rate": 0.55,
+              "avg_round_win_rate": 0.7397,
+              "avg_trophies": 12.67,
+              "avg_star_hits": 22.88,
+              "avg_crafts": 2.17,
+              "avg_stamina_starved_ticks": 41.29
+            },
+            "config": {
+              "name": "skara_gold_cand_15",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 20.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "enable_sell_weak=False",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.8333,
+              "r1_r5_win_rate": 0.5417,
+              "avg_round_win_rate": 0.7287,
+              "avg_trophies": 12.71,
+              "avg_star_hits": 24.56,
+              "avg_crafts": 1.58,
+              "avg_stamina_starved_ticks": 76.0
+            },
+            "config": {
+              "name": "skara_gold_cand_16",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": false,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "tink": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0417,
+          "match_win_rate": 0.7083,
+          "r1_r5_win_rate": 0.4583,
+          "avg_round_win_rate": 0.6807,
+          "avg_trophies": 11.21,
+          "avg_star_hits": 20.67,
+          "avg_crafts": 1.75,
+          "avg_stamina_starved_ticks": 76.5
+        },
+        "best_label": "baseline",
+        "best_config": {
+          "name": "tink_gold_baseline",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 34,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0417,
+          "match_win_rate": 0.7083,
+          "r1_r5_win_rate": 0.4583,
+          "avg_round_win_rate": 0.6807,
+          "avg_trophies": 11.21,
+          "avg_star_hits": 20.67,
+          "avg_crafts": 1.75,
+          "avg_stamina_starved_ticks": 76.5
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.0
+        },
+        "pareto_front": [
+          {
+            "label": "baseline",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.67,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_baseline",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6812,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.77,
+              "avg_crafts": 1.92,
+              "avg_stamina_starved_ticks": 56.42
+            },
+            "config": {
+              "name": "tink_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=40",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.99,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 73.21
+            },
+            "config": {
+              "name": "tink_gold_cand_2",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 40,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=46",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 21.0,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 73.21
+            },
+            "config": {
+              "name": "tink_gold_cand_3",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 46,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "bag_priority_until_round=7",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.66,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_4",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 7,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "bag_priority_until_round=12",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.67,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_5",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 12,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "bag_priority_until_round=14",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.67,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_6",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 14,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_rerolls_per_round=0",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.64,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 79.5
+            },
+            "config": {
+              "name": "tink_gold_cand_7",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 0,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_rerolls_per_round=2",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.67,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_8",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 2,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_rerolls_per_round=3",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.66,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_9",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 3,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_stamina_ratio=1.05",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6828,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.71,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 62.21
+            },
+            "config": {
+              "name": "tink_gold_cand_10",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.05,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_stamina_ratio=1.35",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.69,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 78.92
+            },
+            "config": {
+              "name": "tink_gold_cand_11",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.35,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_stamina_ratio=1.5",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.89,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 82.88
+            },
+            "config": {
+              "name": "tink_gold_cand_12",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.5,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "stamina_overdraft_penalty=4.0",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.74,
+              "avg_crafts": 1.71,
+              "avg_stamina_starved_ticks": 83.79
+            },
+            "config": {
+              "name": "tink_gold_cand_13",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 4.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "stamina_overdraft_penalty=14.0",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6828,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.71,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 62.21
+            },
+            "config": {
+              "name": "tink_gold_cand_14",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 14.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "stamina_overdraft_penalty=20.0",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6828,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.73,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 52.17
+            },
+            "config": {
+              "name": "tink_gold_cand_15",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 20.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "enable_sell_weak=False",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 21.46,
+              "avg_crafts": 1.25,
+              "avg_stamina_starved_ticks": 110.5
+            },
+            "config": {
+              "name": "tink_gold_cand_16",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": false,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "cpsat_every_n_rounds=1",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.67,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_17",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 1,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "cpsat_every_n_rounds=2",
+            "metrics": {
+              "perfect_run_rate": 0.0417,
+              "match_win_rate": 0.7083,
+              "r1_r5_win_rate": 0.4583,
+              "avg_round_win_rate": 0.6807,
+              "avg_trophies": 11.21,
+              "avg_star_hits": 20.67,
+              "avg_crafts": 1.75,
+              "avg_stamina_starved_ticks": 76.5
+            },
+            "config": {
+              "name": "tink_gold_cand_18",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 2,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "zahir": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.625,
+          "r1_r5_win_rate": 0.4732,
+          "avg_round_win_rate": 0.5642,
+          "avg_trophies": 9.42,
+          "avg_star_hits": 19.86,
+          "avg_crafts": 1.12,
+          "avg_stamina_starved_ticks": 8.88
+        },
+        "best_label": "enable_sell_weak=False",
+        "best_config": {
+          "name": "zahir_gold_cand_16",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 34,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": false,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.625,
+          "r1_r5_win_rate": 0.4867,
+          "avg_round_win_rate": 0.5928,
+          "avg_trophies": 9.79,
+          "avg_star_hits": 21.04,
+          "avg_crafts": 0.83,
+          "avg_stamina_starved_ticks": 4.71
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0,
+          "r1_r5_win_rate_delta": 0.0135,
+          "trophy_delta": 0.37
+        },
+        "pareto_front": [
+          {
+            "label": "enable_sell_weak=False",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.625,
+              "r1_r5_win_rate": 0.4867,
+              "avg_round_win_rate": 0.5928,
+              "avg_trophies": 9.79,
+              "avg_star_hits": 21.04,
+              "avg_crafts": 0.83,
+              "avg_stamina_starved_ticks": 4.71
+            },
+            "config": {
+              "name": "zahir_gold_cand_16",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": false,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          }
+        ],
+        "evaluations": 19
+      }
+    },
+    "random": {
+      "gold": {
+        "baseline_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.9167,
+          "r1_r5_win_rate": 0.6583,
+          "avg_round_win_rate": 0.8511,
+          "avg_trophies": 14.04,
+          "avg_star_hits": 24.89,
+          "avg_crafts": 2.96,
+          "avg_stamina_starved_ticks": 47.75
+        },
+        "best_label": "baseline",
+        "best_config": {
+          "name": "random_gold_baseline",
+          "use_cpsat": true,
+          "cpsat_time_limit_s": 0.025,
+          "cpsat_workers": 1,
+          "cpsat_max_items": 12,
+          "cpsat_every_n_rounds": 4,
+          "cpsat_max_solves_per_match": 3,
+          "stamina_overdraft_penalty": 8.0,
+          "use_stamina_guard": true,
+          "max_stamina_ratio": 1.2,
+          "target_bag_cells": 34,
+          "bag_priority_until_round": 10,
+          "enable_sell_weak": true,
+          "max_rerolls_per_round": 1,
+          "reroll_cost": 2,
+          "target_trophies": 15,
+          "max_rounds": 25,
+          "live_placement_failure_rate": 0.0
+        },
+        "best_metrics": {
+          "perfect_run_rate": 0.0833,
+          "match_win_rate": 0.9167,
+          "r1_r5_win_rate": 0.6583,
+          "avg_round_win_rate": 0.8511,
+          "avg_trophies": 14.04,
+          "avg_star_hits": 24.89,
+          "avg_crafts": 2.96,
+          "avg_stamina_starved_ticks": 47.75
+        },
+        "deltas": {
+          "perfect_run_rate_delta": 0.0,
+          "match_win_rate_delta": 0.0,
+          "r1_r5_win_rate_delta": 0.0,
+          "trophy_delta": 0.0
+        },
+        "pareto_front": [
+          {
+            "label": "baseline",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_baseline",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=28",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.853,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.13,
+              "avg_crafts": 2.88,
+              "avg_stamina_starved_ticks": 58.38
+            },
+            "config": {
+              "name": "random_gold_cand_1",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 28,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=40",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8491,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.9,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 42.88
+            },
+            "config": {
+              "name": "random_gold_cand_2",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 40,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "target_bag_cells=46",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8491,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 25.05,
+              "avg_crafts": 3.08,
+              "avg_stamina_starved_ticks": 42.88
+            },
+            "config": {
+              "name": "random_gold_cand_3",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 46,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "bag_priority_until_round=7",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.87,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_4",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 7,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "bag_priority_until_round=12",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_5",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 12,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "bag_priority_until_round=14",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_6",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 14,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_rerolls_per_round=0",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_7",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 0,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_rerolls_per_round=2",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_8",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 2,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_rerolls_per_round=3",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_9",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 3,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "max_stamina_ratio=1.35",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.853,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.67,
+              "avg_crafts": 2.92,
+              "avg_stamina_starved_ticks": 59.21
+            },
+            "config": {
+              "name": "random_gold_cand_11",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.35,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "stamina_overdraft_penalty=14.0",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8532,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.86,
+              "avg_crafts": 2.92,
+              "avg_stamina_starved_ticks": 49.62
+            },
+            "config": {
+              "name": "random_gold_cand_14",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 14.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "stamina_overdraft_penalty=20.0",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8532,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.9,
+              "avg_crafts": 2.92,
+              "avg_stamina_starved_ticks": 45.25
+            },
+            "config": {
+              "name": "random_gold_cand_15",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 4,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 20.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "cpsat_every_n_rounds=1",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_17",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 1,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
+              "max_rerolls_per_round": 1,
+              "reroll_cost": 2,
+              "target_trophies": 15,
+              "max_rounds": 25,
+              "live_placement_failure_rate": 0.0
+            }
+          },
+          {
+            "label": "cpsat_every_n_rounds=2",
+            "metrics": {
+              "perfect_run_rate": 0.0833,
+              "match_win_rate": 0.9167,
+              "r1_r5_win_rate": 0.6583,
+              "avg_round_win_rate": 0.8511,
+              "avg_trophies": 14.04,
+              "avg_star_hits": 24.89,
+              "avg_crafts": 2.96,
+              "avg_stamina_starved_ticks": 47.75
+            },
+            "config": {
+              "name": "random_gold_cand_18",
+              "use_cpsat": true,
+              "cpsat_time_limit_s": 0.025,
+              "cpsat_workers": 1,
+              "cpsat_max_items": 12,
+              "cpsat_every_n_rounds": 2,
+              "cpsat_max_solves_per_match": 3,
+              "stamina_overdraft_penalty": 8.0,
+              "use_stamina_guard": true,
+              "max_stamina_ratio": 1.2,
+              "target_bag_cells": 34,
+              "bag_priority_until_round": 10,
+              "enable_sell_weak": true,
               "max_rerolls_per_round": 1,
               "reroll_cost": 2,
               "target_trophies": 15,

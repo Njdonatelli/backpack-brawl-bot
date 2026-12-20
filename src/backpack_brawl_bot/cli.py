@@ -128,6 +128,20 @@ def _resolve_live_device(device: str | None) -> str:
     return serial
 
 
+def _resolve_live_calibration(config: Path, serial: str) -> Path:
+    """Auto-select a resolution-matched calibration YAML (e.g. native 1752x2800 on Tab S8+)."""
+    if config != DEFAULT_CALIBRATION:
+        return config
+    from backpack_brawl_bot.automation.device_target import get_device_display_size
+
+    disp_size = get_device_display_size(serial)
+    if disp_size:
+        candidate_cfg = DEFAULT_CALIBRATION.parent / f"calibration_{disp_size}.yaml"
+        if candidate_cfg.exists():
+            return candidate_cfg
+    return config
+
+
 @app.command()
 def doctor() -> None:
     """Check Python, dependencies, ADB devices, and available AVDs."""
@@ -260,12 +274,17 @@ def run(
     audit_every_matches: Annotated[int, typer.Option("--audit-every-matches", help="Run periodic code-architecture & stale-data audit every N completed runs/matches (0=disabled).")] = 5,
     collect_rewards: Annotated[bool, typer.Option("--collect-rewards/--no-collect-rewards", help="Sweep red-badged Home pages for free/earned chests, gems, and coins between matches.")] = True,
     daily_revenue: Annotated[bool, typer.Option("--daily-revenue/--legacy-rewards", help="Use the full Daily Revenue Engine (Chests, Quests, Endless Riches, Yule, Store, Wild Garden, Relics, Events).")] = True,
+    battle_stats: Annotated[str, typer.Option("--battle-stats", help="When to open & OCR Fight Statistics: losses (default), match-end-loss (map-farming fast mode), or all.")] = "losses",
     web_port: Annotated[int, typer.Option("--web-port", help="Optional port to serve the live Web SSE thought feed during the run (0=disabled).")] = 0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
     """Run the Backpack Brawl Bot loop (defaults to --dry-run)."""
     catalog = load_full_catalog()
-    calibration = load_calibration(config)
+    resolved_config = config
+    if live:
+        target_serial = _resolve_live_device(device)
+        resolved_config = _resolve_live_calibration(config, target_serial)
+    calibration = load_calibration(resolved_config)
     templates = load_templates(DEFAULT_TEMPLATES)
     ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
     recognizer = BoardRecognizer(
@@ -306,6 +325,7 @@ def run(
                 audit_every_matches=audit_every_matches,
                 collect_rewards=collect_rewards,
                 daily_revenue=daily_revenue,
+                battle_stats_mode=battle_stats,
             )
         else:
             frames: list[np.ndarray] = []
@@ -341,8 +361,9 @@ def collect_rewards_cmd(
     from backpack_brawl_bot.automation.controller import MaaAdbController
     from backpack_brawl_bot.automation.rewards import collect_home_rewards
 
+    device = _resolve_live_device(device)
     catalog = load_full_catalog()
-    calibration = load_calibration(config)
+    calibration = load_calibration(_resolve_live_calibration(config, device))
     templates = load_templates(DEFAULT_TEMPLATES)
     ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
     recognizer = BoardRecognizer(
@@ -351,7 +372,6 @@ def collect_rewards_cmd(
         catalog=catalog,
         ocr_fn=ocr_fn,
     )
-    device = _resolve_live_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise typer.BadParameter(f"Failed to connect to ADB device {device}")
@@ -415,8 +435,9 @@ def earn_cmd(
 
     from backpack_brawl_bot.automation.controller import MaaAdbController
 
+    device = _resolve_live_device(device)
     catalog = load_full_catalog()
-    calibration = load_calibration(config)
+    calibration = load_calibration(_resolve_live_calibration(config, device))
     templates = load_templates(DEFAULT_TEMPLATES)
     ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
     recognizer = BoardRecognizer(
@@ -425,7 +446,6 @@ def earn_cmd(
         catalog=catalog,
         ocr_fn=ocr_fn,
     )
-    device = _resolve_live_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise typer.BadParameter(f"Failed to connect to ADB device {device}")
@@ -479,8 +499,9 @@ def merge_madness_cmd(
         run_merge_madness_until_all_rewards,
     )
 
+    device = _resolve_live_device(device)
     catalog = load_full_catalog()
-    calibration = load_calibration(config)
+    calibration = load_calibration(_resolve_live_calibration(config, device))
     templates = load_templates(DEFAULT_TEMPLATES)
     ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
     recognizer = BoardRecognizer(
@@ -489,7 +510,6 @@ def merge_madness_cmd(
         catalog=catalog,
         ocr_fn=ocr_fn,
     )
-    device = _resolve_live_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise typer.BadParameter(f"Failed to connect to ADB device {device}")
@@ -508,6 +528,69 @@ def merge_madness_cmd(
         f"Merge Madness complete: runs={rep.runs_completed}, moves={rep.total_moves}, "
         f"scores={rep.run_scores}, best={rep.best_run_score}, cum={rep.cumulative_score}/{rep.target_score}, "
         f"rewards_claimed={rep.rewards_claimed_taps}, all_done={rep.all_rewards_collected}, "
+        f"returned_home={rep.returned_home}, elapsed={rep.elapsed_s:.1f}s, reason={rep.stop_reason}, log={log_path}"
+    )
+
+
+@app.command("backpack-blitz")
+def backpack_blitz_cmd(
+    device: Annotated[str | None, typer.Option("--device", help="ADB device serial/address. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")] = None,
+    target_score: Annotated[int, typer.Option("--target-score", help="Event Chest milestone cumulative score (default 1500000).")] = 1_500_000,
+    target_single_score: Annotated[int, typer.Option("--target-single-score", help="Optional single-run high score target (e.g. 300001 for Leaderboard #1; 0=disabled).")] = 0,
+    max_runs: Annotated[int, typer.Option("--max-runs", help="Maximum Backpack Blitz runs before stopping.")] = 45,
+    max_minutes: Annotated[float, typer.Option("--max-minutes", help="Time limit in minutes.")] = 90.0,
+    disjoint_batch: Annotated[int, typer.Option("--disjoint-batch", help="Non-conflicting swaps fired per frame (1..4).")] = 3,
+    swipe_ms: Annotated[int, typer.Option("--swipe-ms", help="Maatouch swipe duration in milliseconds (default 30).")] = 30,
+    previews_dir: Annotated[Path | None, typer.Option("--previews-dir", help="Optional folder for diagnostic & reward screenshots.")] = None,
+    config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
+) -> None:
+    """Play Backpack Blitz with low-latency H.264 vision + Maatouch swipes until the Event Chest or high-score target is earned."""
+    import time
+
+    from maa.define import MaaAdbScreencapMethodEnum
+
+    from backpack_brawl_bot.automation.backpack_blitz_runner import (
+        run_backpack_blitz_until_event_chest,
+    )
+    from backpack_brawl_bot.automation.controller import MaaAdbController
+
+    device = _resolve_live_device(device)
+    catalog = load_full_catalog()
+    calibration = load_calibration(_resolve_live_calibration(config, device))
+    templates = load_templates(DEFAULT_TEMPLATES)
+    ocr_fn = build_default_ocr(DEFAULT_TEMPLATES)
+    recognizer = BoardRecognizer(
+        cal=calibration,
+        templates=templates,
+        catalog=catalog,
+        ocr_fn=ocr_fn,
+    )
+    ctrl = MaaAdbController(
+        address=device,
+        screencap_methods=MaaAdbScreencapMethodEnum.Encode,
+    )
+    if not ctrl.connect():
+        raise typer.BadParameter(f"Failed to connect to ADB device {device}")
+    log_path = Path("runs") / f"backpack_blitz_{int(time.time())}.jsonl"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    rep = run_backpack_blitz_until_event_chest(
+        ctrl,
+        recognizer,
+        device_serial=device,
+        target_score=target_score,
+        target_single_score=target_single_score,
+        max_runs=max_runs,
+        max_total_minutes=max_minutes,
+        disjoint_batch=disjoint_batch,
+        swipe_duration_ms=swipe_ms,
+        save_dir=previews_dir,
+        log_path=log_path,
+    )
+    typer.echo(
+        f"Backpack Blitz complete: runs={rep.runs_completed}, moves={rep.total_moves}, "
+        f"scores={rep.run_scores}, best={rep.best_run_score}, cum={rep.cumulative_score}/{rep.target_score}, "
+        f"rewards_claimed={rep.rewards_claimed_taps}, chest_earned={rep.event_chest_earned}, "
+        f"gems={rep.gem_baseline}->{rep.gem_final}, tickets={rep.tickets_start}->{rep.tickets_end}, "
         f"returned_home={rep.returned_home}, elapsed={rep.elapsed_s:.1f}s, reason={rep.stop_reason}, log={log_path}"
     )
 
@@ -835,6 +918,7 @@ def watch(
     host: Annotated[str, typer.Option("--host", help="Bind host for --web (0.0.0.0 allows phone access on LAN).")] = "0.0.0.0",
     port: Annotated[int, typer.Option("--port", help="Bind TCP port for --web.")] = 8765,
     open_browser: Annotated[bool, typer.Option("--open", help="Open the live web feed in the default browser (with --web).")] = False,
+    device: Annotated[str | None, typer.Option("--device", help="ADB device serial for --web screen preview (defaults to BBB_DEVICE / config/device.yaml).")] = None,
     file: Annotated[Path | None, typer.Option("--file", help="Explicit JSONL file to watch (defaults to newest live_thoughts or run log).")] = None,
     runs_dir: Annotated[Path, typer.Option("--runs-dir", help="Runs directory to auto-discover live feeds.")] = Path("runs"),
     tail: Annotated[int, typer.Option("--tail", help="Initial history lines to display.")] = 30,
@@ -860,6 +944,7 @@ def watch(
             port=port,
             runs_dir=runs_dir,
             explicit_file=file,
+            device_serial=resolve_device_serial(device),
         )
         _, bound_port = server.server_address[:2]
         local_url = f"http://127.0.0.1:{bound_port}/live"

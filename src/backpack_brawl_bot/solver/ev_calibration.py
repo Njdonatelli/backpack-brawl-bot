@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import random
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from backpack_brawl_bot.solver.board_ev import BoardEval, EvWeights, evaluate_bo
 from backpack_brawl_bot.solver.synergy import load_wiki_synergy_index
 
 _DEFAULT_GHOSTS_PATH = Path("data/mined_ghosts.json")
+DEFAULT_EV_WEIGHTS_PATH = Path("data/ev_weights_calibrated.json")
 _HIGH_TROPHY_RANKS: frozenset[str] = frozenset({"diamond", "heroic", "legendary"})
 _LOW_TROPHY_RANKS: frozenset[str] = frozenset({"bronze", "silver"})
 
@@ -534,3 +536,42 @@ def calibrate_ev_weights_from_ghosts(
         mined_runs_count=mined_runs_count,
         notes=tuple(notes),
     )
+
+
+def save_calibrated_ev_weights(
+    reports: dict[str, EvCalibrationReport],
+    output_path: Path = DEFAULT_EV_WEIGHTS_PATH,
+) -> Path:
+    """Atomically merge per-hero ``EvCalibrationReport`` weights into ``output_path``."""
+    existing: dict[str, Any] = {}
+    if output_path.is_file():
+        try:
+            loaded = json.loads(output_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, json.JSONDecodeError):
+            existing = {}
+    by_hero = existing.get("by_hero") if isinstance(existing.get("by_hero"), dict) else {}
+    for hero_key, rep in reports.items():
+        key = hero_key.strip().lower()
+        if not key:
+            continue
+        by_hero[key] = {
+            "weights": asdict(rep.recommended_weights),
+            "late_sample_count": rep.late_sample_count,
+            "early_sample_count": rep.early_sample_count,
+            "ev_separation": rep.ev_separation,
+            "star_lift_ratio": rep.star_lift_ratio,
+            "mechanic_lift_ratio": rep.mechanic_lift_ratio,
+            "calibrated_synergy_bias": rep.calibrated_synergy_bias,
+            "notes": list(rep.notes),
+        }
+    payload = {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "by_hero": dict(sorted(by_hero.items())),
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(output_path)
+    return output_path

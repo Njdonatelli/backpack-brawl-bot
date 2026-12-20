@@ -160,12 +160,20 @@ class DeviceSupervisor:
         ]
 
     def _recover_physical_device(
-        self, ctrl: DeviceController, serial: str, attempts: int, err_step1: str
+        self,
+        ctrl: DeviceController,
+        serial: str,
+        attempts: int,
+        err_step1: str,
+        *,
+        force_app_restart: bool = False,
     ) -> RecoveryResult:
         """Recover a real device: re-run ``adb connect`` for Wi-Fi serials, else give up.
 
         Wi-Fi serials are ip:port or the mDNS ``adb-<id>._adb-tls-connect._tcp`` name.
         A USB device that ADB cannot reach needs a human (cable, unlock, USB-debug prompt).
+        When ``force_app_restart`` is True (e.g. ANR storm #6+), force-stop the wedged app
+        before relaunching so ``start_app`` does not just foreground a frozen activity.
         """
         if not is_network_serial(serial) or not _VALID_SERIAL_RE.fullmatch(serial):
             return RecoveryResult(
@@ -188,6 +196,15 @@ class DeviceSupervisor:
                 attempts_in_window=attempts,
             )
 
+        force_stopped = False
+        if force_app_restart:
+            ok_stop, _err_stop = self._try_stop_app(ctrl)
+            if not ok_stop:
+                pkg = self._app_intent.split("/")[0].strip()
+                stop_rc, _stop_out = self._exec(["adb", "-s", serial, "shell", "am", "force-stop", pkg])
+                ok_stop = stop_rc == 0
+            force_stopped = ok_stop
+
         ok_app, err_app = self._try_start_app(ctrl)
         if not ok_app:
             return RecoveryResult(
@@ -196,10 +213,18 @@ class DeviceSupervisor:
                 detail=f"Reconnected to {serial} but app relaunch failed: {err_app}",
                 attempts_in_window=attempts,
             )
+        if force_app_restart:
+            relaunch_note = (
+                "force-stopped and relaunched Backpack Brawl."
+                if force_stopped
+                else "attempted force-stop (failed) and relaunched Backpack Brawl."
+            )
+        else:
+            relaunch_note = "and relaunched Backpack Brawl."
         return RecoveryResult(
             recovered=True,
             action="network_reconnect",
-            detail=f"Re-ran adb connect {serial}, reconnected, and relaunched Backpack Brawl.",
+            detail=f"Re-ran adb connect {serial}, reconnected, {relaunch_note}",
             attempts_in_window=attempts,
         )
 
@@ -247,6 +272,16 @@ class DeviceSupervisor:
                 else bool(ctrl.connect())
             )
             return ok, ""
+        except (RuntimeError, OSError) as exc:
+            return False, str(exc)
+
+    def _try_stop_app(self, ctrl: DeviceController) -> tuple[bool, str]:
+        stop_fn = getattr(ctrl, "stop_app", None)
+        if not callable(stop_fn):
+            return False, "controller has no stop_app"
+        pkg = self._app_intent.split("/")[0].strip()
+        try:
+            return bool(stop_fn(pkg)), ""
         except (RuntimeError, OSError) as exc:
             return False, str(exc)
 
@@ -435,7 +470,13 @@ class DeviceSupervisor:
         # Physical phones/tablets must never fall through to Step 2: start_emulator.ps1
         # would cold-boot emulator-5554 while the real device stays wedged.
         if not _EMULATOR_SERIAL_RE.fullmatch(serial.strip()):
-            return self._recover_physical_device(ctrl, serial.strip(), attempts, err_step1)
+            return self._recover_physical_device(
+                ctrl,
+                serial.strip(),
+                attempts,
+                err_step1,
+                force_app_restart=force_emulator_restart,
+            )
 
         # Step 2: Cold-restart emulator via scripts/start_emulator.ps1 + reconnect + relaunch.
         emu_rc, emu_out = self._exec(self._build_emulator_restart_cmd(serial))

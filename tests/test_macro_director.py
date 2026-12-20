@@ -694,3 +694,71 @@ def test_adversarial_same_round_dedup_circuit_breaker_and_prompt_injection() -> 
     assert calls == 1
 
 
+def test_oauth_agy_backend_and_quota_circuit_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    cat = _mini_catalog()
+    monkeypatch.setattr("backpack_brawl_bot.solver.macro_director._read_hkcu_env", lambda _k: "")
+    monkeypatch.setenv("BBB_MACRO_DIRECTOR", "1")
+    monkeypatch.setenv("BBB_MACRO_BACKEND", "oauth")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setattr("backpack_brawl_bot.solver.macro_director.shutil.which", lambda _c: "C:/bin/agy.exe")
+
+    director = MacroDirector.from_env(cat)
+    assert director is not None
+    assert director.backend == "oauth"
+    assert director.model == "gemini-4-neon-low"
+
+    # Mock successful agy JSON envelope with structured_output.
+    seen_cmds: list[list[str]] = []
+
+    def _ok_run(cmd: list[str], **_kw: Any) -> Any:
+        seen_cmds.append(list(cmd))
+        payload = {
+            "status": "SUCCESS",
+            "structured_output": {
+                "relic_or_boon_pick": "fortress_ring",
+                "force_sell_board_ids": ["cactus", "twinmaw"],
+                "upgrade_replace_ids": [],
+                "priority_tags": ["armor"],
+            },
+        }
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    d_oauth = MacroDirector(catalog=cat, backend="oauth", model="gemini-4-neon-low", subprocess_run_fn=_ok_run)
+    res = d_oauth.advise_choice(
+        kind="relic",
+        hero="ronan",
+        round_num=5,
+        gold=12,
+        lives=4,
+        board_item_ids=("cactus", "twinmaw"),
+        storage_item_ids=(),
+        candidates=(MacroCandidate(id="fortress_ring", name="Fortress Ring", text="Armor"),),
+    )
+    assert res is not None
+    assert res.relic_or_boon_pick == "fortress_ring"
+    assert res.force_sell_board_ids == ("cactus",)
+    assert "--json-schema" in seen_cmds[0]
+
+    # Fatal quota error trips match circuit breaker so 2nd call makes 0 subprocess calls.
+    calls = 0
+
+    def _quota_run(_cmd: list[str], **_kw: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(returncode=1, stdout="", stderr="RESOURCE_EXHAUSTED: quota reached")
+
+    d_quota = MacroDirector(catalog=cat, backend="oauth", model="gemini-4-neon-low", subprocess_run_fn=_quota_run)
+    cand = (MacroCandidate(id="fortress_ring", name="Fortress Ring", text="Armor"),)
+    assert d_quota.advise_choice(
+        kind="relic", hero="ronan", round_num=5, gold=10, lives=4,
+        board_item_ids=("wooden_sword",), storage_item_ids=(), candidates=cand,
+    ) is None
+    assert d_quota.advise_choice(
+        kind="unique", hero="ronan", round_num=8, gold=10, lives=4,
+        board_item_ids=("wooden_sword",), storage_item_ids=(), candidates=cand,
+    ) is None
+    assert calls == 1
+
+

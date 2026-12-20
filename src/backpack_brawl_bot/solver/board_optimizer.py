@@ -276,15 +276,26 @@ def rank_star_optimal_targets(
                             in_hits += 1
                             in_bonus += max(1.0, bonus)
 
-                # 4. Bag bonus cells (Champion Bag default if bag_bonuses empty)
+                # 4. Bag bonus cells (distinct special-bag value + straddle bonus; Hero Bag default)
                 bag_hits = 0
+                bag_bonus_score = 0.0
+                matched_bag_sigs: dict[tuple[str, ...], float] = {}
                 for cell in abs_cells:
                     if bag_bonuses and (cell.row, cell.col) in bag_bonuses:
-                        b_tags, _b_val = bag_bonuses[(cell.row, cell.col)]
+                        b_tags, b_val = bag_bonuses[(cell.row, cell.col)]
                         if _tags_match(b_tags, item_def.tags):
                             bag_hits += 1
+                            prev_v = matched_bag_sigs.get(b_tags, 0.0)
+                            eff_v = float(b_val) if b_val > 0.0 else 2.0
+                            if eff_v > prev_v:
+                                matched_bag_sigs[b_tags] = eff_v
                     elif cell.row in (2, 3) and cell.col in (4, 5, 6):
                         bag_hits += 1
+                        matched_bag_sigs.setdefault(("__hero_default__",), 2.0)
+                if matched_bag_sigs:
+                    bag_bonus_score = sum(matched_bag_sigs.values())
+                    if len(matched_bag_sigs) >= 2:
+                        bag_bonus_score += 1.5 * (len(matched_bag_sigs) - 1)
 
                 # 5. Bin-packing compactness: hug walls/neighbors and preserve open 2x2 pockets for big gear.
                 wall_contact = 0
@@ -305,7 +316,22 @@ def rank_star_optimal_targets(
                     if len(abs_cells) <= 2 and any(cell in cells_in_2x2 for cell in abs_cells)
                     else 0.0
                 )
-                safe_row_tie = 0.25 if max(cell.row for cell in abs_cells) <= 4 else 0.0
+                # Unlock row-5/row-0 perimeter packing for large non-Hero-Bag weapons/armor
+                # (keeps central Hero Bag open for high-synergy hubs on crowded boards).
+                total_unlocked = sum(sum(row_m) for row_m in unlocked_mask)
+                fill_ratio = len(occ_set) / max(1, total_unlocked)
+                safe_row_tie = (
+                    (0.10 if fill_ratio >= 0.75 else 0.25)
+                    if max(cell.row for cell in abs_cells) <= 4
+                    else 0.0
+                )
+                perimeter_big_bonus = (
+                    1.2
+                    if len(abs_cells) >= 3
+                    and bag_hits == 0
+                    and any(cell.row in (0, rows - 1) for cell in abs_cells)
+                    else 0.0
+                )
                 upright_tie = 0.05 if rot == 0 else 0.0
 
                 total_score = (
@@ -313,10 +339,11 @@ def rank_star_optimal_targets(
                     + out_bonus * 6.0
                     + in_bonus * 5.0
                     + unlocked_stars * 1.1
-                    + bag_hits * 2.0
+                    + bag_bonus_score
                     + wall_contact * 0.45
                     + breaks_2x2_penalty
                     + safe_row_tie
+                    + perimeter_big_bonus
                     + upright_tie
                 )
                 candidates.append(

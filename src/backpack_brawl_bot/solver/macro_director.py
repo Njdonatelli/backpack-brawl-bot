@@ -11,11 +11,15 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from backpack_brawl_bot.models.catalog import Catalog
@@ -24,9 +28,11 @@ from backpack_brawl_bot.models.schemas import ItemDef
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 API_REVISION = "2026-05-20"
 DEFAULT_MACRO_MODEL = "gemini-4-neon"
+DEFAULT_OAUTH_MODEL = "gemini-4-neon-low"
 DEFAULT_THINKING_LEVEL = "medium"
 MAX_CALLS_PER_MATCH = 4
 DEFAULT_TIMEOUT_S = 20.0
+DEFAULT_OAUTH_TIMEOUT_S = 35.0
 MAX_PRIORITY_BONUS = 4.0
 
 _TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
@@ -349,14 +355,98 @@ def _call_interactions_with_retries(
     return None, 0.0, "Gemini request exhausted retries", False
 
 
+def _call_agy_oauth(
+    prompt: str,
+    *,
+    model: str,
+    timeout_s: float,
+    agy_cmd: str = "agy",
+    run_fn: Callable[..., Any] = subprocess.run,
+) -> tuple[dict[str, Any] | None, float, str | None, bool]:
+    """Run one structured JSON macro call via Antigravity OAuth (`agy` CLI).
+
+    Returns `(parsed_dict, latency_s, error_msg, fatal)` matching `_call_interactions_with_retries`.
+    """
+    schema_path: Path | None = None
+    t0 = time.monotonic()
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", prefix="bbb_macro_schema_", delete=False, encoding="utf-8"
+        ) as fh:
+            json.dump(DIRECTIVE_SCHEMA, fh)
+            schema_path = Path(fh.name)
+
+        full_prompt = f"{SYSTEM_INSTRUCTION}\n\n{prompt}"
+        cmd = [
+            agy_cmd,
+            "--model",
+            model,
+            "--output-format",
+            "json",
+            "--json-schema",
+            str(schema_path),
+            "--disable-slash-commands",
+            "--print-timeout",
+            f"{max(5, int(timeout_s))}s",
+            "-p",
+            full_prompt,
+        ]
+        cp = run_fn(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=float(timeout_s) + 10.0,
+            check=False,
+        )
+        lat_s = max(0.0, time.monotonic() - t0)
+        stdout = str(getattr(cp, "stdout", "") or "").strip()
+        stderr = str(getattr(cp, "stderr", "") or "").strip()
+        if int(getattr(cp, "returncode", 1)) != 0:
+            err_txt = _redact((stderr or stdout or f"agy exited {cp.returncode}")[:300])
+            low_err = err_txt.lower()
+            fatal = any(
+                tok in low_err
+                for tok in ("resource_exhausted", "quota", "429", "unauthenticated", "login", "sign in")
+            )
+            return None, lat_s, err_txt, fatal
+        if not stdout:
+            return None, lat_s, "agy returned empty stdout", False
+        envelope = json.loads(stdout)
+        if not isinstance(envelope, dict):
+            return None, lat_s, "agy JSON envelope is not an object", False
+        if isinstance(envelope.get("structured_output"), dict):
+            return envelope["structured_output"], lat_s, None, False
+        resp_txt = str(envelope.get("response") or "").strip()
+        if resp_txt:
+            parsed = json.loads(resp_txt)
+            if isinstance(parsed, dict):
+                return parsed, lat_s, None, False
+        return None, lat_s, "agy JSON envelope missing structured_output", False
+    except FileNotFoundError:
+        return None, 0.0, f"agy CLI not found ({agy_cmd})", True
+    except (subprocess.TimeoutExpired, TimeoutError):
+        return None, max(0.0, time.monotonic() - t0), "agy OAuth call timed out", False
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return None, max(0.0, time.monotonic() - t0), _redact(str(exc)), False
+    finally:
+        if schema_path is not None:
+            try:
+                schema_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 class MacroDirector:
-    """Opt-in Gemini 4 Neon Medium macro strategist with hard match budget and silent fallback."""
+    """Opt-in Gemini 4 Neon macro strategist (Antigravity OAuth or API key) with silent fallback."""
 
     def __init__(
         self,
         catalog: Catalog,
         *,
-        api_key: str,
+        api_key: str = "",
+        backend: Literal["api", "oauth"] = "api",
         model: str = DEFAULT_MACRO_MODEL,
         thinking_level: str = DEFAULT_THINKING_LEVEL,
         max_calls_per_match: int = MAX_CALLS_PER_MATCH,
@@ -364,9 +454,12 @@ class MacroDirector:
         max_429_retries: int = 2,
         urlopen_fn: Callable[..., Any] = urllib.request.urlopen,
         sleep_fn: Callable[[float], None] = time.sleep,
+        agy_cmd: str = "agy",
+        subprocess_run_fn: Callable[..., Any] = subprocess.run,
     ) -> None:
         self._catalog = catalog
         self._api_key = api_key.strip()
+        self.backend: Literal["api", "oauth"] = backend
         self.model = model
         self.thinking_level = thinking_level
         self.max_calls_per_match = max(1, int(max_calls_per_match))
@@ -374,6 +467,8 @@ class MacroDirector:
         self._max_429_retries = max(0, int(max_429_retries))
         self._urlopen = urlopen_fn
         self._sleep = sleep_fn
+        self._agy_cmd = agy_cmd
+        self._subprocess_run = subprocess_run_fn
         self.calls_used: int = 0
         self.audit_used: bool = False
         self._disabled_for_match: bool = False
@@ -381,15 +476,34 @@ class MacroDirector:
 
     @classmethod
     def from_env(cls, catalog: Catalog) -> MacroDirector | None:
-        """Create a MacroDirector only when opt-in BBB_MACRO_DIRECTOR=1 and GEMINI_API_KEY is set."""
+        """Create a MacroDirector when opt-in BBB_MACRO_DIRECTOR=1 is set.
+
+        Supports `BBB_MACRO_BACKEND=oauth` (Antigravity OAuth via `agy` CLI, no API key needed)
+        or `BBB_MACRO_BACKEND=api` (default legacy mode using `GEMINI_API_KEY`).
+        """
         if _read_env_or_hkcu("BBB_MACRO_DIRECTOR").lower() not in _TRUTHY_ENV:
             return None
+        raw_backend = _read_env_or_hkcu("BBB_MACRO_BACKEND").lower()
+        if raw_backend in ("oauth", "agy"):
+            agy_bin = shutil.which("agy")
+            if not agy_bin:
+                return None
+            model = _read_env_or_hkcu("BBB_MACRO_MODEL") or DEFAULT_OAUTH_MODEL
+            thinking = _read_env_or_hkcu("BBB_MACRO_THINKING") or DEFAULT_THINKING_LEVEL
+            return cls(
+                catalog=catalog,
+                backend="oauth",
+                model=model,
+                thinking_level=thinking,
+                timeout_s=DEFAULT_OAUTH_TIMEOUT_S,
+                agy_cmd=agy_bin,
+            )
         key = _read_env_or_hkcu("GEMINI_API_KEY")
         if not key:
             return None
         model = _read_env_or_hkcu("BBB_MACRO_MODEL") or DEFAULT_MACRO_MODEL
         thinking = _read_env_or_hkcu("BBB_MACRO_THINKING") or DEFAULT_THINKING_LEVEL
-        return cls(catalog=catalog, api_key=key, model=model, thinking_level=thinking)
+        return cls(catalog=catalog, api_key=key, backend="api", model=model, thinking_level=thinking)
 
     def reset_match(self) -> None:
         """Reset per-match call budget and circuit breaker at new match start."""
@@ -414,7 +528,21 @@ class MacroDirector:
         return urllib.request.Request(INTERACTIONS_URL, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
 
     def _call_api(self, prompt: str) -> tuple[dict[str, Any], float] | None:
-        if not self._api_key or self._disabled_for_match:
+        if self._disabled_for_match:
+            return None
+        if self.backend == "oauth":
+            parsed, lat_s, err, fatal = _call_agy_oauth(
+                prompt,
+                model=self.model,
+                timeout_s=self.timeout_s,
+                agy_cmd=self._agy_cmd,
+                run_fn=self._subprocess_run,
+            )
+            if fatal:
+                self._disabled_for_match = True
+            self.last_error = err
+            return (parsed, lat_s) if parsed is not None else None
+        if not self._api_key:
             self.last_error = self.last_error or "Missing GEMINI_API_KEY"
             return None
         parsed, lat_s, err, fatal = _call_interactions_with_retries(

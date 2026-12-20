@@ -24,7 +24,12 @@ from typing import Any
 import cv2
 import numpy as np
 
-from backpack_brawl_bot.automation.device_target import resolve_device_serial
+from backpack_brawl_bot.automation.device_target import (
+    ensure_device_online,
+    is_emulator_serial,
+    prepare_physical_device,
+    resolve_device_serial,
+)
 from backpack_brawl_bot.models.catalog_builder import load_full_catalog, slugify_name
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -188,6 +193,10 @@ def scrape_live_catalog(
     items_out: dict[str, dict[str, Any]] = dict(existing_doc.get("items") or {})
 
     device = resolve_device_serial(device)
+    if not ensure_device_online(device):
+        raise RuntimeError(f"ADB device {device} is offline and could not be reconnected")
+    if not is_emulator_serial(device):
+        prepare_physical_device(device)
     ctrl = MaaAdbController(address=device)
     if not ctrl.connect():
         raise RuntimeError(f"Could not connect to ADB device {device}")

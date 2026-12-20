@@ -119,10 +119,10 @@ def compute_runs_fingerprint(
         records.append((p.name, st.st_size, st.st_mtime_ns))
     records.sort(key=lambda r: r[0])
     for name, size, mtime_ns in records:
-        h.update(f"{name}:{size}:{mtime_ns}\n".encode("utf-8"))
+        h.update(f"{name}:{size}:{mtime_ns}\n".encode())
     if strat_path is not None and strat_path.is_file():
         st = strat_path.stat()
-        h.update(f"strat:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
+        h.update(f"strat:{st.st_size}:{st.st_mtime_ns}\n".encode())
     return h.hexdigest()
 
 
@@ -148,6 +148,47 @@ def _run_step(cmd: list[str], cwd: Path, *, timeout_s: int = 1800) -> None:
     subprocess.run(cmd, cwd=cwd, check=True, timeout=timeout_s)
 
 
+def _merge_promoted_strategy(
+    current_path: Path,
+    candidate_path: Path,
+    *,
+    hero: str,
+    rank: str,
+) -> None:
+    """Atomically merge `strategies[hero][rank]` from `candidate_path` into `current_path`."""
+    cand_data = json.loads(candidate_path.read_text(encoding="utf-8"))
+    cand_entry = cand_data["strategies"][hero][rank]
+    existing: dict[str, Any] = {}
+    if current_path.is_file():
+        try:
+            loaded = json.loads(current_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, json.JSONDecodeError):
+            existing = {}
+    strategies = existing.get("strategies")
+    if not isinstance(strategies, dict):
+        strategies = {}
+    hero_map = strategies.get(hero)
+    if not isinstance(hero_map, dict):
+        hero_map = {}
+    hero_map[rank] = cand_entry
+    strategies[hero] = hero_map
+    existing["strategies"] = strategies
+    meta = existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {}
+    cand_meta = cand_data.get("metadata") if isinstance(cand_data.get("metadata"), dict) else {}
+    meta["updated_at"] = cand_meta.get("generated_at") or time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
+    )
+    meta["last_promoted"] = {"hero": hero, "rank": rank}
+    existing["metadata"] = meta
+
+    current_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = current_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, current_path)
+
+
 def _run_gated_sweep(
     repo_root: Path,
     *,
@@ -156,7 +197,7 @@ def _run_gated_sweep(
     n_matches: int,
     workers: int | None = None,
 ) -> dict[str, Any]:
-    """Run offline strategy sweep to a temp file and promote only if win rate does not regress."""
+    """Run offline strategy sweep to a temp file and merge-promote only if win rate does not regress."""
     strat_path = repo_root / "data" / "optimized_strategies.json"
     with tempfile.TemporaryDirectory() as tmp:
         cand_path = Path(tmp) / "candidate_strategies.json"
@@ -179,17 +220,14 @@ def _run_gated_sweep(
             strat_path, cand_path, hero=hero, rank=rank
         )
         if promote:
-            strat_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = strat_path.with_suffix(".json.tmp")
-            tmp_path.write_text(cand_path.read_text(encoding="utf-8"), encoding="utf-8")
-            os.replace(tmp_path, strat_path)
+            _merge_promoted_strategy(strat_path, cand_path, hero=hero, rank=rank)
     return {"promoted": promote, "prev_win_rate": prev_wr, "cand_win_rate": cand_wr}
 
 
 def run_pipeline(
     *,
     repo_root: Path = REPO_ROOT,
-    hero: str = "ronan",
+    hero: str = "auto",
     rank: str = "gold",
     n_matches: int = 24,
     dry_run: bool = False,
@@ -202,6 +240,7 @@ def run_pipeline(
     runs_dir = repo_root / "runs"
     strat_path = repo_root / "data" / "optimized_strategies.json"
     fp_path = runs_dir / "auto_improve" / "last_fingerprint.json"
+    hero_arg = (hero or "auto").strip().lower()
 
     if not dry_run and not force:
         fp = compute_runs_fingerprint(runs_dir, strat_path=strat_path)
@@ -209,14 +248,14 @@ def run_pipeline(
         if (
             prev is not None
             and prev.get("fingerprint") == fp
-            and prev.get("hero") == hero
+            and prev.get("hero") == hero_arg
             and prev.get("rank") == rank
         ):
             return {
                 "skipped": True,
                 "reason": "no_new_substantial_runs",
                 "fingerprint": fp,
-                "hero": hero,
+                "hero": hero_arg,
                 "rank": rank,
             }
 
@@ -230,26 +269,29 @@ def run_pipeline(
         cwd=repo_root,
     )
 
-    # 2. Refresh data/live_calibration_feedback.json (round-normalized v0.9.19+ only).
-    _run_step(
-        [
-            py,
-            "-m",
-            "backpack_brawl_bot.cli",
-            "calibrate-sim",
-            "--hero",
-            hero,
-            "--rank",
-            rank,
-            "--matches",
-            "12",
-            "--runs-dir",
-            str(runs_dir),
-            "--min-bot-version",
-            "0.9.19",
-        ],
-        cwd=repo_root,
+    # 2. Refresh data/live_calibration_feedback.json across all active heroes (round-normalized v0.9.19+).
+    from backpack_brawl_bot.sim.telemetry import (
+        calibrate_all_heroes_from_live_runs,
+        discover_heroes_from_runs,
     )
+
+    if hero_arg in ("auto", "all"):
+        target_heroes = discover_heroes_from_runs(runs_dir, min_bot_version="0.9.19") or ["ronan"]
+    else:
+        target_heroes = [hero_arg]
+
+    fb_all = calibrate_all_heroes_from_live_runs(
+        runs_dir=runs_dir,
+        output_path=repo_root / "data" / "live_calibration_feedback.json",
+        heroes=target_heroes if hero_arg not in ("auto", "all") else None,
+        min_bot_version="0.9.19",
+    )
+    digest["live_calibration"] = {
+        "heroes": sorted((fb_all.get("by_hero") or {}).keys()),
+        "runs_analyzed": fb_all.get("runs_analyzed", 0),
+        "battles_observed": fb_all.get("battles_observed", 0),
+        "item_deltas": len(fb_all.get("item_score_deltas") or {}),
+    }
 
     # 2b. Periodic architecture & data-integrity audit (Carbon Medium review / Neon High fixes).
     from backpack_brawl_bot.automation.architecture_audit import (
@@ -271,11 +313,53 @@ def run_pipeline(
         "md_path": str(audit_md),
     }
 
-    # 3. Regression-gated offline strategy sweep.
-    if not skip_sweep:
-        digest["strategy_gate"] = _run_gated_sweep(
-            repo_root, hero=hero, rank=rank, n_matches=n_matches, workers=workers
+    # 2c. Empirical per-hero Board-EV weight calibration (ev_calibration.py -> data/ev_weights_calibrated.json).
+    from backpack_brawl_bot.models import load_full_catalog
+    from backpack_brawl_bot.solver.ev_calibration import (
+        DEFAULT_EV_WEIGHTS_PATH,
+        calibrate_ev_weights_from_ghosts,
+        save_calibrated_ev_weights,
+    )
+
+    catalog = load_full_catalog()
+    ev_reports = {
+        h: calibrate_ev_weights_from_ghosts(
+            catalog,
+            ghosts_path=repo_root / "data" / "mined_ghosts.json",
+            hero=h,
+            runs_dir=runs_dir,
         )
+        for h in target_heroes
+    }
+    ev_out = repo_root / DEFAULT_EV_WEIGHTS_PATH
+    save_calibrated_ev_weights(ev_reports, ev_out)
+    digest["ev_calibration"] = {
+        "path": str(ev_out),
+        "heroes": {
+            h: {
+                "late_samples": rep.late_sample_count,
+                "early_samples": rep.early_sample_count,
+                "ev_separation": round(rep.ev_separation, 3),
+                "star_weight": rep.recommended_weights.star_weight,
+                "mechanic_weight": rep.recommended_weights.mechanic_weight,
+            }
+            for h, rep in ev_reports.items()
+        },
+    }
+
+    # 3. Regression-gated offline strategy sweep per hero (merge-promoting into optimized_strategies.json).
+    if not skip_sweep:
+        if len(target_heroes) == 1:
+            digest["strategy_gate"] = _run_gated_sweep(
+                repo_root, hero=target_heroes[0], rank=rank, n_matches=n_matches, workers=workers
+            )
+        else:
+            digest["strategy_gate"] = {
+                h: _run_gated_sweep(
+                    repo_root, hero=h, rank=rank, n_matches=n_matches, workers=workers
+                )
+                for h in target_heroes
+            }
 
     # ponytail: flat JSON artifact instead of a DB — upgrade path: SQLite if >1k runs need querying.
     digest_path = runs_dir / "latest_digest.json"
@@ -283,7 +367,7 @@ def run_pipeline(
     _save_last_fingerprint(
         fp_path,
         fingerprint=compute_runs_fingerprint(runs_dir, strat_path=strat_path),
-        hero=hero,
+        hero=hero_arg,
         rank=rank,
     )
     return digest
@@ -291,7 +375,7 @@ def run_pipeline(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Closed-loop post-run calibration and trend digest.")
-    parser.add_argument("--hero", default="ronan")
+    parser.add_argument("--hero", default="auto", help="Hero key, or 'auto'/'all' for all heroes with live runs.")
     parser.add_argument("--rank", default="gold")
     parser.add_argument("--n-matches", type=int, default=24)
     parser.add_argument("--dry-run", action="store_true", help="Compute trend digest without writing data/.")
