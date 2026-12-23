@@ -19,11 +19,18 @@ from backpack_brawl_bot.automation.rewards import (
     _is_on_home_screen,
     _mean_frame_diff,
 )
+from backpack_brawl_bot.automation.scrcpy_stream import (
+    ScrcpyFrameStream,
+    _env_scrcpy_enabled,
+)
 from backpack_brawl_bot.solver.merge_madness_solver import (
     Direction,
     MergeMadnessBoardReader,
+    Sota2048Engine,
     apply_move,
     choose_best_swipe,
+    evaluate_board,
+    resolve_mm_board_roi,
 )
 from backpack_brawl_bot.vision.ocr import OcrBox
 from backpack_brawl_bot.vision.recognizer import BoardRecognizer
@@ -31,17 +38,103 @@ from backpack_brawl_bot.vision.recognizer import BoardRecognizer
 _SWIPE_VECS: dict[Direction, tuple[float, float, float, float]] = {
     "up": (0.50, 0.62, 0.50, 0.36),
     "down": (0.50, 0.36, 0.50, 0.62),
-    "left": (0.74, 0.50, 0.26, 0.50),
-    "right": (0.26, 0.50, 0.74, 0.50),
+    "left": (0.72, 0.50, 0.28, 0.50),
+    "right": (0.28, 0.50, 0.72, 0.50),
 }
 _ALL_DIRS: tuple[Direction, ...] = ("up", "left", "right", "down")
 _INT_RE = re.compile(r"^\d[\d,]*$")
 _CURRENCY_RE = re.compile(r"[$€£¥]|\busd\b|\bgems?\b", re.IGNORECASE)
 
 
+def _board_diff(
+    prev: np.ndarray,
+    cur: np.ndarray,
+    roi: tuple[float, float, float, float],
+) -> float:
+    """Mean pixel difference strictly inside the 4x4 board ROI (avoids 75%-static tablet background)."""
+    fh, fw = int(prev.shape[0]), int(prev.shape[1])
+    if cur.shape[:2] != prev.shape[:2]:
+        return _mean_frame_diff(prev, cur)
+    x0, y0, x1, y1 = roi
+    bx0, by0 = max(0, int(fw * x0)), max(0, int(fh * y0))
+    bx1, by1 = min(fw, int(fw * x1)), min(fh, int(fh * y1))
+    if bx1 <= bx0 or by1 <= by0:
+        return _mean_frame_diff(prev, cur)
+    return _mean_frame_diff(prev[by0:by1, bx0:bx1], cur[by0:by1, bx0:bx1])
+
+
+def _is_wide_tablet(fw: int, fh: int) -> bool:
+    return (float(fw) / max(1.0, float(fh))) >= 0.54
+
+
+def _back_arrow_xy(fw: int, fh: int) -> tuple[int, int]:
+    if _is_wide_tablet(fw, fh):
+        return int(fw * 0.066), int(fh * 0.934)
+    return int(fw * 0.082), int(fh * 0.935)
+
+
+def _parse_top_bar_gems(boxes: list[OcrBox], fh: int, fw: int) -> int | None:
+    """Parse Gem balance from the top HUD bar (Event page or Home screen)."""
+    cands: list[tuple[float, int]] = []
+    for b in boxes:
+        xf = b.cx / max(1, fw)
+        yf = b.cy / max(1, fh)
+        tok = b.text.strip().replace(",", "")
+        if yf <= 0.065 and 0.58 <= xf <= 0.78 and _INT_RE.match(tok):
+            val = int(tok)
+            if val <= 100_000:
+                cands.append((abs(xf - 0.696), val))
+    if not cands:
+        return None
+    cands.sort(key=lambda item: item[0])
+    return cands[0][1]
+
+
+def _detect_mm_theme(boxes: list[OcrBox], fh: int, fw: int) -> str | None:
+    """Detect the Merge Madness theme subtitle (e.g. 'Ratapocalypse!' -> 'ratapocalypse')."""
+    mm_box = next(
+        (b for b in boxes if "merge madness" in b.text.lower() and 0.15 <= (b.cy / max(1, fh)) <= 0.30),
+        None,
+    )
+    if mm_box is None:
+        return None
+    for b in boxes:
+        dy = (b.cy - mm_box.cy) / max(1, fh)
+        if 0.012 <= dy <= 0.06 and (b.cx / max(1, fw)) <= 0.55:
+            slug = re.sub(r"[^a-z0-9]+", "_", b.text.strip().lower()).strip("_")
+            if slug and slug not in ("rewards", "leaderboard") and not _INT_RE.match(slug):
+                return slug
+    return None
+
+
+def _templates_dir_for_theme(theme: str | None) -> Path:
+    if theme:
+        slug = re.sub(r"[^a-z0-9]+", "_", theme.strip().lower()).strip("_")
+        if slug:
+            return Path("data/mm_tier_templates") / slug
+    return Path("data/mm_tier_templates")
+
+
+def _handle_choose_progress(
+    ctrl: DeviceController,
+    boxes: list[OcrBox],
+) -> str | None:
+    """KI-01 guard: ONLY tap 'Get from cloud' on Choose Progress; NEVER 'Upload to cloud'."""
+    joined = " ".join(b.text.lower() for b in boxes)
+    if "get from cloud" in joined or "upload to cloud" in joined or (
+        "choose progress" in joined and "cloud" in joined
+    ):
+        for b in boxes:
+            if "get from cloud" in b.text.lower():
+                ctrl.click(int(b.cx), int(b.cy))
+                return "get_from_cloud"
+        return "cloud_sync_needs_human"
+    return None
+
+
 @dataclass
 class MergeMadnessReport:
-    """Summary of an autonomous Merge Madness reward-completion session."""
+    """Summary of an autonomous Merge Madness reward/leaderboard session."""
 
     runs_completed: int = 0
     total_moves: int = 0
@@ -49,6 +142,11 @@ class MergeMadnessReport:
     best_run_score: int = 0
     cumulative_score: int = 0
     target_score: int = 135_000
+    leaderboard_top_score: int = 0
+    leaderboard_rank: int | None = None
+    gems_start: int | None = None
+    gems_end: int | None = None
+    solver_engine: str = "expectimax"
     rewards_claimed_taps: int = 0
     all_rewards_collected: bool = False
     returned_home: bool = False
@@ -63,6 +161,11 @@ class MergeMadnessReport:
             "best_run_score": self.best_run_score,
             "cumulative_score": self.cumulative_score,
             "target_score": self.target_score,
+            "leaderboard_top_score": self.leaderboard_top_score,
+            "leaderboard_rank": self.leaderboard_rank,
+            "gems_start": self.gems_start,
+            "gems_end": self.gems_end,
+            "solver_engine": self.solver_engine,
             "rewards_claimed_taps": self.rewards_claimed_taps,
             "all_rewards_collected": self.all_rewards_collected,
             "returned_home": self.returned_home,
@@ -163,7 +266,8 @@ def _dismiss_end_overlays(
             continue
         # 2. Merge Madness 'Well played!' Game Over screen: tap Back arrow at bottom-left (NEVER 'Continue 40'!).
         if "well played" in joined or "retry" in joined:
-            ctrl.click(int(fw * 0.082), int(fh * 0.935))
+            bx, by = _back_arrow_xy(fw, fh)
+            ctrl.click(bx, by)
             time.sleep(delay_s + 0.35)
             cur = ctrl.screencap()
             continue
@@ -185,10 +289,70 @@ def _dismiss_end_overlays(
             ctrl.click(int(cont.cx), int(cont.cy))
         else:
             # Safe non-destructive fallback: bottom-left Back arrow (NEVER tap (0.50, 0.84) Continue 40 Gems!).
-            ctrl.click(int(fw * 0.082), int(fh * 0.935))
+            bx, by = _back_arrow_xy(fw, fh)
+            ctrl.click(bx, by)
         time.sleep(delay_s)
         cur = ctrl.screencap()
     return cur
+
+
+def _read_leaderboard_status(
+    ctrl: DeviceController,
+    detect_boxes: Any,
+    frame: np.ndarray,
+    *,
+    player_name: str = "kergimity",
+    save_dir: Path | None = None,
+) -> tuple[np.ndarray, int, int | None, int | None]:
+    """Open Leaderboard tab, parse #1 best score and our own rank/score."""
+    cur = frame
+    fh, fw = int(cur.shape[0]), int(cur.shape[1])
+    boxes = detect_boxes(cur)
+    lb_tab = next(
+        (b for b in boxes if b.text.strip().lower() == "leaderboard" and (b.cy / max(1, fh)) >= 0.80),
+        None,
+    )
+    if lb_tab is not None:
+        ctrl.click(int(lb_tab.cx), int(lb_tab.cy))
+        time.sleep(0.8)
+        cur = ctrl.screencap()
+        boxes = detect_boxes(cur)
+    if save_dir is not None:
+        _save_jpg(cur, save_dir / "mm_leaderboard.jpg")
+
+    fh, fw = int(cur.shape[0]), int(cur.shape[1])
+    # Right-side score column on Leaderboard rows (x >= 0.72, y in [0.33, 0.84]).
+    row_scores: list[tuple[float, int]] = []
+    for b in boxes:
+        xf = b.cx / max(1, fw)
+        yf = b.cy / max(1, fh)
+        tok = b.text.strip().replace(",", "")
+        if xf >= 0.72 and 0.33 <= yf <= 0.84 and _INT_RE.match(tok):
+            val = int(tok)
+            if 100 <= val <= 5_000_000:
+                row_scores.append((yf, val))
+    row_scores.sort(key=lambda item: item[0])
+    top1_score = row_scores[0][1] if row_scores else 0
+
+    my_rank: int | None = None
+    my_score: int | None = None
+    my_box = next((b for b in boxes if player_name.lower() in b.text.lower()), None)
+    if my_box is not None:
+        my_y = my_box.cy / max(1, fh)
+        # Same row rank (left column x <= 0.16) and score (right column x >= 0.72).
+        for b in boxes:
+            if abs((b.cy / max(1, fh)) - my_y) <= 0.032:
+                tok = b.text.strip().replace(",", "")
+                xf = b.cx / max(1, fw)
+                if xf <= 0.26 and _INT_RE.match(tok):
+                    r_val = int(tok)
+                    if 1 <= r_val <= 10000:
+                        my_rank = r_val
+                elif xf >= 0.72 and _INT_RE.match(tok):
+                    s_val = int(tok)
+                    if 1 <= s_val <= 5_000_000:
+                        my_score = s_val
+    return cur, top1_score, my_rank, my_score
 
 
 def _claim_all_mm_rewards(
@@ -260,10 +424,11 @@ def _claim_all_mm_rewards(
             else:
                 break
 
-        # Also tap any glowing/claimable reward icon box on the right column (x~0.74, y in [0.32, 0.80]).
+        # Also tap any glowing/claimable reward icon box on the right column (x~0.684 tablet / 0.745 phone).
         # Unlocked unclaimed reward tiles glow bright yellow/green along their border (`HSV V >= 210` & `S >= 120`).
+        rew_cx = 0.684 if _is_wide_tablet(fw, fh) else 0.745
         for row_y in (0.38, 0.48, 0.58, 0.68, 0.77):
-            rx0, rx1 = int(fw * 0.65), int(fw * 0.84)
+            rx0, rx1 = int(fw * (rew_cx - 0.09)), int(fw * (rew_cx + 0.09))
             ry0, ry1 = int(fh * (row_y - 0.04)), int(fh * (row_y + 0.04))
             patch = cur[ry0:ry1, rx0:rx1]
             if patch.size == 0:
@@ -274,7 +439,7 @@ def _claim_all_mm_rewards(
             glow = float(((ring_v >= 200) & (ring_s >= 110)).mean())
             if glow >= 0.25:
                 prev = cur
-                ctrl.click(int(fw * 0.745), int(fh * row_y))
+                ctrl.click(int(fw * rew_cx), int(fh * row_y))
                 time.sleep(0.55)
                 cur = ctrl.screencap()
                 cur = _dismiss_end_overlays(ctrl, detect_boxes, cur)
@@ -312,32 +477,79 @@ def _claim_all_mm_rewards(
     return cur, claim_taps, cum_score, all_done
 
 
+def _fast_swipe(
+    ctrl: DeviceController,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    *,
+    duration_ms: int = 42,
+) -> bool:
+    """Use atomic zero-hold `ctrl.flick()` when supported, else fall back to `ctrl.drag()`."""
+    flick_fn = getattr(ctrl, "flick", None)
+    if callable(flick_fn):
+        return bool(flick_fn(x1, y1, x2, y2, duration_ms=duration_ms))
+    return bool(ctrl.drag(x1, y1, x2, y2, duration_ms=duration_ms))
+
+
 def play_single_merge_madness_run(
     ctrl: DeviceController,
     detect_boxes: Any,
     frame: np.ndarray,
     *,
-    max_moves: int = 4000,
+    max_moves: int = 80_000,
     run_idx: int = 1,
     save_dir: Path | None = None,
     log_path: Path | None = None,
     reader: MergeMadnessBoardReader | None = None,
+    solver: Sota2048Engine | None = None,
+    templates_dir: Path | None = None,
+    stream: ScrcpyFrameStream | None = None,
 ) -> tuple[np.ndarray, int, int]:
-    """Play one complete Merge Madness 2048 game to Game Over using Grandmaster bitboard Expectimax.
+    """Play one complete Merge Madness 2048 game to Game Over using SOTA 2048EndgameTablebase or Expectimax.
 
     Returns `(post_run_frame, final_score, moves_played)`.
     """
     cur = frame
+    if stream is not None and stream.is_alive:
+        _, s_frame = stream.latest()
+        if s_frame is not None and s_frame.size > 0:
+            cur = s_frame
     fh, fw = int(cur.shape[0]), int(cur.shape[1])
-    # Verified emulator 1080x2400 board ROI from live_rev_events_exit.png & mm_undimmed_end.png.
     if reader is None:
         reader = MergeMadnessBoardReader(
-            board_roi=(0.068, 0.305, 0.932, 0.692),
-            templates_dir=Path("data/mm_tier_templates"),
+            board_roi=resolve_mm_board_roi(fw, fh),
+            templates_dir=templates_dir or Path("data/mm_tier_templates"),
         )
+    if solver is not None:
+        solver.reset()
 
-    # Initialize board cleanly: if starting from existing Moves: 1 / Score: 8 board, seed exact Tier 1 & Tier 2
-    # by hue (Blue flower = Tier 1, Purple dahlia = Tier 2); on a fresh game both starting tiles are Tier 1.
+    def _grab_fresh(prev_frame: np.ndarray, after_seq: int) -> tuple[np.ndarray, float]:
+        if stream is not None and stream.is_alive:
+            s_cur, s_diff = stream.wait_for_settled_change(
+                prev_frame,
+                reader._roi,
+                after_seq=after_seq,
+                min_diff=0.7,
+                settle_diff=0.35,
+                min_wait_s=0.11,
+                max_wait_s=0.40,
+            )
+            if s_cur is not None and s_cur.size > 0:
+                return s_cur, s_diff
+        time.sleep(0.18)
+        f_cap = ctrl.screencap()
+        return f_cap, _board_diff(prev_frame, f_cap, reader._roi)
+
+    def _cap_now() -> np.ndarray:
+        if stream is not None and stream.is_alive:
+            _, s_f = stream.latest()
+            if s_f is not None and s_f.size > 0:
+                return s_f
+        return ctrl.screencap()
+
+    # Initialize board cleanly: on a fresh 2-tile start without templates, register both identical tiles as Tier 1.
     patches0 = reader._cell_patches(cur)
     nonempty0: list[tuple[int, int, np.ndarray]] = []
     for r in range(4):
@@ -355,39 +567,70 @@ def play_single_merge_madness_run(
                 board[r][c] = 1
                 reader.register_tier_patch(1, p)
         else:
-            # 1-move-in board (e.g. Tier 1 Blue Flower + Tier 2 Purple Dahlia): Tier 1 has higher B-R ratio.
-            b_minus_r_0 = float(nonempty0[0][2][:, :, 0].mean() - nonempty0[0][2][:, :, 2].mean())
-            b_minus_r_1 = float(nonempty0[1][2][:, :, 0].mean() - nonempty0[1][2][:, :, 2].mean())
-            t0, t1 = (1, 2) if b_minus_r_0 >= b_minus_r_1 else (2, 1)
+            # Rare fresh 1+2 start without templates: assign 1 and 2 consistently by brightness.
+            m0 = float(nonempty0[0][2].mean())
+            m1 = float(nonempty0[1][2].mean())
+            t0, t1 = (1, 2) if m0 >= m1 else (2, 1)
             board[nonempty0[0][0]][nonempty0[0][1]] = t0
             board[nonempty0[1][0]][nonempty0[1][1]] = t1
             reader.register_tier_patch(t0, nonempty0[0][2])
             reader.register_tier_patch(t1, nonempty0[1][2])
     else:
-        board = reader.read_board(cur)
+        board = reader.read_board(cur, allow_mint_unknown=(len(reader._tier_sigs) < 2))
 
     moves = 0
     best_seen_score = 0
     unchanged_streak = 0
-    dir_retry_idx = 0
+    blocked_dirs: set[Direction] = set()
+    last_src = "expectimax"
+
+    def _pick_dir(b: list[list[int]], exclude: set[Direction] | None = None) -> Direction | None:
+        nonlocal last_src
+        ex = exclude or set()
+        if solver is not None:
+            d, src = solver.choose_move(b)
+            if d is not None and d not in ex:
+                last_src = src
+                return d
+        if not ex:
+            last_src = "expectimax"
+            return choose_best_swipe(b)
+        # Pick highest-evaluated remaining legal direction (never blindly cycle into corner-breaking moves).
+        scored: list[tuple[float, Direction]] = []
+        for cand in _ALL_DIRS:
+            if cand in ex:
+                continue
+            nb, _, legal = apply_move(b, cand)
+            if legal:
+                scored.append((evaluate_board(nb), cand))
+        if not scored:
+            return None
+        scored.sort(key=lambda item: item[0], reverse=True)
+        last_src = "eval_fallback"
+        return scored[0][1]
 
     for _ in range(max_moves):
-        direction = choose_best_swipe(board)
+        direction = _pick_dir(board, exclude=blocked_dirs)
+        if direction is None and blocked_dirs:
+            # All believed-legal directions failed to move -> resync board visually and clear blocks.
+            blocked_dirs.clear()
+            board = reader.read_board(cur, allow_mint_unknown=False)
+            direction = _pick_dir(board)
         if direction is None:
             # Verify via visual resync + trying all 4 directions before declaring game over.
-            board = reader.read_board(cur)
-            direction = choose_best_swipe(board)
+            board = reader.read_board(cur, allow_mint_unknown=False)
+            direction = _pick_dir(board)
             if direction is None:
                 # Try one sweep across all 4 directions in case a visual misread hid a legal merge.
                 any_moved = False
                 for fd in _ALL_DIRS:
                     x1f, y1f, x2f, y2f = _SWIPE_VECS[fd]
                     prev = cur
-                    ctrl.drag(int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=110)
-                    time.sleep(0.24)
-                    cur = ctrl.screencap()
-                    if _mean_frame_diff(prev, cur) >= 2.0:
-                        board = reader.read_board(cur)
+                    seq0 = stream.frame_seq if (stream is not None and stream.is_alive) else 0
+                    _fast_swipe(ctrl, int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=45)
+                    cur, sw_diff = _grab_fresh(prev, seq0)
+                    if sw_diff >= 1.2:
+                        board = reader.read_board(cur, allow_mint_unknown=False)
                         moves += 1
                         any_moved = True
                         break
@@ -395,37 +638,54 @@ def play_single_merge_madness_run(
                     break
                 continue
 
-        if unchanged_streak > 0:
-            # If the preferred swipe didn't change pixels, cycle through legal directions.
-            legal_dirs = [d for d in _ALL_DIRS if apply_move(board, d)[2]]
-            if legal_dirs:
-                direction = legal_dirs[dir_retry_idx % len(legal_dirs)]
-                dir_retry_idx += 1
-
         x1f, y1f, x2f, y2f = _SWIPE_VECS[direction]
         prev = cur
-        ctrl.drag(int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=105)
-        time.sleep(0.24)
-        cur = ctrl.screencap()
+        seq0 = stream.frame_seq if (stream is not None and stream.is_alive) else 0
+        _fast_swipe(ctrl, int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=56)
+        cur, diff = _grab_fresh(prev, seq0)
 
-        diff = _mean_frame_diff(prev, cur)
-        if diff < 1.2:
+        if diff < 0.7:
+            # Brief settle retry in case swipe animation just started.
+            time.sleep(0.14)
+            cur = _cap_now()
+            diff = _board_diff(prev, cur, reader._roi)
+        if diff < 0.7:
             unchanged_streak += 1
-            if unchanged_streak >= 3:
+            blocked_dirs.add(direction)
+            if unchanged_streak >= 2:
                 boxes = detect_boxes(cur)
                 if not _is_on_mm_board(boxes):
                     break
                 sc_now = _parse_board_score(boxes, fh, fw)
                 if sc_now is not None:
                     best_seen_score = max(best_seen_score, sc_now)
-                board = reader.read_board(cur)
-                if unchanged_streak >= 7:
+                board = reader.read_board(cur, allow_mint_unknown=False)
+                if unchanged_streak >= 6:
                     break
             continue
 
         unchanged_streak = 0
-        dir_retry_idx = 0
-        board, _ = reader.update_after_swipe(board, direction, cur)
+        blocked_dirs.clear()
+        prev_board = board
+        prev_known_max = max(reader._tier_sigs.keys(), default=0)
+        board, _ = reader.update_after_swipe(prev_board, direction, cur)
+        if not reader.last_was_exact:
+            # Wait briefly for swipe/merge animation to finish and re-verify once before trusting fallback read.
+            time.sleep(0.14)
+            cur = _cap_now()
+            board, _ = reader.update_after_swipe(prev_board, direction, cur)
+        new_known_max = max(reader._tier_sigs.keys(), default=0)
+        if new_known_max > prev_known_max and new_known_max >= 10:
+            # New high-tier discovery triggers ~0.6s cyan starburst particles over the tile; wait once
+            # for particles to clear and replace the template with a clean sparkle-free crop.
+            time.sleep(0.75)
+            cur = _cap_now()
+            clean_patches = reader._cell_patches(cur)
+            for rr in range(4):
+                for cc in range(4):
+                    if board[rr][cc] == new_known_max:
+                        reader.register_tier_patch(new_known_max, clean_patches[rr][cc], replace=True)
+                        break
         moves += 1
 
         # Periodically check live score & save progress snapshot every 40 moves.
@@ -447,6 +707,8 @@ def play_single_merge_madness_run(
                                 "moves": moves,
                                 "score": best_seen_score,
                                 "max_tier": mx,
+                                "solver": last_src,
+                                "exact": reader.last_was_exact,
                                 "known_tiers": sorted(reader._tier_sigs.keys()),
                             }
                         )
@@ -488,8 +750,13 @@ def run_merge_madness_until_all_rewards(
     log_path: Path | None = None,
     notify_sms: str | None = None,
     send_notifications: bool = True,
+    leaderboard_mode: bool = False,
+    min_best_score: int = 0,
+    theme: str | None = None,
+    time_ratio: float = 0.5,
+    use_sota_engine: bool = True,
 ) -> MergeMadnessReport:
-    """Navigate to Merge Madness, play Grandmaster 2048 runs until all rewards are collected, and return to Home."""
+    """Navigate to Merge Madness, play SOTA 2048 runs for rewards or Leaderboard #1, and return safely."""
     t0 = time.monotonic()
     deadline = t0 + max_total_minutes * 60.0
     report = MergeMadnessReport(target_score=target_score)
@@ -498,14 +765,89 @@ def run_merge_madness_until_all_rewards(
         report.stop_reason = "no_ocr"
         return report
 
+    solver: Sota2048Engine | None = None
+    if use_sota_engine:
+        solver = Sota2048Engine(time_ratio=time_ratio)
+        if solver.is_available:
+            report.solver_engine = solver.engine_name
+        else:
+            solver.close()
+            solver = None
+
+    stream: ScrcpyFrameStream | None = None
+    adb_p = getattr(ctrl, "_resolved_adb_path", None)
+    adb_addr = getattr(ctrl, "_resolved_address", None)
+    if _env_scrcpy_enabled() and adb_p and adb_addr:
+        cand_stream = ScrcpyFrameStream(adb_path=adb_p, serial=str(adb_addr))
+        if cand_stream.start():
+            stream = cand_stream
+        else:
+            cand_stream.close()
+
+    try:
+        return _run_merge_madness_body(
+            ctrl=ctrl,
+            recognizer=recognizer,
+            detect_boxes=detect_boxes,
+            report=report,
+            t0=t0,
+            deadline=deadline,
+            target_score=target_score,
+            max_runs=max_runs,
+            save_dir=save_dir,
+            log_path=log_path,
+            notify_sms=notify_sms,
+            send_notifications=send_notifications,
+            leaderboard_mode=leaderboard_mode,
+            min_best_score=min_best_score,
+            theme=theme,
+            solver=solver,
+            stream=stream,
+        )
+    finally:
+        if stream is not None:
+            stream.close()
+        if solver is not None:
+            solver.close()
+
+
+def _run_merge_madness_body(
+    *,
+    ctrl: DeviceController,
+    recognizer: BoardRecognizer,
+    detect_boxes: Any,
+    report: MergeMadnessReport,
+    t0: float,
+    deadline: float,
+    target_score: int,
+    max_runs: int,
+    save_dir: Path | None,
+    log_path: Path | None,
+    notify_sms: str | None,
+    send_notifications: bool,
+    leaderboard_mode: bool,
+    min_best_score: int,
+    theme: str | None,
+    solver: Sota2048Engine | None,
+    stream: ScrcpyFrameStream | None = None,
+) -> MergeMadnessReport:
     ctrl.start_app("com.rapidfiregames.backpackbrawl/com.unity3d.player.UnityPlayerActivity")
     time.sleep(2.0)
     cur = ctrl.screencap()
     fh, fw = int(cur.shape[0]), int(cur.shape[1])
 
-    # Wait out Unity 'Loading..' splash if cold-starting.
+    # Wait out Unity 'Loading..' splash if cold-starting; handle KI-01 Choose Progress safely.
     for _ in range(15):
         boxes0 = detect_boxes(cur)
+        cs = _handle_choose_progress(ctrl, boxes0)
+        if cs == "cloud_sync_needs_human":
+            report.stop_reason = "cloud_sync_needs_human"
+            report.elapsed_s = time.monotonic() - t0
+            return report
+        if cs == "get_from_cloud":
+            time.sleep(4.0)
+            cur = ctrl.screencap()
+            continue
         j0 = " ".join(b.text.lower() for b in boxes0)
         if "loading" not in j0 and (
             _is_on_mm_board(boxes0)
@@ -517,10 +859,26 @@ def run_merge_madness_until_all_rewards(
         time.sleep(2.0)
         cur = ctrl.screencap()
 
+    detected_theme = theme
+
     # 1. Navigate to Merge Madness from Home or Events tab if not already inside.
     for _ in range(8):
         boxes = detect_boxes(cur)
+        cs = _handle_choose_progress(ctrl, boxes)
+        if cs == "cloud_sync_needs_human":
+            report.stop_reason = "cloud_sync_needs_human"
+            report.elapsed_s = time.monotonic() - t0
+            return report
+        if cs == "get_from_cloud":
+            time.sleep(4.0)
+            cur = ctrl.screencap()
+            continue
+        gems_now = _parse_top_bar_gems(boxes, fh, fw)
+        if gems_now is not None and report.gems_start is None:
+            report.gems_start = gems_now
         if _is_on_mm_board(boxes) or _is_on_mm_event_page(boxes):
+            if detected_theme is None:
+                detected_theme = _detect_mm_theme(boxes, fh, fw)
             break
         joined = " ".join(b.text.lower() for b in boxes)
         if "merge madness" in joined and ("battle" in joined or "events" in joined):
@@ -538,29 +896,71 @@ def run_merge_madness_until_all_rewards(
             cur = ctrl.screencap()
             continue
         if _is_on_home_screen(cur, boxes, recognizer) or "events" in joined:
-            ctrl.click(int(fw * 0.90), int(fh * 0.953))
+            ev_b = next(
+                (b for b in boxes if b.text.strip().lower() == "events" and (b.cy / max(1, fh)) >= 0.88),
+                None,
+            )
+            if ev_b is not None:
+                ctrl.click(int(ev_b.cx), int(ev_b.cy))
+            else:
+                ev_x = 0.796 if _is_wide_tablet(fw, fh) else 0.90
+                ctrl.click(int(fw * ev_x), int(fh * 0.953))
             time.sleep(1.5)
             cur = ctrl.screencap()
             continue
         cur = _dismiss_end_overlays(ctrl, detect_boxes, cur, max_taps=2)
 
-    # 2. Loop: play run -> claim rewards -> check Milestone 15 (135,000) -> repeat until all rewards collected!
+    # 2. Loop: play run -> claim rewards -> check Leaderboard #1 (or Milestone 15) -> repeat!
+    tpl_dir = _templates_dir_for_theme(detected_theme)
     shared_reader = MergeMadnessBoardReader(
-        board_roi=(0.068, 0.305, 0.932, 0.692),
-        templates_dir=Path("data/mm_tier_templates"),
+        board_roi=resolve_mm_board_roi(fw, fh),
+        templates_dir=tpl_dir,
     )
+    leaderboard_target = max(0, int(min_best_score))
+
     for run_idx in range(1, max_runs + 1):
         if time.monotonic() >= deadline:
             report.stop_reason = "time_limit"
             break
         boxes = detect_boxes(cur)
+        gems_chk = _parse_top_bar_gems(boxes, fh, fw)
+        if gems_chk is not None:
+            if report.gems_start is None:
+                report.gems_start = gems_chk
+            report.gems_end = gems_chk
+            if gems_chk < report.gems_start:
+                report.stop_reason = f"gem_delta_abort:{report.gems_start}->{gems_chk}"
+                break
+
         if not _is_on_mm_board(boxes):
             # Dismiss any leftover Well Played / modal first before touching Event page controls.
             if not _is_on_mm_event_page(boxes):
                 cur = _dismiss_end_overlays(ctrl, detect_boxes, cur)
                 boxes = detect_boxes(cur)
-            # On Event page: first check/claim any already-unlocked rewards!
             if _is_on_mm_event_page(boxes):
+                if detected_theme is None:
+                    detected_theme = _detect_mm_theme(boxes, fh, fw)
+                    if detected_theme:
+                        shared_reader = MergeMadnessBoardReader(
+                            board_roi=resolve_mm_board_roi(fw, fh),
+                            templates_dir=_templates_dir_for_theme(detected_theme),
+                        )
+                # Read Leaderboard #1 score first in leaderboard_mode.
+                if leaderboard_mode and report.leaderboard_top_score == 0:
+                    cur, top1, my_rk, my_sc = _read_leaderboard_status(
+                        ctrl, detect_boxes, cur, save_dir=save_dir
+                    )
+                    if top1 > 0:
+                        report.leaderboard_top_score = top1
+                        leaderboard_target = max(leaderboard_target, top1 + 1)
+                    if my_rk is not None:
+                        report.leaderboard_rank = my_rk
+                    if my_sc is not None:
+                        report.best_run_score = max(report.best_run_score, my_sc)
+                    if report.leaderboard_rank == 1 and report.best_run_score >= leaderboard_target:
+                        report.stop_reason = "leaderboard_rank_1_achieved"
+                        break
+
                 cur, c_taps, cum_sc, all_done = _claim_all_mm_rewards(
                     ctrl, detect_boxes, cur, save_dir=save_dir
                 )
@@ -569,8 +969,9 @@ def run_merge_madness_until_all_rewards(
                     report.cumulative_score = max(report.cumulative_score, cum_sc)
                 if all_done or report.cumulative_score >= target_score:
                     report.all_rewards_collected = True
-                    report.stop_reason = "all_rewards_collected"
-                    break
+                    if not leaderboard_mode:
+                        report.stop_reason = "all_rewards_collected"
+                        break
 
             # Start or Continue next Merge Madness run (ONLY Free or Event Ticket entry on Event page — NEVER spend Gems!).
             boxes = detect_boxes(cur)
@@ -581,7 +982,7 @@ def run_merge_madness_until_all_rewards(
                 (
                     b
                     for b in boxes
-                    if re.match(r"^(play(\s+free|\s+1)?|continue)$", b.text.strip(), re.IGNORECASE)
+                    if re.match(r"^(play(\s+free!?|\s+1)?|continue!?)$", b.text.strip(), re.IGNORECASE)
                     and 0.25 <= (b.cx / fw) <= 0.75
                     and (b.cy / fh) >= 0.88
                     and not _CURRENCY_RE.search(b.text)
@@ -609,7 +1010,7 @@ def run_merge_madness_until_all_rewards(
                 report.stop_reason = "out_of_event_tickets"
                 break
 
-        # Play full Grandmaster 2048 run!
+        # Play full SOTA 2048 run!
         cur, run_sc, run_mv = play_single_merge_madness_run(
             ctrl,
             detect_boxes,
@@ -618,6 +1019,8 @@ def run_merge_madness_until_all_rewards(
             save_dir=save_dir,
             log_path=log_path,
             reader=shared_reader,
+            solver=solver,
+            stream=stream,
         )
         report.runs_completed += 1
         report.total_moves += run_mv
@@ -633,52 +1036,106 @@ def run_merge_madness_until_all_rewards(
                             "score": run_sc,
                             "moves": run_mv,
                             "best_score": report.best_run_score,
+                            "leaderboard_top": report.leaderboard_top_score,
+                            "solver_engine": report.solver_engine,
                         }
                     )
                     + "\n"
                 )
 
-        # After run completes, claim all newly unlocked rewards and verify if Milestone 15 is done!
+        # Check gems on event page right after run ends.
+        boxes_post = detect_boxes(cur)
+        gems_post = _parse_top_bar_gems(boxes_post, fh, fw)
+        if gems_post is not None:
+            if report.gems_start is None:
+                report.gems_start = gems_post
+            report.gems_end = gems_post
+
+        # After run completes, claim all newly unlocked rewards!
         cur, c_taps, cum_sc, all_done = _claim_all_mm_rewards(
             ctrl, detect_boxes, cur, save_dir=save_dir
         )
         report.rewards_claimed_taps += c_taps
         if cum_sc is not None:
             report.cumulative_score = max(report.cumulative_score, cum_sc)
+        if all_done or report.cumulative_score >= target_score:
+            report.all_rewards_collected = True
+
+        # In leaderboard_mode, refresh Leaderboard tab to confirm our live rank & #1 threshold!
+        if leaderboard_mode:
+            cur, top1, my_rk, my_sc = _read_leaderboard_status(
+                ctrl, detect_boxes, cur, save_dir=save_dir
+            )
+            if top1 > 0:
+                report.leaderboard_top_score = max(report.leaderboard_top_score, top1)
+                leaderboard_target = max(leaderboard_target, top1 + 1)
+            if my_rk is not None:
+                report.leaderboard_rank = my_rk
+            if my_sc is not None:
+                report.best_run_score = max(report.best_run_score, my_sc)
+            if log_path is not None:
+                with log_path.open("a", encoding="utf-8") as fh_l:
+                    fh_l.write(
+                        json.dumps(
+                            {
+                                "event": "mm_leaderboard_check",
+                                "run": run_idx,
+                                "top1_score": report.leaderboard_top_score,
+                                "my_rank": report.leaderboard_rank,
+                                "my_best": report.best_run_score,
+                                "gems": report.gems_end,
+                            }
+                        )
+                        + "\n"
+                    )
+
         if send_notifications:
             push_event_result(
                 f"Merge Madness Run #{run_idx}",
                 (
-                    f"Score {run_sc:,} ({run_mv} moves) | Total {report.cumulative_score:,}/{target_score:,} "
+                    f"Score {run_sc:,} ({run_mv} moves) | Best {report.best_run_score:,} "
+                    f"| Rank #{report.leaderboard_rank or '?'} (Top {report.leaderboard_top_score:,}) "
                     f"| Claims {c_taps}"
                 ),
                 tag="MINIGAME",
                 sms_to=notify_sms,
-                meta={
-                    "minigame": "merge_madness",
-                    "run": run_idx,
-                    "score": run_sc,
-                    "moves": run_mv,
-                    "cumulative_score": report.cumulative_score,
-                    "rewards_claimed": c_taps,
-                },
+                meta=report.to_dict(),
                 send_sms=False,
             )
-        if all_done or report.cumulative_score >= target_score:
-            report.all_rewards_collected = True
+
+        if report.gems_start is not None and report.gems_end is not None and report.gems_end < report.gems_start:
+            report.stop_reason = f"gem_delta_abort:{report.gems_start}->{report.gems_end}"
+            break
+
+        if leaderboard_mode:
+            if (
+                report.leaderboard_rank == 1
+                and report.best_run_score >= max(1, min_best_score)
+            ) or (
+                report.leaderboard_top_score > 0
+                and report.best_run_score > report.leaderboard_top_score
+                and report.best_run_score >= min_best_score
+            ):
+                report.stop_reason = "leaderboard_rank_1_achieved"
+                break
+        elif report.all_rewards_collected:
             report.stop_reason = "all_rewards_collected"
             break
 
     # 3. Exit cleanly back to Home Battle screen.
     for _ in range(5):
         boxes = detect_boxes(cur)
+        gems_f = _parse_top_bar_gems(boxes, fh, fw)
+        if gems_f is not None:
+            report.gems_end = gems_f
         if _is_on_home_screen(cur, boxes, recognizer):
             report.returned_home = True
             break
-        if any(b.text.strip().lower() == "battle" and (b.cy / fh) >= 0.92 for b in boxes):
+        if any(b.text.strip().lower() == "battle" and (b.cy / fh) >= 0.90 for b in boxes):
             ctrl.click(int(fw * 0.50), int(fh * 0.953))
         else:
-            ctrl.click(int(fw * 0.075), int(fh * 0.940))
+            bx, by = _back_arrow_xy(fw, fh)
+            ctrl.click(bx, by)
         time.sleep(0.8)
         cur = ctrl.screencap()
     if not report.returned_home:
@@ -688,11 +1145,14 @@ def run_merge_madness_until_all_rewards(
     if not report.stop_reason:
         report.stop_reason = "max_runs_reached"
     if send_notifications and (report.runs_completed > 0 or report.rewards_claimed_taps > 0):
-        status = "ALL REWARDS COLLECTED" if report.all_rewards_collected else report.stop_reason
+        status = "RANK #1 ACHIEVED" if report.stop_reason == "leaderboard_rank_1_achieved" else (
+            "ALL REWARDS COLLECTED" if report.all_rewards_collected else report.stop_reason
+        )
         push_event_result(
             f"Merge Madness Done ({status})",
             (
                 f"{report.runs_completed} run(s) | Best {report.best_run_score:,} | "
+                f"Rank #{report.leaderboard_rank or '?'} | "
                 f"Total {report.cumulative_score:,}/{report.target_score:,} | "
                 f"Rewards claimed: {report.rewards_claimed_taps} ({report.elapsed_s / 60.0:.1f}m)"
             ),

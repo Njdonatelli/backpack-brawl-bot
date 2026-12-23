@@ -486,12 +486,16 @@ def earn_cmd(
 def merge_madness_cmd(
     device: Annotated[str | None, typer.Option("--device", help="ADB device serial/address. Default: BBB_DEVICE env, then config/device.yaml, then emulator-5554.")] = None,
     target_score: Annotated[int, typer.Option("--target-score", help="Top reward milestone score (default 135000).")] = 135_000,
+    leaderboard: Annotated[bool, typer.Option("--leaderboard/--no-leaderboard", help="Play until achieving Rank #1 on the event leaderboard.")] = False,
+    min_best_score: Annotated[int, typer.Option("--min-best-score", help="Minimum single-run best score target in leaderboard mode.")] = 0,
+    theme: Annotated[str | None, typer.Option("--theme", help="Optional Merge Madness theme slug (e.g. ratapocalypse) for isolated tile templates.")] = None,
+    time_ratio: Annotated[float, typer.Option("--time-ratio", help="Search time budget ratio for SOTA 2048EndgameTablebase (default 0.5).")] = 0.5,
     max_runs: Annotated[int, typer.Option("--max-runs", help="Maximum Merge Madness runs before stopping.")] = 8,
     max_minutes: Annotated[float, typer.Option("--max-minutes", help="Time limit in minutes.")] = 90.0,
     previews_dir: Annotated[Path | None, typer.Option("--previews-dir", help="Optional folder for progress & reward screenshots.")] = None,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
-    """Play Merge Madness with Grandmaster Expectimax 2048 AI until all event rewards are collected."""
+    """Play Merge Madness with SOTA 2048 AI until all event rewards or Leaderboard Rank #1 are achieved."""
     import time
 
     from backpack_brawl_bot.automation.controller import MaaAdbController
@@ -523,10 +527,16 @@ def merge_madness_cmd(
         max_total_minutes=max_minutes,
         save_dir=previews_dir,
         log_path=log_path,
+        leaderboard_mode=leaderboard,
+        min_best_score=min_best_score,
+        theme=theme,
+        time_ratio=time_ratio,
     )
     typer.echo(
-        f"Merge Madness complete: runs={rep.runs_completed}, moves={rep.total_moves}, "
-        f"scores={rep.run_scores}, best={rep.best_run_score}, cum={rep.cumulative_score}/{rep.target_score}, "
+        f"Merge Madness complete: engine={rep.solver_engine}, runs={rep.runs_completed}, moves={rep.total_moves}, "
+        f"scores={rep.run_scores}, best={rep.best_run_score}, rank={rep.leaderboard_rank}, "
+        f"top1={rep.leaderboard_top_score}, gems={rep.gems_start}->{rep.gems_end}, "
+        f"cum={rep.cumulative_score}/{rep.target_score}, "
         f"rewards_claimed={rep.rewards_claimed_taps}, all_done={rep.all_rewards_collected}, "
         f"returned_home={rep.returned_home}, elapsed={rep.elapsed_s:.1f}s, reason={rep.stop_reason}, log={log_path}"
     )

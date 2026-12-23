@@ -420,6 +420,56 @@ class BatchedMaaTouchDriver:
                 return True
         return False
 
+    def execute_flick(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        *,
+        frame_hw: tuple[int, int],
+        duration_ms: int = 42,
+    ) -> bool:
+        """Execute an atomic low-latency swipe flick (~42ms) with zero pickup/release hold."""
+        fh, fw = int(frame_hw[0]), int(frame_hw[1])
+        if fh <= 0 or fw <= 0:
+            return False
+        dur = max(24, min(120, int(duration_ms)))
+        steps = 4
+        step_ms = max(6, dur // steps)
+        with self._lock:
+            for _attempt in range(2):
+                if not self._ensure_started() or self._touch_wh is None or self._proc is None or self._proc.stdin is None:
+                    return False
+                tw, th = self._touch_wh
+                if (fw < fh and tw > th) or (fw > fh and tw < th):
+                    tw, th = th, tw
+                sx = max(0, min(tw - 1, round(x1 * (tw / float(fw)))))
+                sy = max(0, min(th - 1, round(y1 * (th / float(fh)))))
+                ex = max(0, min(tw - 1, round(x2 * (tw / float(fw)))))
+                ey = max(0, min(th - 1, round(y2 * (th / float(fh)))))
+                p = self._max_pressure
+                lines = [f"d 0 {sx} {sy} {p}", f"w {step_ms}"]
+                total_ms = step_ms
+                for i in range(1, steps + 1):
+                    frac = i / float(steps)
+                    nx = max(0, min(tw - 1, round(sx + (ex - sx) * frac)))
+                    ny = max(0, min(th - 1, round(sy + (ey - sy) * frac)))
+                    lines.append(f"m 0 {nx} {ny} {p}")
+                    lines.append(f"w {step_ms}")
+                    total_ms += step_ms
+                lines.append("u 0")
+                lines.append("c")
+                try:
+                    self._proc.stdin.write("\n".join(lines) + "\n")
+                    self._proc.stdin.flush()
+                except (OSError, ValueError):
+                    self._stop_proc()
+                    continue
+                time.sleep(total_ms / 1000.0)
+                return True
+        return False
+
 
 @runtime_checkable
 class DeviceController(Protocol):
@@ -757,6 +807,48 @@ class MaaAdbController:
         else:
             self._batched_maatouch_failures += 1
         return ok
+
+    def flick(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int = 42,
+    ) -> bool:
+        """Fast atomic directional swipe (~42ms, no item-pickup hold) for 2048/minigame boards."""
+        ix1, iy1, ix2, iy2 = int(x1), int(y1), int(x2), int(y2)
+        if (
+            self._batched_maatouch_enabled
+            and self._batched_maatouch_failures < 3
+            and self._is_physical_device()
+            and self._maa_frame_shape is not None
+            and self._resolved_adb_path is not None
+            and self._resolved_address
+        ):
+            if self._batched_maatouch is None:
+                self._batched_maatouch = BatchedMaaTouchDriver(
+                    adb_path=self._resolved_adb_path,
+                    address=self._resolved_address,
+                )
+            ok = self._batched_maatouch.execute_flick(
+                ix1,
+                iy1,
+                ix2,
+                iy2,
+                frame_hw=self._maa_frame_shape,
+                duration_ms=duration_ms,
+            )
+            if ok:
+                self._batched_maatouch_failures = 0
+                return True
+            self._batched_maatouch_failures += 1
+        job = _wait_job(
+            self.raw_controller.post_swipe(ix1, iy1, ix2, iy2, max(30, int(duration_ms))),
+            MAA_INPUT_TIMEOUT_S,
+            "post_swipe",
+        )
+        return bool(job.succeeded)
 
     def drag(
         self,

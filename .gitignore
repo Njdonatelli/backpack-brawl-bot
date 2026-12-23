@@ -17,6 +17,7 @@ yolo*.pt
 data/training_rewards/
 data/mm_tier_templates/
 .local_apk/
+.local_egtb/
 assets/templates/items_apk/
 data/dinov2_sprite_index*
 .wrangler/
