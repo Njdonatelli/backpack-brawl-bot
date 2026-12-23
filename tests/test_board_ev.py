@@ -42,7 +42,7 @@ def test_evaluate_board_empty_and_additive_decomposition(full_catalog: Catalog) 
         per_item_ev={},
     )
 
-    board = ["grim_scythe", "harvest_pumpkin", "jack_o_lantern", "rock"]
+    board = ["grim_scythe", "harvest_pumpkin", "candy_corn", "jack_o_lantern", "rock"]
     res = evaluate_board(board, full_catalog, hero="enoch", round_num=6, unlocked_cells=24)
 
     expected_total = round(
@@ -199,7 +199,7 @@ def test_delta_ev_synergistic_beats_filler_and_normalizes_gold_and_cells(
 def test_best_swap_for_offer_evicts_weak_filler_and_respects_protected_ids(
     full_catalog: Catalog,
 ) -> None:
-    board = ["grim_scythe", "harvest_pumpkin", "jack_o_lantern", "rock"]
+    board = ["grim_scythe", "harvest_pumpkin", "candy_corn", "jack_o_lantern", "rock"]
 
     # Unprotected: must evict weak filler `rock`.
     swap = best_swap_for_offer(
@@ -388,6 +388,7 @@ def test_calibrate_ev_weights_explicit_ghost_records_fixture(
                     "jack_o_lantern",
                     "ancient_soul",
                     "black_cat",
+                    "graveyard_soil",
                 ],
             },
             {
@@ -398,6 +399,7 @@ def test_calibrate_ev_weights_explicit_ghost_records_fixture(
                 "item_ids": [
                     "grim_scythe",
                     "harvest_pumpkin",
+                    "candy_corn",
                     "jack_o_lantern",
                     "cat_o_lantern",
                     "ancient_soul",
@@ -471,3 +473,69 @@ def test_calibrate_ev_weights_from_real_runs_jsonl_cohorts(
     assert report.early_sample_count == 2
     assert report.late_mean_ev > report.early_mean_ev
     assert any("empirical_runs_jsonl" in n for n in report.notes)
+
+
+def test_phase3_cross_hero_relics_19hero_arcs_and_official_relic_abilities(
+    full_catalog: Catalog,
+) -> None:
+    """Verify Phase 3: zero off-hero Relic penalty, 19-hero arcs, and restored Relic/Unique abilities."""
+    from backpack_brawl_bot.solver.board_ev import _effective_base_power
+    from backpack_brawl_bot.solver.hero_strategy import (
+        _load_wiki_relic_unique_abilities,
+        get_hero_relic_pool_scores,
+        relic_reroll_ev,
+    )
+    from backpack_brawl_bot.solver.synergy import (
+        _ARC_AFFINITIES,
+        detect_build_arc,
+        score_item_synergy,
+    )
+
+    relics = [
+        item
+        for item in full_catalog.items.values()
+        if item.rarity.strip().lower() == "relic"
+    ]
+    assert len(relics) == 37
+
+    # Zero off-hero penalty across all 37 Relics in both `board_ev` and `synergy`.
+    for relic in relics:
+        bp_ronan = _effective_base_power(relic, "ronan")
+        bp_maximus = _effective_base_power(relic, "maximus")
+        assert bp_ronan == pytest.approx(bp_maximus, abs=1e-6)
+        syn = score_item_synergy(relic.id, relic.name, [], hero="ronan", catalog=full_catalog)
+        assert not any("other_hero_" in r for r in syn.reasons), (relic.id, syn.reasons)
+
+    # All 4 previously blind Relics & key Season 7-8 Uniques now load abilities from official encyclopedia.
+    ru_abilities = _load_wiki_relic_unique_abilities()
+    for iid in ("blinding_halo", "arcane_astrolabe", "retiarius_net", "final_verdict", "fungalmancer_focus"):
+        assert iid in ru_abilities and ru_abilities[iid][1], f"Missing official ability for {iid}"
+
+    # All 37 Relics appear in default pool scores, and `relic_reroll_ev` honors `board_items` & `unlocked_relics`.
+    full_pool = get_hero_relic_pool_scores("ronan")
+    assert len(full_pool) == 37
+    subset = ("spinegrowth_signet", "gambler_s_dice", "fortress_ring", "arcane_crystal", "cursed_idol")
+    ev_sub = relic_reroll_ev(
+        "ronan",
+        current_best_score=-5.0,
+        offered_relic_ids=["cursed_idol"],
+        board_items=["spiked_shield", "thornwall"],
+        unlocked_relics=subset,
+        draw_size=2,
+        reroll_cost_gold=6,
+        gold_available=15,
+    )
+    assert ev_sub.pool_size == 4
+
+    # 19-hero catalog-derived build arcs via `synergy_engine.graph`.
+    arc_maximus = detect_build_arc(
+        ["word_of_judgment", "final_verdict", "lumen"], hero="maximus", catalog=full_catalog, round_num=6
+    )
+    assert arc_maximus.arc.startswith("maximus_")
+    assert arc_maximus.arc in _ARC_AFFINITIES
+
+    arc_chana = detect_build_arc(
+        ["blazing_rod", "fire_scroll", "starbloom"], hero="chana", catalog=full_catalog, round_num=6
+    )
+    assert arc_chana.arc.startswith("chana_")
+    assert arc_chana.arc in _ARC_AFFINITIES

@@ -1,0 +1,586 @@
+{
+  "metadata": {
+    "audited_at": "2026-12-22T23:11:00+00:00",
+    "device": "R52T40JLJJL",
+    "model": "SM-X800 (Galaxy Tab S8+)",
+    "app_version": "8.1.2 (80120)",
+    "account_level": 59,
+    "gems_verified": 379,
+    "coins_verified": 155207,
+    "pickaxes_verified": 100,
+    "relics_found": 25,
+    "relics_total": 37,
+    "items_found_banner": 642,
+    "items_total_banner": 984,
+    "items_per_hero_crawl_status": "completed",
+    "items_saved_to_unlocked_catalog": 624,
+    "items_audited_at": "2026-12-22T23:54:43.716783+00:00",
+    "last_item_unlock_at": "2026-12-23T18:28:12.711665+00:00"
+  },
+  "unlocked_ids": [
+    "arcane_crystal",
+    "blood_moon_berry",
+    "cursed_idol",
+    "dormant_dragon_egg",
+    "eternal_heart",
+    "exhaustion_stone",
+    "five_leaf_cave_clover",
+    "fortress_ring",
+    "frostbite_ring",
+    "gambler_s_dice",
+    "gladiator_s_emblem",
+    "hag_s_hatred",
+    "healing_seed",
+    "infernal_ashes",
+    "mega_strike_jewel",
+    "pebbles_the_golem_lord",
+    "pet_trainer_s_whistle",
+    "phylactery_truffle",
+    "power_stone",
+    "rat_king_s_crown",
+    "siphoning_chalice",
+    "sniper_s_monocle",
+    "spinegrowth_signet",
+    "spirit_biscuit",
+    "venomous_pincer"
+  ],
+  "locked_ids": [
+    "amberheart_amulet",
+    "arcane_astrolabe",
+    "arctic_core",
+    "counterfeit_coin",
+    "fire_lord_s_brand",
+    "grandpaw_s_pepper_mill",
+    "karmic_essence",
+    "merman_s_delight",
+    "plaguebringer_s_pendant",
+    "templar_s_signet_ring",
+    "temporal_stone",
+    "velocity_ring"
+  ],
+  "unlocked": [
+    {
+      "id": "phylactery_truffle",
+      "name": "Phylactery Truffle",
+      "level": 1,
+      "shards": 15,
+      "shards_needed": 40,
+      "unlock_hero": "mycella"
+    },
+    {
+      "id": "gladiator_s_emblem",
+      "name": "Gladiator's Emblem",
+      "level": 1,
+      "shards": 0,
+      "shards_needed": 40,
+      "unlock_hero": "ronan"
+    },
+    {
+      "id": "sniper_s_monocle",
+      "name": "Sniper's Monocle",
+      "level": 1,
+      "shards": 0,
+      "shards_needed": 40,
+      "unlock_hero": "nymphedora"
+    },
+    {
+      "id": "dormant_dragon_egg",
+      "name": "Dormant Dragon Egg",
+      "level": 4,
+      "shards": 283,
+      "shards_needed": 300,
+      "unlock_hero": "skara"
+    },
+    {
+      "id": "gambler_s_dice",
+      "name": "Gambler's Dice",
+      "level": 6,
+      "shards": 692,
+      "shards_needed": 800,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "spinegrowth_signet",
+      "name": "Spinegrowth Signet",
+      "level": 6,
+      "shards": 508,
+      "shards_needed": 800,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "power_stone",
+      "name": "Power Stone",
+      "level": 6,
+      "shards": 457,
+      "shards_needed": 800,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "healing_seed",
+      "name": "Healing Seed",
+      "level": 6,
+      "shards": 409,
+      "shards_needed": 800,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "pebbles_the_golem_lord",
+      "name": "Pebbles the Golem Lord",
+      "level": 6,
+      "shards": 393,
+      "shards_needed": 800,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "pet_trainer_s_whistle",
+      "name": "Pet Trainer's Whistle",
+      "level": 6,
+      "shards": 268,
+      "shards_needed": 800,
+      "unlock_hero": "buzz"
+    },
+    {
+      "id": "rat_king_s_crown",
+      "name": "Rat King's Crown",
+      "level": 6,
+      "shards": 193,
+      "shards_needed": 800,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "blood_moon_berry",
+      "name": "Blood Moon Berry",
+      "level": 7,
+      "shards": 1189,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "exhaustion_stone",
+      "name": "Exhaustion Stone",
+      "level": 7,
+      "shards": 952,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "five_leaf_cave_clover",
+      "name": "Five Leaf Cave Clover",
+      "level": 7,
+      "shards": 950,
+      "shards_needed": 1200,
+      "unlock_hero": "dorf"
+    },
+    {
+      "id": "eternal_heart",
+      "name": "Eternal Heart",
+      "level": 7,
+      "shards": 927,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "venomous_pincer",
+      "name": "Venomous Pincer",
+      "level": 7,
+      "shards": 897,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "fortress_ring",
+      "name": "Fortress Ring",
+      "level": 7,
+      "shards": 745,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "hag_s_hatred",
+      "name": "Hag's Hatred",
+      "level": 7,
+      "shards": 515,
+      "shards_needed": 1200,
+      "unlock_hero": "enoch"
+    },
+    {
+      "id": "infernal_ashes",
+      "name": "Infernal Ashes",
+      "level": 7,
+      "shards": 356,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "spirit_biscuit",
+      "name": "Spirit Biscuit",
+      "level": 7,
+      "shards": 350,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "mega_strike_jewel",
+      "name": "Mega Strike Jewel",
+      "level": 7,
+      "shards": 328,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "arcane_crystal",
+      "name": "Arcane Crystal",
+      "level": 7,
+      "shards": 317,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "siphoning_chalice",
+      "name": "Siphoning Chalice",
+      "level": 7,
+      "shards": 309,
+      "shards_needed": 1200,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "cursed_idol",
+      "name": "Cursed Idol",
+      "level": 8,
+      "shards": 886,
+      "shards_needed": 1600,
+      "unlock_hero": "shared"
+    },
+    {
+      "id": "frostbite_ring",
+      "name": "Frostbite Ring",
+      "level": 8,
+      "shards": 82,
+      "shards_needed": 1600,
+      "unlock_hero": "shared"
+    }
+  ],
+  "locked": [
+    {
+      "id": "temporal_stone",
+      "name": "Temporal Stone",
+      "unlock_hero": "celeste",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "fire_lord_s_brand",
+      "name": "Fire Lord's Brand",
+      "unlock_hero": "chana",
+      "hero_owned": true,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "amberheart_amulet",
+      "name": "Amberheart Amulet",
+      "unlock_hero": "fern",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "velocity_ring",
+      "name": "Velocity Ring",
+      "unlock_hero": "harkon",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "counterfeit_coin",
+      "name": "Counterfeit Coin",
+      "unlock_hero": "hob_gang",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "karmic_essence",
+      "name": "Karmic Essence",
+      "unlock_hero": "kragg",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "templar_s_signet_ring",
+      "name": "Templar's Signet Ring",
+      "unlock_hero": "maximus",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "merman_s_delight",
+      "name": "Merman's Delight",
+      "unlock_hero": "morrow",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "grandpaw_s_pepper_mill",
+      "name": "Grandpaw's Pepper Mill",
+      "unlock_hero": "pepper",
+      "hero_owned": true,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "plaguebringer_s_pendant",
+      "name": "Plaguebringer's Pendant",
+      "unlock_hero": "sage",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "arctic_core",
+      "name": "Arctic Core",
+      "unlock_hero": "tink",
+      "hero_owned": false,
+      "unlock_requirement": "emerald_rank"
+    },
+    {
+      "id": "arcane_astrolabe",
+      "name": "Arcane Astrolabe",
+      "unlock_hero": "zahir",
+      "hero_owned": true,
+      "unlock_requirement": "emerald_rank"
+    }
+  ],
+  "heroes_snapshot": {
+    "Enoch": {
+      "owned": true,
+      "level": 13,
+      "rating": 23,
+      "rank_tier": "heroic",
+      "emerald_or_higher": true
+    },
+    "Skara": {
+      "owned": true,
+      "level": 18,
+      "rating": 355,
+      "rank_tier": "diamond",
+      "emerald_or_higher": true
+    },
+    "Mycella": {
+      "owned": true,
+      "level": 14,
+      "rating": 328,
+      "rank_tier": "sapphire",
+      "emerald_or_higher": true
+    },
+    "Dorf": {
+      "owned": true,
+      "level": 15,
+      "rating": 259,
+      "rank_tier": "sapphire",
+      "emerald_or_higher": true
+    },
+    "Ronan": {
+      "owned": true,
+      "level": 16,
+      "rating": 211,
+      "rank_tier": "ruby",
+      "emerald_or_higher": true
+    },
+    "Buzz": {
+      "owned": true,
+      "level": 12,
+      "rating": 70,
+      "rank_tier": "ruby",
+      "emerald_or_higher": true
+    },
+    "Nymphedora": {
+      "owned": true,
+      "level": 9,
+      "rating": 320,
+      "rank_tier": "emerald",
+      "emerald_or_higher": true
+    },
+    "Pepper": {
+      "owned": true,
+      "level": 9,
+      "rating": 219,
+      "rank_tier": "gold",
+      "emerald_or_higher": false
+    },
+    "Chana": {
+      "owned": true,
+      "level": 8,
+      "rating": 100,
+      "rank_tier": "gold",
+      "emerald_or_higher": false
+    },
+    "Zahir": {
+      "owned": true,
+      "level": 7,
+      "rating": 234,
+      "rank_tier": "silver",
+      "emerald_or_higher": false
+    },
+    "Maximus": {
+      "owned": false,
+      "level": 3,
+      "rating": 218,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Celeste": {
+      "owned": false,
+      "level": 2,
+      "rating": 59,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Tink": {
+      "owned": false,
+      "level": 2,
+      "rating": 36,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Morrow": {
+      "owned": false,
+      "level": 1,
+      "rating": 2,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Fern": {
+      "owned": false,
+      "level": 1,
+      "rating": 0,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Harkon": {
+      "owned": false,
+      "level": 1,
+      "rating": 0,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Hob Gang": {
+      "owned": false,
+      "level": 1,
+      "rating": 0,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Kragg": {
+      "owned": false,
+      "level": 1,
+      "rating": 0,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    },
+    "Sage": {
+      "owned": false,
+      "level": 1,
+      "rating": 0,
+      "rank_tier": "bronze",
+      "emerald_or_higher": false
+    }
+  },
+  "items_banner_by_hero": {
+    "Shared": {
+      "found": 219,
+      "total": 219,
+      "captured_in_catalog": 208
+    },
+    "Ronan": {
+      "found": 33,
+      "total": 34,
+      "captured_in_catalog": 33
+    },
+    "Enoch": {
+      "found": 46,
+      "total": 46,
+      "captured_in_catalog": 46
+    },
+    "Skara": {
+      "found": 43,
+      "total": 44,
+      "captured_in_catalog": 39
+    },
+    "Dorf": {
+      "found": 44,
+      "total": 44,
+      "captured_in_catalog": 44
+    },
+    "Mycella": {
+      "found": 38,
+      "total": 38,
+      "captured_in_catalog": 38
+    },
+    "Buzz": {
+      "found": 43,
+      "total": 43,
+      "captured_in_catalog": 43
+    },
+    "Nymphedora": {
+      "found": 30,
+      "total": 37,
+      "captured_in_catalog": 29
+    },
+    "Pepper": {
+      "found": 33,
+      "total": 40,
+      "captured_in_catalog": 33
+    },
+    "Chana": {
+      "found": 31,
+      "total": 41,
+      "captured_in_catalog": 31
+    },
+    "Zahir": {
+      "found": 23,
+      "total": 37,
+      "captured_in_catalog": 23
+    },
+    "Maximus": {
+      "found": 11,
+      "total": 41,
+      "captured_in_catalog": 11
+    },
+    "Tink": {
+      "found": 8,
+      "total": 43,
+      "captured_in_catalog": 7
+    },
+    "Celeste": {
+      "found": 17,
+      "total": 40,
+      "captured_in_catalog": 17
+    },
+    "Morrow": {
+      "found": 5,
+      "total": 44,
+      "captured_in_catalog": 4
+    },
+    "Fern": {
+      "found": 4,
+      "total": 41,
+      "captured_in_catalog": 4
+    },
+    "Harkon": {
+      "found": 5,
+      "total": 36,
+      "captured_in_catalog": 5
+    },
+    "Hob Gang": {
+      "found": 3,
+      "total": 42,
+      "captured_in_catalog": 3
+    },
+    "Kragg": {
+      "found": 1,
+      "total": 35,
+      "captured_in_catalog": 1
+    },
+    "Sage": {
+      "found": 6,
+      "total": 39,
+      "captured_in_catalog": 5
+    }
+  }
+}

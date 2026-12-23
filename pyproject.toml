@@ -17,6 +17,7 @@ dependencies = [
     "rapidocr>=3.0",
     "onnxruntime>=1.20",
     "typer>=0.12",
+    "networkx>=3.3",
 ]
 
 [project.optional-dependencies]

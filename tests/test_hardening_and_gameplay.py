@@ -62,34 +62,30 @@ def _load_ingest_module() -> Any:
 
 
 def test_live_feed_auth_headers_filename_sanitization_and_origin_guard(tmp_path: Path) -> None:
+    from backpack_brawl_bot.api.live_feed import _is_allowed_client_ip
+
     feed_path = tmp_path / "live_thoughts.jsonl"
     ThoughtFeed(path=feed_path, hero="ronan", bot_version="0.9.47").emit("BUY", "Bought Banana")
-    fb_path = tmp_path / "feedback.jsonl"
+
+    for allowed in ("127.0.0.1", "::1", "192.168.1.90", "10.0.0.5", "172.16.4.2", "::ffff:192.168.1.50"):
+        assert _is_allowed_client_ip(allowed), f"Expected allowed IP: {allowed}"
+    for blocked in ("8.8.8.8", "203.0.113.10", "100.64.0.1", "100.100.10.2", ""):
+        assert not _is_allowed_client_ip(blocked), f"Expected blocked IP: {blocked}"
 
     server = create_live_feed_server(
         host="127.0.0.1",
         port=0,
         runs_dir=tmp_path,
-        feedback_path=fb_path,
-        auth_token="secret-tok-123",
         screen_provider=lambda: b"\xff\xd8\xff\xe0" + b"\x00" * 32 + b"\xff\xd9",
         max_stream_clients=1,
+        max_sse_clients=1,
     )
     port = int(server.server_address[1])
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        # Unauthenticated API request must fail with 401.
-        with pytest.raises(urllib.error.HTTPError) as exc_info:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/thoughts", timeout=3)
-        assert exc_info.value.code == 401
-
-        # Authenticated request succeeds, sets security headers, and hides full directory path.
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/thoughts",
-            headers={"Authorization": "Bearer secret-tok-123"},
-        )
-        with urllib.request.urlopen(req, timeout=3) as resp:
+        # Local token is scrapped: loopback GET succeeds with 200 and no auth header.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/thoughts", timeout=3) as resp:
             assert resp.status == 200
             assert resp.headers.get("X-Content-Type-Options") == "nosniff"
             assert resp.headers.get("X-Frame-Options") == "SAMEORIGIN"
@@ -97,43 +93,72 @@ def test_live_feed_auth_headers_filename_sanitization_and_origin_guard(tmp_path:
             assert payload["source"] == "live_thoughts.jsonl"
             assert str(tmp_path) not in str(payload["source"])
 
-        # Cross-origin POST /api/feedback is blocked with 403 even with valid token.
+        # POST /api/feedback is disabled and returns 405.
         bad_post = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/feedback",
             data=json.dumps({"kind": "avoid", "text": "Rock"}).encode("utf-8"),
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": "Bearer secret-tok-123",
-                "Origin": "https://evil.example",
-            },
+            headers={"Content-Type": "application/json"},
         )
         with pytest.raises(urllib.error.HTTPError) as exc_post:
             urllib.request.urlopen(bad_post, timeout=3)
-        assert exc_post.value.code == 403
+        assert exc_post.value.code == 405
 
-        # Stream client cap (max_stream_clients=1) rejects a 2nd concurrent viewer with 503.
-        s1_req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/stream.mjpeg?fps=30&token=secret-tok-123"
-        )
-        with urllib.request.urlopen(s1_req, timeout=3) as s1:
+        # Stream works without token, sets CORP/XFO headers, and caps max_stream_clients=1 with 503.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stream.mjpeg", timeout=3) as s1:
             assert s1.status == 200
+            assert s1.headers.get("Cross-Origin-Resource-Policy") == "same-origin"
+            assert s1.headers.get("X-Frame-Options") == "SAMEORIGIN"
             s1.read(32)
-            s2_req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/stream.mjpeg?fps=30&token=secret-tok-123"
-            )
             with pytest.raises(urllib.error.HTTPError) as exc_s2:
-                urllib.request.urlopen(s2_req, timeout=3)
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stream.mjpeg", timeout=3)
             assert exc_s2.value.code == 503
+
+        # SSE client cap (max_sse_clients=1) rejects a 2nd concurrent viewer with 503.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/events?tail=5", timeout=3) as sse1:
+            assert sse1.status == 200
+            sse1.readline()
+            with pytest.raises(urllib.error.HTTPError) as exc_sse2:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/events?tail=5", timeout=3)
+            assert exc_sse2.value.code == 503
     finally:
         server.shutdown()
         server.server_close()
+
+    # Non-LAN/non-loopback client IP is rejected with 403 by do_GET.
+    import io
+
+    from backpack_brawl_bot.api import live_feed as lf
+
+    srv2 = create_live_feed_server(host="127.0.0.1", port=0, runs_dir=tmp_path)
+    try:
+        orig_allowed = lf._is_allowed_client_ip
+        lf._is_allowed_client_ip = lambda ip: ip == "127.0.0.1"
+        try:
+            handler = srv2.RequestHandlerClass.__new__(srv2.RequestHandlerClass)
+            handler.client_address = ("203.0.113.10", 54321)
+            handler.path = "/live"
+            handler.command = "GET"
+            handler.request_version = "HTTP/1.1"
+            handler.headers = {}  # type: ignore[assignment]
+            handler.rfile = io.BytesIO()
+            handler.wfile = io.BytesIO()
+            handler.server = srv2
+            handler.requestline = "GET /live HTTP/1.1"
+            handler.do_GET()
+            raw = handler.wfile.getvalue()
+            assert b"403 Forbidden" in raw
+            assert b"lan_or_cloudflare_only" in raw
+        finally:
+            lf._is_allowed_client_ip = orig_allowed
+    finally:
+        srv2.server_close()
 
 
 def test_validate_device_serial_rejects_shell_metacharacters() -> None:
     assert _validate_device_serial("emulator-5554") == "emulator-5554"
     assert _validate_device_serial("192.168.1.10:5555") == "192.168.1.10:5555"
-    for bad in ("emulator-5554; id", "foo\nbar", "", "bad serial"):
+    for bad in ("emulator-5554; id", "foo\nbar", "", "bad serial", "-H"):
         with pytest.raises(ValueError):
             _validate_device_serial(bad)
 

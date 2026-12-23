@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import re
 import time
-from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,11 @@ from backpack_brawl_bot.automation.board_geometry import (
 )
 from backpack_brawl_bot.automation.controller import DeviceController
 from backpack_brawl_bot.automation.shop_ops import ShopOpsMixin
-from backpack_brawl_bot.automation.storage_ops import StorageOpsMixin
+from backpack_brawl_bot.automation.storage_ops import (
+    FAILSAFE_PERSISTENT_JAM_BLOBS,
+    StorageOpsMixin,
+    assess_critical_storage_failsafe,
+)
 from backpack_brawl_bot.automation.storage_vision import (
     _find_storage_item_blobs,
     _is_dimmed_modal_open,
@@ -60,7 +65,6 @@ from backpack_brawl_bot.automation.turn_phases import (
     ShopPlanner,
 )
 from backpack_brawl_bot.automation.upgrade_swap import UpgradeSwapMixin
-from backpack_brawl_bot.automation.user_feedback import item_directive_delta
 from backpack_brawl_bot.models import (
     Catalog,
     Coord,
@@ -95,7 +99,7 @@ from backpack_brawl_bot.solver.macro_director import (
     MacroDirector,
     priority_score_bonus,
 )
-from backpack_brawl_bot.solver.synergy import get_dynamic_craft_partners
+from backpack_brawl_bot.solver.synergy import get_dynamic_craft_partners, score_craft_path
 from backpack_brawl_bot.state import PersistentBoardTracker
 from backpack_brawl_bot.state.board_tracker import live_mask_has_center
 from backpack_brawl_bot.vision import BoardRecognizer, CalibrationConfig
@@ -263,6 +267,87 @@ SHOP_TURN_MAX_STEPS = 40
 SHOP_LIVE_MAX_REROLLS = 10
 
 
+def _load_live_optimized_strategy(hero: str, rank: str) -> dict[str, Any]:
+    """Load `data/optimized_strategies.json` ONLY when explicitly opted in via env var.
+
+    Quarantined by default because stale sim-generated overrides slash `target_bag_cells`
+    downward across the roster (44->28, 50->34, 52->40, 38->34). Set
+    `BBB_USE_OPTIMIZED_STRATEGIES=1` to enable live overrides explicitly.
+    """
+    if os.environ.get("BBB_USE_OPTIMIZED_STRATEGIES", "").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+    ):
+        return {}
+    return load_optimized_strategy(hero, rank) or {}
+
+
+def _cpsat_moves_safe_with_unknown_occ(
+    live_moves: list[MoveOp],
+    *,
+    src_rot_by_cell: dict[tuple[str, Coord], Rotation],
+    visual_placed: list[PlacedItem],
+    unknown_occ: set[Coord],
+    catalog: Catalog,
+    unlocked_mask: list[list[bool]],
+) -> bool:
+    """Fail-closed guard for applying CP-SAT repacks when `2 < len(unknown_occ) <= 4`.
+
+    Every moved item must be positively DINOv2-confirmed on the current frame (`visual_placed`)
+    and every source & destination footprint cell must be unlocked and disjoint from `unknown_occ`.
+    """
+    if not live_moves or not visual_placed:
+        return False
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+
+    confirmed_footprints: dict[tuple[str, Coord], list[set[Coord]]] = {}
+    for vp in visual_placed:
+        vdef = catalog.items.get(vp.item_id)
+        if vdef is None:
+            continue
+        vp_cells = set(vp.occupied_cells(vdef))
+        confirmed_footprints.setdefault((vp.item_id, vp.origin), []).append(vp_cells)
+
+    for op in live_moves:
+        if (
+            op.kind != "move_on_board"
+            or op.item_id is None
+            or op.src_cell is None
+            or op.dst_cell is None
+        ):
+            return False
+        mv_def = catalog.items.get(op.item_id)
+        if mv_def is None:
+            return False
+        src_rot: Rotation = src_rot_by_cell.get((op.item_id, op.src_cell), 0)
+        dst_rot: Rotation = ((src_rot + op.rotation_steps * 90) % 360)  # type: ignore[assignment]
+        src_fp = set(
+            PlacedItem(
+                instance_id="_s", item_id=mv_def.id, origin=op.src_cell, rotation=src_rot
+            ).occupied_cells(mv_def)
+        )
+        dst_fp = set(
+            PlacedItem(
+                instance_id="_d", item_id=mv_def.id, origin=op.dst_cell, rotation=dst_rot
+            ).occupied_cells(mv_def)
+        )
+        # Must match a positively DINOv2-confirmed placement at exact origin and footprint.
+        if src_fp not in confirmed_footprints.get((op.item_id, op.src_cell), ()):
+            return False
+        # Both source and destination cells must be disjoint from unknown_occ.
+        if (src_fp & unknown_occ) or (dst_fp & unknown_occ):
+            return False
+        # Destination cells must all be inside unlocked bag cells.
+        if not all(
+            0 <= c.row < rows and 0 <= c.col < cols and unlocked_mask[c.row][c.col]
+            for c in dst_fp
+        ):
+            return False
+    return True
+
+
 class BackpackShopTurnAction(
     BagOpsMixin, StorageOpsMixin, ShopOpsMixin, UpgradeSwapMixin, CustomAction
 ):
@@ -308,8 +393,8 @@ class BackpackShopTurnAction(
                 self._hero_def = load_heroes().get(self._hero)
             except (FileNotFoundError, OSError, ValueError):
                 self._hero_def = None
-        self._opt_strategy: dict[str, Any] = (
-            load_optimized_strategy(self._hero, self._rank) or {}
+        self._opt_strategy: dict[str, Any] = _load_live_optimized_strategy(
+            self._hero, self._rank
         )
         self._shop_matcher: ShopMatcher | None = (
             shop_matcher
@@ -329,6 +414,7 @@ class BackpackShopTurnAction(
         self._dinov2_matcher: Dinov2ItemMatcher | None = None
         self._obb_detector: ObbDetector | None = None
         self._last_visual_sync: dict[str, Any] = {}
+        self._last_visual_placed: list[PlacedItem] = []
         if settle_delay_s > 0 and DEFAULT_INDEX_NPZ.exists() and (
             DEFAULT_DINOV2_FP16.exists() or DEFAULT_DINOV2_INT8.exists()
         ):
@@ -353,9 +439,14 @@ class BackpackShopTurnAction(
         self.last_turn_summary: dict[str, Any] | None = None
         self.last_prefight_frame: Any = None
         self._match_buy_counts: dict[str, int] = {}
+        self._turn_sold_ids: set[str] = set()
+        self._last_sold_buyback: dict[str, Any] | None = None
         self._hammer_uses: int = 0
         self._banish_uses: int = 0
+        self._last_banish_after_gold: int | None = None
         self._locked_item_names: set[str] = set()
+        self._relic_rerolled_keys: set[tuple[int, int]] = set()
+        self._relic_modal_rerolled_open: int | None = None
         self._last_landed_rotation: Rotation = 0
         self._last_landed_cells: set[Coord] = set()
         self._thought_feed: ThoughtFeed | None = thought_feed
@@ -382,6 +473,13 @@ class BackpackShopTurnAction(
         )
         self._active_macro_directive: MacroDirective | None = None
         self._last_battle_assessment: dict[str, Any] | None = None
+        self._is_random_hero_mode: bool = False
+        self._hero_locked_by_exclusive: bool = False
+        self._hero_exclusive_votes: dict[str, set[str]] = {}
+        self._pending_hero_corrections: list[dict[str, Any]] = []
+        self._consecutive_jammed_storage_turns: int = 0
+        self._critical_spill_detected: bool = False
+        self._critical_spill_occ_drop: int = 0
 
     def _think(
         self,
@@ -423,13 +521,185 @@ class BackpackShopTurnAction(
         """Attach or reset the persistent board tracker (called at new match start)."""
         self._tracker = tracker
         self._match_buy_counts.clear()
+        self._turn_sold_ids.clear()
+        self._last_sold_buyback = None
         self._hammer_uses = 0
         self._banish_uses = 0
+        self._last_banish_after_gold = None
         self._locked_item_names.clear()
+        self._relic_rerolled_keys.clear()
+        self._relic_modal_rerolled_open = None
         self._active_macro_directive = None
         self._last_battle_assessment = None
+        self._last_visual_sync = {}
+        self._last_visual_placed = []
+        self._hero_locked_by_exclusive = False
+        self._hero_exclusive_votes.clear()
+        self._pending_hero_corrections.clear()
+        self._consecutive_jammed_storage_turns = 0
+        self._critical_spill_detected = False
+        self._critical_spill_occ_drop = 0
         if self._macro_director is not None:
             self._macro_director.reset_match()
+
+    @property
+    def hero(self) -> str:
+        """Return the currently active hero key."""
+        return self._hero
+
+    @property
+    def hero_locked_by_exclusive(self) -> bool:
+        """Return True once a hero-exclusive item has positively confirmed `self._hero`."""
+        return self._hero_locked_by_exclusive
+
+    def set_random_hero_mode(
+        self,
+        enabled: bool,
+        *,
+        locked_by_exclusive: bool = False,
+    ) -> None:
+        """Configure whether the current match is in Random Hero mode and exclusive-item lock state."""
+        self._is_random_hero_mode = bool(enabled)
+        self._hero_locked_by_exclusive = bool(locked_by_exclusive)
+
+    def consume_hero_corrections(self) -> list[dict[str, Any]]:
+        """Return and clear any in-place hero self-correction events triggered during the turn."""
+        out = list(self._pending_hero_corrections)
+        self._pending_hero_corrections.clear()
+        return out
+
+    def _strict_exclusive_hero(self, item_id: str | None) -> str | None:
+        """Return normalized playable hero key if `item_id` is strictly hero-exclusive in catalog."""
+        if not item_id:
+            return None
+        idef = self._catalog.items.get(item_id)
+        if idef is None:
+            return None
+        if str(idef.rarity).strip().lower() == "relic":
+            return None
+        raw_h = (idef.hero or "").strip().lower()
+        if not raw_h or raw_h in ("shared", "neutral", "all", "none", "random"):
+            return None
+        return raw_h.replace(" ", "_").replace("-", "_")
+
+    def _hot_switch_hero_in_place(
+        self,
+        new_hero: str,
+        *,
+        evidence_items: list[str],
+        source: str,
+        trigger_item_id: str,
+        trigger_label: str | None = None,
+    ) -> None:
+        """Switch active hero strategy/policy/tracker/feed in-place without wiping match progress."""
+        old_hero = self._hero
+        norm_new = new_hero.strip().lower().replace(" ", "_").replace("-", "_")
+        if not norm_new or norm_new == old_hero:
+            self._hero_locked_by_exclusive = True
+            return
+        self.set_hero(norm_new)
+        if self._tracker is not None:
+            self._tracker.hero = self._hero
+        if self._thought_feed is not None and hasattr(self._thought_feed, "hero"):
+            self._thought_feed.hero = self._hero
+        self._hero_locked_by_exclusive = True
+        cat_trig = self._catalog.items.get(trigger_item_id)
+        ev_display = (
+            (trigger_label or "").strip()
+            or (cat_trig.name if cat_trig is not None else "")
+            or trigger_item_id.replace("_", " ").title()
+        )
+        self._think(
+            "SESSION",
+            f"Hero self-corrected: {old_hero.title()} -> {self._hero.title()} "
+            f"(observed hero-exclusive: {ev_display})",
+            level="ok",
+            meta={
+                "from_hero": old_hero,
+                "to_hero": self._hero,
+                "evidence": list(evidence_items),
+                "source": source,
+            },
+        )
+        self._pending_hero_corrections.append(
+            {
+                "from_hero": old_hero,
+                "to_hero": self._hero,
+                "evidence": list(evidence_items),
+                "evidence_display": ev_display,
+                "source": source,
+            }
+        )
+
+    def _observe_hero_exclusive_item(
+        self,
+        item_id: str | None,
+        *,
+        source: str,
+        label: str | None = None,
+    ) -> bool:
+        """Record hero-exclusive item evidence and hot-switch hero in-place when disproved.
+
+        Returns True when an in-place hero self-correction was performed.
+        """
+        resolved_id = self._resolve_catalog_item_id(item_id, label or item_id or "")
+        obs_hero = self._strict_exclusive_hero(resolved_id)
+        if obs_hero is None:
+            return False
+        votes = self._hero_exclusive_votes.setdefault(obs_hero, set())
+        votes.add(resolved_id)
+        high_trust = source in ("ocr_tooltip", "unique_modal")
+        if obs_hero == self._hero:
+            if high_trust or len(votes) >= 2:
+                self._hero_locked_by_exclusive = True
+            return False
+        should_switch = (high_trust and not self._hero_locked_by_exclusive) or (len(votes) >= 2)
+        if not should_switch:
+            return False
+        self._hot_switch_hero_in_place(
+            obs_hero,
+            evidence_items=sorted(votes),
+            source=source,
+            trigger_item_id=resolved_id,
+            trigger_label=label,
+        )
+        return True
+
+    def _scan_reward_ops_for_hero_evidence(self, ops: Sequence[dict[str, Any]]) -> bool:
+        """Inspect newly recorded Relic/Unique modal ops for hero-exclusive Unique items."""
+        switched = False
+        for op in ops:
+            if not isinstance(op, dict) or op.get("kind") != "choose_relic":
+                continue
+            r_name = str(op.get("relic_name") or "").strip()
+            if r_name and self._observe_hero_exclusive_item(
+                None, source="unique_modal", label=r_name
+            ):
+                switched = True
+            cands = op.get("candidates")
+            if isinstance(cands, list):
+                for cand in cands:
+                    if not isinstance(cand, dict):
+                        continue
+                    c_name = str(cand.get("name") or "").strip()
+                    if c_name and self._observe_hero_exclusive_item(
+                        None, source="unique_modal", label=c_name
+                    ):
+                        switched = True
+        return switched
+
+    def _handle_preturn_relic_or_boon(
+        self, *args: Any, **kwargs: Any
+    ) -> tuple[Any, GameState, int]:
+        """Wrap Relic/Unique modal handling so observed hero Uniques trigger hero self-correction."""
+        executed_ops = kwargs.get("executed_ops")
+        if executed_ops is None and len(args) >= 5:
+            executed_ops = args[4]
+        pre_len = len(executed_ops) if isinstance(executed_ops, list) else 0
+        res = super()._handle_preturn_relic_or_boon(*args, **kwargs)
+        if isinstance(executed_ops, list):
+            self._scan_reward_ops_for_hero_evidence(executed_ops[pre_len:])
+        return res
 
     def set_hero(self, hero: str) -> None:
         """Switch active hero strategy, policy, catalog view, and planner (for Random Hero runs)."""
@@ -443,7 +713,7 @@ class BackpackShopTurnAction(
             self._hero_def = load_heroes().get(self._hero)
         except (FileNotFoundError, OSError, ValueError):
             self._hero_def = None
-        self._opt_strategy = load_optimized_strategy(self._hero, self._rank) or {}
+        self._opt_strategy = _load_live_optimized_strategy(self._hero, self._rank)
         if self._shop_matcher is not None and self._settle_delay_s > 0:
             self._shop_matcher = ShopMatcher(
                 allowed_ids=set(self._hero_catalog.items),
@@ -528,6 +798,247 @@ class BackpackShopTurnAction(
                     return _cell_center(active_cal, coord)
         return _storage_center(active_cal, 0)
 
+
+    def _record_turn_sell(
+        self,
+        item_id: str,
+        name: str | None = None,
+        *,
+        cost: int | None = None,
+        refund_gold: int | None = None,
+        round_num: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Record an in-turn sale for anti-rebuy and Backpack Brawl's single-slot Buyback memory."""
+        raw_id = (item_id or "").strip()
+        raw_name = (name or "").strip()
+        if not raw_id and not raw_name:
+            return None
+        resolved_id = self._resolve_catalog_item_id(raw_id or None, raw_name or raw_id)
+        if not resolved_id or resolved_id == "item":
+            return None
+        cat_item = self._catalog.items.get(resolved_id)
+        resolved_name = raw_name or (
+            cat_item.name if cat_item is not None else resolved_id.replace("_", " ").title()
+        )
+        if refund_gold is not None and int(refund_gold) > 0:
+            eff_refund = int(refund_gold)
+        elif cost is not None and int(cost) > 0:
+            eff_refund = (int(cost) + 1) // 2
+        elif cat_item is not None and int(cat_item.cost) > 0:
+            eff_refund = (int(cat_item.cost) + 1) // 2
+        elif cat_item is not None and int(cat_item.sell_value) > 0:
+            eff_refund = int(cat_item.sell_value)
+        else:
+            eff_refund = 1
+        eff_round = int(
+            round_num
+            if round_num is not None
+            else (getattr(self._tracker, "round_num", None) or 1)
+        )
+        self._turn_sold_ids.add(resolved_id)
+        entry: dict[str, Any] = {
+            "item_id": resolved_id,
+            "name": resolved_name,
+            "refund_gold": eff_refund,
+            "round_num": eff_round,
+        }
+        # Exact Backpack Brawl store-sell-memory rule: only the single most-recently-sold
+        # item remains repurchaseable for its exact sale refund until another sell or turn end.
+        self._last_sold_buyback = entry
+        return entry
+
+    def _is_self_craft_item(self, item_id: str) -> bool:
+        """Return True if `item_id` participates in a self-merge recipe (X+X or >=2x X)."""
+        key = item_id.strip().lower()
+        if not key:
+            return False
+        for rec in self._catalog.recipes.values():
+            if len(rec.ingredients) >= 2 and rec.ingredients[0] == key and rec.ingredients[1] == key:
+                return True
+        for m_ings, _m_res in getattr(self._catalog, "multi_recipes", ()):
+            if sum(1 for ing in m_ings if ing == key) >= 2:
+                return True
+        return False
+
+    def evaluate_buyback_after_reroll(
+        self,
+        current_state: GameState,
+        *,
+        shop_offer_ids: Iterable[tuple[str, int]] | None = None,
+        gold: int | None = None,
+        execute_drag: bool = False,
+    ) -> dict[str, Any] | None:
+        """Evaluate whether the single-slot `_last_sold_buyback` item now completes a 1-step craft.
+
+        Logs a structured `[BUYBACK]` thought when a zero-loss profitable buyback opportunity
+        appears after a reroll. Live sell-box drag stays fail-closed (`execute_drag` opt-in with
+        verified sell-box buyback coordinates required) so the bot never mis-drags.
+        """
+        del execute_drag  # Fail closed until live 1752x2800 sell-box buyback coords are verified.
+        bb = self._last_sold_buyback
+        if not isinstance(bb, dict):
+            return None
+        bb_id = str(bb.get("item_id") or "").strip().lower()
+        bb_name = str(bb.get("name") or bb_id)
+        refund_gold = int(bb.get("refund_gold") or 0)
+        bb_round = bb.get("round_num")
+        if not bb_id or refund_gold <= 0:
+            return None
+        if (
+            current_state.round_num is not None
+            and bb_round is not None
+            and int(current_state.round_num) != int(bb_round)
+        ):
+            return None
+
+        avail_gold = (
+            int(gold)
+            if gold is not None
+            else (
+                int(self._tracker.gold)
+                if self._tracker is not None
+                else int(current_state.gold if current_state.gold is not None else 0)
+            )
+        )
+        if avail_gold < refund_gold:
+            return None
+
+        board_ids = (
+            [ti.item_id for ti in self._tracker.placed_items]
+            if self._tracker is not None
+            else [p.item_id for p in current_state.grid.placed_items]
+        )
+
+        # Map each rolled shop offer item_id -> minimum rolled cost.
+        rolled_offers: dict[str, int] = {}
+        if shop_offer_ids is not None:
+            for raw_oid, raw_cost in shop_offer_ids:
+                oid = self._resolve_catalog_item_id(str(raw_oid), str(raw_oid)).strip().lower()
+                if not oid:
+                    continue
+                c_val = max(0, int(raw_cost))
+                if oid not in rolled_offers or c_val < rolled_offers[oid]:
+                    rolled_offers[oid] = c_val
+        else:
+            for offer in current_state.shop_offers:
+                if not offer.item_id:
+                    continue
+                oid = self._resolve_catalog_item_id(offer.item_id, offer.item_id).strip().lower()
+                cat_o = self._catalog.items.get(oid)
+                if cat_o is not None and cat_o.is_bag:
+                    continue
+                c_val = (
+                    int(offer.cost)
+                    if offer.cost is not None
+                    else (int(cat_o.cost) if cat_o is not None else 0)
+                )
+                if oid not in rolled_offers or c_val < rolled_offers[oid]:
+                    rolled_offers[oid] = max(0, c_val)
+
+        best_opp: tuple[float, dict[str, Any]] | None = None
+
+        def _consider(res_id: str, partner_id: str, source: str, partner_cost: int) -> None:
+            nonlocal best_opp
+            total_needed = refund_gold + partner_cost
+            if total_needed > avail_gold:
+                return
+            res_def = self._catalog.items.get(res_id)
+            res_name = res_def.name if res_def is not None else res_id.replace("_", " ").title()
+            rank_val = (
+                float(res_def.base_power) + float(res_def.cost)
+                if res_def is not None
+                else 1.0
+            )
+            opp = {
+                "item_id": bb_id,
+                "name": bb_name,
+                "refund_gold": refund_gold,
+                "partner_id": partner_id,
+                "partner_source": source,
+                "partner_cost": partner_cost,
+                "result_id": res_id,
+                "result_name": res_name,
+                "total_gold_needed": total_needed,
+                "executed": False,
+            }
+            if best_opp is None or rank_val > best_opp[0]:
+                best_opp = (rank_val, opp)
+
+        # Delegate craft eligibility to `score_craft_path` so hero restrictions, dead forge-bar
+        # merges on non-forge heroes (e.g. Chana iron_bar -> steel_bar), and unused shared results
+        # stay consistent with live shop scoring.
+        norm_board = [str(bid).strip().lower() for bid in board_ids if bid]
+        cpath_board = score_craft_path(bb_id, norm_board, self._catalog, hero=self._hero)
+        board_direct_set = set(cpath_board.direct_results)
+        for res_id in cpath_board.direct_results:
+            partner = next(iter(cpath_board.partner_ids), bb_id)
+            _consider(res_id, partner, "board", 0)
+
+        for oid, offer_cost in rolled_offers.items():
+            if refund_gold + offer_cost > avail_gold:
+                continue
+            cpath_offer = score_craft_path(
+                bb_id,
+                [*norm_board, oid],
+                self._catalog,
+                hero=self._hero,
+            )
+            for res_id in cpath_offer.direct_results:
+                if res_id not in board_direct_set or oid in cpath_offer.partner_ids:
+                    _consider(res_id, oid, "shop_offer", offer_cost)
+
+        if best_opp is None:
+            return None
+        opp_out = best_opp[1]
+        self._think(
+            "BUYBACK",
+            f"Zero-loss buyback opportunity: {bb_name} ({refund_gold}g) + "
+            f"{opp_out['partner_id']} ({opp_out['partner_source']}, {opp_out['partner_cost']}g) "
+            f"-> {opp_out['result_name']} (total {opp_out['total_gold_needed']}g <= {avail_gold}g; fail-closed log only)",
+            level="info",
+            meta=opp_out,
+        )
+        return opp_out
+
+    def _sell_untracked_weak_board_cell(self, *args: Any, **kwargs: Any) -> tuple[bool, Any]:
+        """Wrap board sell-carve so confirmed sells update `_turn_sold_ids` & `_last_sold_buyback`."""
+        executed_ops = kwargs.get("executed_ops")
+        if executed_ops is None and len(args) >= 7:
+            executed_ops = args[6]
+        pre_len = len(executed_ops) if isinstance(executed_ops, list) else 0
+        sold, frame = super()._sell_untracked_weak_board_cell(*args, **kwargs)
+        if sold and isinstance(executed_ops, list):
+            round_num = kwargs.get("round_num")
+            if round_num is None and len(args) >= 4:
+                round_num = args[3]
+            for op in executed_ops[pre_len:]:
+                if isinstance(op, dict) and op.get("kind") == "sell_visual_weak":
+                    self._record_turn_sell(
+                        str(op.get("item_id") or op.get("name") or ""),
+                        name=str(op.get("name") or "") or None,
+                        round_num=int(round_num) if round_num is not None else None,
+                    )
+        return sold, frame
+
+    def _try_upgrade_swap(self, *args: Any, **kwargs: Any) -> tuple[bool, Any, int]:
+        """Wrap upgrade swaps so sold victims update `_turn_sold_ids` & `_last_sold_buyback`."""
+        executed_ops = kwargs.get("executed_ops")
+        pre_len = len(executed_ops) if isinstance(executed_ops, list) else 0
+        swapped, frame, new_gold = super()._try_upgrade_swap(*args, **kwargs)
+        if swapped and isinstance(executed_ops, list):
+            round_num = kwargs.get("round_num")
+            for op in executed_ops[pre_len:]:
+                if (
+                    isinstance(op, dict)
+                    and op.get("kind") == "upgrade_swap_out"
+                    and op.get("to") == "sell"
+                    and op.get("item_id")
+                ):
+                    self._record_turn_sell(
+                        str(op["item_id"]),
+                        round_num=int(round_num) if round_num is not None else None,
+                    )
+        return swapped, frame, new_gold
 
     def _resolve_catalog_item_id(self, item_id: str | None, label: str) -> str:
         """Resolve a tooltip label or raw item_id against the full catalog via slugify_name."""
@@ -630,15 +1141,55 @@ class BackpackShopTurnAction(
                 and self._dinov2_matcher is not None
                 and self._obb_detector is not None
             ):
+                cur_round_sync = int(
+                    observed.round_num
+                    or (self._tracker.round_num if self._tracker is not None else 1)
+                    or 1
+                )
+                unfiltered_board_probe = (
+                    self._is_random_hero_mode
+                    and not self._hero_locked_by_exclusive
+                    and cur_round_sync <= 2
+                )
+                board_hero_arg: str | None = None if unfiltered_board_probe else self._hero
                 vis_placed, vis_storage, vis_meta = self._dinov2_matcher.recognize_board_and_storage(
                     frame,
                     self._calibration,
                     union_mask,
                     self._obb_detector,
                     occupied_cells=occ,
-                    hero=self._hero,
+                    hero=board_hero_arg,
                 )
-                self._last_visual_sync = dict(vis_meta)
+                if (
+                    not vis_placed
+                    and not vis_storage
+                    and board_hero_arg is not None
+                    and not self._hero_locked_by_exclusive
+                    and cur_round_sync <= 2
+                ):
+                    vis_placed, vis_storage, vis_meta = self._dinov2_matcher.recognize_board_and_storage(
+                        frame,
+                        self._calibration,
+                        union_mask,
+                        self._obb_detector,
+                        occupied_cells=occ,
+                        hero=None,
+                    )
+                for vp in vis_placed:
+                    self._observe_hero_exclusive_item(vp.item_id, source="dinov2_board")
+                for vs_id in vis_storage:
+                    self._observe_hero_exclusive_item(vs_id, source="dinov2_storage")
+                vis_sync_meta = dict(vis_meta)
+                vis_sync_meta["board_placements"] = [
+                    {
+                        "item_id": p.item_id,
+                        "origin": [p.origin.row, p.origin.col],
+                        "rotation": int(p.rotation),
+                    }
+                    for p in vis_placed
+                ]
+                self._last_visual_sync = vis_sync_meta
+                self._last_visual_placed = list(vis_placed)
                 visual_authoritative = True
                 storage_scanned = bool(vis_meta.get("scanned_storage", False))
                 observed_grid = GridState(
@@ -655,15 +1206,18 @@ class BackpackShopTurnAction(
                     f"{len(vis_placed)} board + {len(vis_storage)} storage IDs in {vis_meta.get('elapsed_ms', 0.0)}ms",
                     meta=vis_meta,
                 )
-            elif observed_grid.placed_items:
-                observed_grid = GridState(
-                    rows=observed_grid.rows,
-                    cols=observed_grid.cols,
-                    unlocked_mask=observed_grid.unlocked_mask,
-                    bag_bonuses=observed_grid.bag_bonuses,
-                    placed_items=[],
-                    storage_items=observed_grid.storage_items,
-                )
+            else:
+                self._last_visual_sync = {}
+                self._last_visual_placed = []
+                if observed_grid.placed_items:
+                    observed_grid = GridState(
+                        rows=observed_grid.rows,
+                        cols=observed_grid.cols,
+                        unlocked_mask=observed_grid.unlocked_mask,
+                        bag_bonuses=observed_grid.bag_bonuses,
+                        placed_items=[],
+                        storage_items=observed_grid.storage_items,
+                    )
         self._tracker.reconcile_observation(
             observed_grid,
             occupied_cells=occ,
@@ -730,8 +1284,14 @@ class BackpackShopTurnAction(
         scanned_board_cells: set[Coord] = set()
         self._turn_skipped_storage_xy: list[tuple[int, int]] = []
         self._turn_bounced_bag_xy: list[tuple[int, int, int, int]] = []
+        self._turn_sold_ids = set()
+        self._last_sold_buyback = None
         board_carve_exhausted = False
         self._upgrade_swaps_this_turn = 0
+        self._critical_spill_detected = False
+        self._critical_spill_occ_drop = 0
+        failsafe_events: list[dict[str, Any]] = []
+        pending_post_reroll_buyback_check = False
 
         # Fast mid-turn refresh helper: round/lives/trophies never change mid-shop, and
         # CUDA DINOv2 supersedes legacy parse_grid templates when loaded.
@@ -867,13 +1427,62 @@ class BackpackShopTurnAction(
             else float("inf")
         )
 
-        # Pre-rescue Storage junk purge (R4+ when >=3 blobs sit in Storage): sell relic-spawned
-        # Rocks/Coal/Ore/Feathers/Cacti (and Enoch overflow Harvest Pumpkins) BEFORE rescuing!
+        # Critical Storage / Board Spill Failsafe (pre-shop): engage automatically before normal
+        # sweeps when Storage is severely jammed or deadlocked across turns so unplaceable bags &
+        # overflow clear before Pass 1 shopping.
         storage_sells = 0
         ran_pre_sell = False
         pre_sell_blob_cnt = 0
         if (
             self._settle_delay_s > 0
+            and last_frame is not None
+            and time.monotonic() < turn_deadline - 35.0
+        ):
+            fs_pre_blobs = _find_storage_item_blobs(last_frame, cal)
+            fs_pre_occ = (
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set()
+            )
+            fs_pre_empty = len(
+                _find_empty_unlocked_cells(current_state.grid.unlocked_mask, fs_pre_occ)
+            )
+            fs_should, fs_reason = assess_critical_storage_failsafe(
+                storage_blob_count=len(fs_pre_blobs),
+                empty_cells=fs_pre_empty,
+                critical_spill_detected=bool(getattr(self, "_critical_spill_detected", False)),
+                consecutive_jammed_turns=int(getattr(self, "_consecutive_jammed_storage_turns", 0)),
+                board_occ_drop=int(getattr(self, "_critical_spill_occ_drop", 0)),
+                round_num=int(current_state.round_num or 1),
+            )
+            if fs_should:
+                fs_budget_s = min(
+                    45.0 * lat_scale,
+                    max(20.0, turn_deadline - time.monotonic() - 35.0),
+                )
+                last_frame, current_state, fs_rep = self._run_critical_storage_failsafe(
+                    last_frame,
+                    current_state,
+                    cal,
+                    dy_off,
+                    executed_ops,
+                    reason=f"pre_shop:{fs_reason}",
+                    deadline_ts=time.monotonic() + fs_budget_s,
+                )
+                failsafe_events.append(fs_rep)
+                fs_sold = int(fs_rep.get("sold", 0))
+                storage_sells += fs_sold
+                sells += fs_sold
+                ran_pre_sell = True
+                pre_sell_blob_cnt = int(fs_rep.get("blobs_after", len(fs_pre_blobs)))
+                if current_state.gold is not None:
+                    init_gold = int(current_state.gold)
+
+        # Pre-rescue Storage junk purge (R4+ when >=3 blobs sit in Storage): sell relic-spawned
+        # Rocks/Coal/Ore/Feathers/Cacti (and Enoch overflow Harvest Pumpkins) BEFORE rescuing!
+        if (
+            not ran_pre_sell
+            and self._settle_delay_s > 0
             and (current_state.round_num or 1) >= 4
             and last_frame is not None
             and time.monotonic() < pre_shop_deadline
@@ -1146,7 +1755,14 @@ class BackpackShopTurnAction(
                 sx, sy = bag_offer.drag_xy or _shop_center(cal, bag_offer.slot_index)
                 dx, dy = bag_target_xy
                 self._controller.drag(
-                    sx, sy, dx, min(cal.resolution.height - 110, dy + bag_dy_off), duration_ms=450
+                    sx,
+                    sy,
+                    dx,
+                    min(
+                        cal.resolution.height - max(60, round(110 * cal.resolution.height / 2400)),
+                        dy + bag_dy_off,
+                    ),
+                    duration_ms=450,
                 )
                 executed_ops.append(
                     {"kind": "buy_bag", "slot_index": bag_offer.slot_index, "item_id": bag_offer.item_id}
@@ -1179,6 +1795,7 @@ class BackpackShopTurnAction(
                     if a.op.kind == "buy"
                     and a.op.slot_index is not None
                     and a.op.slot_index not in tried_slots
+                    and a.op.item_id not in self._turn_sold_ids
                 ]
                 sell_actions = [
                     a
@@ -1222,7 +1839,14 @@ class BackpackShopTurnAction(
                         else dy_off
                     )
                     self._controller.drag(
-                        sx, sy, dx, min(cal.resolution.height - 110, dy + buy_dy), duration_ms=450
+                        sx,
+                        sy,
+                        dx,
+                        min(
+                            cal.resolution.height - max(60, round(110 * cal.resolution.height / 2400)),
+                            dy + buy_dy,
+                        ),
+                        duration_ms=450,
                     )
                     executed_ops.append(
                         {"kind": "buy", "slot_index": op.slot_index, "item_id": op.item_id}
@@ -1272,6 +1896,11 @@ class BackpackShopTurnAction(
                         refund = self._tracker.record_sell(
                             item_id=sell_op.item_id, catalog=self._catalog
                         )
+                        self._record_turn_sell(
+                            sell_op.item_id,
+                            refund_gold=refund if refund > 0 else None,
+                            round_num=current_state.round_num,
+                        )
                         current_state = self._tracker.to_game_state(
                             screen=current_state.screen,
                             shop_offers=current_state.shop_offers,
@@ -1279,6 +1908,11 @@ class BackpackShopTurnAction(
                         weapons_bought = self._tracker.stamina_weapon_count(self._catalog)
                         if refund == 0 and current_state.gold is not None:
                             current_state.gold += 1
+                    elif sell_op.item_id is not None:
+                        self._record_turn_sell(
+                            sell_op.item_id,
+                            round_num=current_state.round_num,
+                        )
                     did_shop_op = True
 
             if not did_shop_op and allow_unknown_buys:
@@ -1294,14 +1928,18 @@ class BackpackShopTurnAction(
                 drop_unlisted_cnt = 0
                 drop_capped_cnt = 0
                 unknown_samples: list[list[str]] = []
-                board_ids_ctx: list[str] = (
+                board_only_ids_ctx: list[str] = (
                     [ti.item_id for ti in self._tracker.placed_items]
-                    + [
-                        s if isinstance(s, str) else s.item_id
-                        for s in self._tracker.storage_items
-                    ]
                     if self._tracker is not None
                     else [p.item_id for p in current_state.grid.placed_items]
+                )
+                storage_ids_ctx: list[str] = (
+                    [
+                        s if isinstance(s, str) else s.item_id
+                        for s in (self._tracker.storage_items or current_state.grid.storage_items)
+                    ]
+                    if self._tracker is not None
+                    else list(current_state.grid.storage_items)
                 )
                 # Batch-match all uncached shop slots via wood-shelf rot=0 CUDA DINOv2 (~70ms total,
                 # zero ADB taps!) with coin-anchored segmentation, aspect-ratio, and soft cost priors.
@@ -1317,13 +1955,30 @@ class BackpackShopTurnAction(
                         and o.cost is not None
                     ]
                     if dino_offers:
+                        unfiltered_shop_probe = (
+                            self._is_random_hero_mode
+                            and not self._hero_locked_by_exclusive
+                            and round_num <= 2
+                        )
+                        shop_dino_hero: str | None = None if unfiltered_shop_probe else self._hero
                         try:
                             if hasattr(self._dinov2_matcher, "identify_shop_offers"):
                                 dinov2_shop_hits = self._dinov2_matcher.identify_shop_offers(
                                     last_frame,
                                     dino_offers,
-                                    hero=self._hero,
+                                    hero=shop_dino_hero,
                                 )
+                                if (
+                                    not dinov2_shop_hits
+                                    and shop_dino_hero is not None
+                                    and not self._hero_locked_by_exclusive
+                                    and round_num <= 2
+                                ):
+                                    dinov2_shop_hits = self._dinov2_matcher.identify_shop_offers(
+                                        last_frame,
+                                        dino_offers,
+                                        hero=None,
+                                    )
                             else:
                                 fh_d, fw_d = int(last_frame.shape[0]), int(last_frame.shape[1])
                                 win_d = max(64, int(170 * fw_d / 1080))
@@ -1340,7 +1995,7 @@ class BackpackShopTurnAction(
                                         valid_dino_offers.append(o)
                                 if dino_crops:
                                     batch_cands = self._dinov2_matcher.identify_crops(
-                                        dino_crops, hero=self._hero, top_k=2
+                                        dino_crops, hero=shop_dino_hero, top_k=2
                                     )
                                     for o_d, cands in zip(valid_dino_offers, batch_cands, strict=True):
                                         if len(cands) < 2:
@@ -1368,625 +2023,704 @@ class BackpackShopTurnAction(
                                         )
                         except (OSError, RuntimeError, ValueError, IndexError, TypeError, AttributeError):
                             dinov2_shop_hits.clear()
+                    for hit_id_h, _hit_sc_h in dinov2_shop_hits.values():
+                        self._observe_hero_exclusive_item(hit_id_h, source="dinov2_shop")
 
-                for o in current_state.shop_offers:
-                    if (
-                        o.slot_index in tried_slots
-                        or o.drag_xy is None
-                        or o.cost is None
-                    ):
-                        continue
-                    is_affordable = o.cost <= gold
-                    # Inspect unaffordable offers if within 5g (Lock/Reserve) OR if high-cost (>=8g,
-                    # likely Epic/Legendary/Mythic) and we can still afford a cheap Banishing Stone.
-                    can_banish_probe = (
-                        o.cost >= 8
-                        and self._banish_uses < 5
-                        and gold >= (1 + self._banish_uses) + 3
-                    )
-                    if not is_affordable and o.cost > gold + 5 and not can_banish_probe:
-                        if (o.slot_index, "too_expensive") not in announced_skips:
-                            announced_skips.add((o.slot_index, "too_expensive"))
-                            self._think(
-                                "SKIP",
-                                f"Ignoring shop slot #{o.slot_index} ({o.cost}g > {gold}g; outside 5g Lock & Banish window)",
-                                level="muted",
-                                meta={"slot": o.slot_index, "cost": o.cost, "gold": gold},
-                            )
-                        continue
-                    tip: ItemTooltip | None = None
-                    if o.item_id is None and last_frame is not None:
-                        if o.slot_index in slot_tooltips:
-                            tip = slot_tooltips[o.slot_index]
-                        else:
-                            # Fast path: CUDA DINOv2 batch hit or ShopMatcher (zero ADB taps!) before tooltip OCR.
-                            matched_id: str | None = None
-                            matched_conf: float = 0.0
-                            matched_src: str = "sprite_match"
-                            if o.slot_index in dinov2_shop_hits:
-                                matched_id, matched_conf = dinov2_shop_hits[o.slot_index]
-                                matched_src = "dinov2_shop"
-                            elif self._shop_matcher is not None and self._shop_matcher.template_count > 0:
-                                fh_s, fw_s = int(last_frame.shape[0]), int(last_frame.shape[1])
-                                sx_m, sy_m = int(o.drag_xy[0]), int(o.drag_xy[1])
-                                win_m = max(64, int(140 * fw_s / 1080))
-                                crop_m = last_frame[
-                                    max(0, sy_m - win_m // 2) : min(fh_s, sy_m + win_m // 2),
-                                    max(0, sx_m - win_m // 2) : min(fw_s, sx_m + win_m // 2),
-                                ]
-                                m_res = self._shop_matcher.match_slot(crop_m)
-                                if m_res.is_confident and m_res.item_id in self._catalog.items:
-                                    matched_id = m_res.item_id
-                                    matched_conf = float(getattr(m_res, "score", 0.0) or 0.0)
-                            if matched_id is not None:
-                                cat_m = self._catalog.get_item(matched_id)
-                                tags_m = {t.lower() for t in cat_m.tags}
-                                cat_str_m = (
-                                    "bag"
-                                    if cat_m.is_bag
-                                    else (
-                                        "weapon"
-                                        if "weapon" in tags_m
+                slot_tip_sources: dict[int, str] = {}
+                for _rescore_pass in range(2):
+                    if _rescore_pass > 0:
+                        planned_scored_offers = []
+                        offer_meta_by_slot = {}
+                        drop_unknown_cnt = 0
+                        drop_unlisted_cnt = 0
+                        drop_capped_cnt = 0
+                        unknown_samples = []
+                        announced_skips = {
+                            k for k in announced_skips if k[1] not in ("drop_capped", "unaffordable_scored")
+                        }
+                    hero_switched_in_pass = False
+                    for o in current_state.shop_offers:
+                        if (
+                            o.slot_index in tried_slots
+                            or o.drag_xy is None
+                            or o.cost is None
+                        ):
+                            continue
+                        is_affordable = o.cost <= gold
+                        # Inspect unaffordable offers if within 5g (Lock/Reserve) OR if high-cost (>=8g,
+                        # likely Epic/Legendary/Mythic) and we can still afford a cheap Banishing Stone.
+                        can_banish_probe = (
+                            o.cost >= 8
+                            and self._banish_uses < 5
+                            and gold >= (1 + self._banish_uses) + 3
+                        )
+                        if not is_affordable and o.cost > gold + 5 and not can_banish_probe:
+                            if (o.slot_index, "too_expensive") not in announced_skips:
+                                announced_skips.add((o.slot_index, "too_expensive"))
+                                self._think(
+                                    "SKIP",
+                                    f"Ignoring shop slot #{o.slot_index} ({o.cost}g > {gold}g; outside 5g Lock & Banish window)",
+                                    level="muted",
+                                    meta={"slot": o.slot_index, "cost": o.cost, "gold": gold},
+                                )
+                            continue
+                        tip: ItemTooltip | None = None
+                        tip_src: str = slot_tip_sources.get(o.slot_index, "ocr_tooltip")
+                        if o.item_id is None and last_frame is not None:
+                            if o.slot_index in slot_tooltips:
+                                tip = slot_tooltips[o.slot_index]
+                            else:
+                                # Fast path: CUDA DINOv2 batch hit or ShopMatcher (zero ADB taps!) before tooltip OCR.
+                                matched_id: str | None = None
+                                matched_conf: float = 0.0
+                                matched_src: str = "sprite_match"
+                                if o.slot_index in dinov2_shop_hits:
+                                    matched_id, matched_conf = dinov2_shop_hits[o.slot_index]
+                                    matched_src = "dinov2_shop"
+                                elif self._shop_matcher is not None and self._shop_matcher.template_count > 0:
+                                    fh_s, fw_s = int(last_frame.shape[0]), int(last_frame.shape[1])
+                                    sx_m, sy_m = int(o.drag_xy[0]), int(o.drag_xy[1])
+                                    win_m = max(64, int(140 * fw_s / 1080))
+                                    crop_m = last_frame[
+                                        max(0, sy_m - win_m // 2) : min(fh_s, sy_m + win_m // 2),
+                                        max(0, sx_m - win_m // 2) : min(fw_s, sx_m + win_m // 2),
+                                    ]
+                                    m_res = self._shop_matcher.match_slot(crop_m)
+                                    if m_res.is_confident and m_res.item_id in self._catalog.items:
+                                        matched_id = m_res.item_id
+                                        matched_conf = float(getattr(m_res, "score", 0.0) or 0.0)
+                                if matched_id is not None:
+                                    cat_m = self._catalog.get_item(matched_id)
+                                    tags_m = {t.lower() for t in cat_m.tags}
+                                    cat_str_m = (
+                                        "bag"
+                                        if cat_m.is_bag
                                         else (
-                                            "armor"
-                                            if "armor" in tags_m
-                                            else ("food" if "food" in tags_m else "accessory")
+                                            "weapon"
+                                            if "weapon" in tags_m
+                                            else (
+                                                "armor"
+                                                if "armor" in tags_m
+                                                else ("food" if "food" in tags_m else "accessory")
+                                            )
                                         )
                                     )
-                                )
-                                has_craft_m = any(
-                                    matched_id in r.ingredients for r in self._catalog.recipes.values()
-                                ) or any(
-                                    matched_id in m_ings
-                                    for m_ings, _ in getattr(self._catalog, "multi_recipes", ())
-                                )
-                                tip = ItemTooltip(
-                                    name=cat_m.name,
-                                    rarity=cat_m.rarity.lower(),
-                                    category=cat_str_m,
-                                    stamina_cost=float(getattr(cat_m, "stamina_cost", 0.0)),
-                                    is_bag=cat_m.is_bag,
-                                    has_craft=has_craft_m,
-                                )
-                                slot_tooltips[o.slot_index] = tip
-                                self._think(
-                                    "INSPECT",
-                                    f"Observed slot #{o.slot_index} ({o.cost}g, {matched_src} {matched_conf:.2f}) -> "
-                                    f"{tip.name} ({tip.rarity}, {tip.category}, stam={tip.stamina_cost:g}"
-                                    f"{', craft' if tip.has_craft else ''})",
-                                    meta={
-                                        "slot": o.slot_index,
-                                        "cost": o.cost,
-                                        "name": tip.name,
-                                        "rarity": tip.rarity,
-                                        "source": matched_src,
-                                    },
-                                )
-                            elif is_affordable:
-                                tip = inspect_shop_offer_tooltip(
-                                    self._controller,
-                                    self._recognizer,
-                                    last_frame,
-                                    o.drag_xy,
-                                    self._tooltip_cache,
-                                    cache_path=self._tooltip_cache_path,
-                                    catalog=self._catalog,
-                                    slot_index=o.slot_index,
-                                    cost=o.cost,
-                                    on_event=self._think,
-                                )
-                                slot_tooltips[o.slot_index] = tip
-                            else:
-                                # Skip OCR tap on unaffordable uncached slots to preserve round speed.
-                                if (o.slot_index, "unaffordable_uncached") not in announced_skips:
-                                    announced_skips.add((o.slot_index, "unaffordable_uncached"))
+                                    has_craft_m = any(
+                                        matched_id in r.ingredients for r in self._catalog.recipes.values()
+                                    ) or any(
+                                        matched_id in m_ings
+                                        for m_ings, _ in getattr(self._catalog, "multi_recipes", ())
+                                    )
+                                    tip = ItemTooltip(
+                                        name=cat_m.name,
+                                        rarity=cat_m.rarity.lower(),
+                                        category=cat_str_m,
+                                        stamina_cost=float(getattr(cat_m, "stamina_cost", 0.0)),
+                                        is_bag=cat_m.is_bag,
+                                        has_craft=has_craft_m,
+                                    )
+                                    slot_tooltips[o.slot_index] = tip
+                                    tip_src = matched_src
+                                    slot_tip_sources[o.slot_index] = tip_src
                                     self._think(
-                                        "SKIP",
-                                        f"Skipping OCR tap on unaffordable slot #{o.slot_index} ({o.cost}g vs {gold}g; no sprite match)",
-                                        level="muted",
-                                        meta={"slot": o.slot_index, "cost": o.cost, "gold": gold},
+                                        "INSPECT",
+                                        f"Observed slot #{o.slot_index} ({o.cost}g, {matched_src} {matched_conf:.2f}) -> "
+                                        f"{tip.name} ({tip.rarity}, {tip.category}, stam={tip.stamina_cost:g}"
+                                        f"{', craft' if tip.has_craft else ''})",
+                                        meta={
+                                            "slot": o.slot_index,
+                                            "cost": o.cost,
+                                            "name": tip.name,
+                                            "rarity": tip.rarity,
+                                            "source": matched_src,
+                                        },
                                     )
-                                continue
-                    elif o.item_id is not None and o.item_id in self._catalog.items:
-                        cat_it = self._catalog.get_item(o.item_id)
-                        tags_low = {t.lower() for t in cat_it.tags}
-                        cat_str = (
-                            "bag"
-                            if cat_it.is_bag
-                            else (
-                                "weapon"
-                                if "weapon" in tags_low
-                                else ("armor" if "armor" in tags_low else "accessory")
-                            )
-                        )
-                        has_craft = any(
-                            o.item_id in r.ingredients for r in self._catalog.recipes.values()
-                        )
-                        tip = ItemTooltip(
-                            name=cat_it.name,
-                            rarity=cat_it.rarity.lower(),
-                            category=cat_str,
-                            stamina_cost=float(getattr(cat_it, "stamina_cost", 0.0)),
-                            is_bag=cat_it.is_bag,
-                            has_craft=has_craft,
-                        )
-                    if o.item_id is None and tip is not None and not tip.is_bag:
-                        chk_id = self._resolve_catalog_item_id(None, tip.name)
-                        t_name = tip.name.strip()
-                        t_low = t_name.lower()
-                        # PM-069: If tooltip OCR captures a battle-end banner ("Defeat!",
-                        # "Victory!", "Fight statistics"), we are no longer in SHOP — abort
-                        # immediately before executing any drags or post-shop Fight! taps.
-                        raw_tip_joined = " ".join(tip.raw_texts[:4]).lower()
-                        if t_low in ("defeat!", "defeat", "victory!", "victory", "match over") or any(
-                            kw in raw_tip_joined
-                            for kw in ("defeat!", "victory!", "match over", "fight statistics")
-                        ):
-                            left_shop_mid_turn = True
-                            left_shop_screen = "battle_end"
-                            self._think(
-                                "SCREEN",
-                                f"Detected non-SHOP screen ('{t_name}') during tooltip scan — aborting shop turn immediately",
-                                level="warn",
-                            )
-                            break
-                        if t_low in ("", "unknown"):
-                            # PM-057: If a shop tooltip reads empty/unknown mid-pass, check whether
-                            # an Android ANR dialog popped over the Shop and tap "Wait" immediately.
-                            if last_frame is not None and self._settle_delay_s > 0:
-                                pre_anr_n = len(executed_ops)
-                                anr_chk_f = self._controller.screencap()
-                                if anr_chk_f is not None:
-                                    last_frame = self._dismiss_dimmed_modal_if_open(
-                                        anr_chk_f, executed_ops
+                                elif is_affordable:
+                                    tip = inspect_shop_offer_tooltip(
+                                        self._controller,
+                                        self._recognizer,
+                                        last_frame,
+                                        o.drag_xy,
+                                        self._tooltip_cache,
+                                        cache_path=self._tooltip_cache_path,
+                                        catalog=self._catalog,
+                                        slot_index=o.slot_index,
+                                        cost=o.cost,
+                                        on_event=self._think,
                                     )
+                                    slot_tooltips[o.slot_index] = tip
+                                    tip_src = "ocr_tooltip"
+                                    slot_tip_sources[o.slot_index] = tip_src
                                     if (
-                                        len(executed_ops) > pre_anr_n
-                                        and executed_ops[-1].get("kind") == "dismiss_android_anr"
+                                        self._settle_delay_s > 0
+                                        and type(self._controller).__name__ != "DryRunController"
+                                        and tip.name
+                                        and tip.name.lower() != "unknown"
                                     ):
-                                        continue
-                            drop_unknown_cnt += 1
-                            if len(unknown_samples) < 2:
-                                unknown_samples.append(list(tip.raw_texts[:4]))
-                            if (o.slot_index, "drop_unknown") not in announced_skips:
-                                announced_skips.add((o.slot_index, "drop_unknown"))
+                                        try:
+                                            from backpack_brawl_bot.models.collection_registry import (
+                                                extract_level_from_texts,
+                                                get_collection_registry,
+                                            )
+
+                                            reg_res = get_collection_registry().register_observed_item(
+                                                tip.name,
+                                                catalog=self._catalog,
+                                                level=extract_level_from_texts(tip.raw_texts),
+                                                hero_hint=self._hero,
+                                                source="shop_tooltip",
+                                            )
+                                            if reg_res.was_new:
+                                                self._think(
+                                                    "DB",
+                                                    f"Registered newly unlocked {reg_res.kind}: {reg_res.item_name} ({reg_res.item_id})",
+                                                    meta={"item_id": reg_res.item_id, "kind": reg_res.kind},
+                                                )
+                                        except Exception as exc:  # noqa: BLE001
+                                            self._think("DB", f"Unlock registration skipped: {exc}", level="muted")
+                                else:
+                                    # Skip OCR tap on unaffordable uncached slots to preserve round speed.
+                                    if (o.slot_index, "unaffordable_uncached") not in announced_skips:
+                                        announced_skips.add((o.slot_index, "unaffordable_uncached"))
+                                        self._think(
+                                            "SKIP",
+                                            f"Skipping OCR tap on unaffordable slot #{o.slot_index} ({o.cost}g vs {gold}g; no sprite match)",
+                                            level="muted",
+                                            meta={"slot": o.slot_index, "cost": o.cost, "gold": gold},
+                                        )
+                                    continue
+                        elif o.item_id is not None and o.item_id in self._catalog.items:
+                            cat_it = self._catalog.get_item(o.item_id)
+                            tags_low = {t.lower() for t in cat_it.tags}
+                            cat_str = (
+                                "bag"
+                                if cat_it.is_bag
+                                else (
+                                    "weapon"
+                                    if "weapon" in tags_low
+                                    else ("armor" if "armor" in tags_low else "accessory")
+                                )
+                            )
+                            has_craft = any(
+                                o.item_id in r.ingredients for r in self._catalog.recipes.values()
+                            )
+                            tip = ItemTooltip(
+                                name=cat_it.name,
+                                rarity=cat_it.rarity.lower(),
+                                category=cat_str,
+                                stamina_cost=float(getattr(cat_it, "stamina_cost", 0.0)),
+                                is_bag=cat_it.is_bag,
+                                has_craft=has_craft,
+                            )
+                            tip_src = "ocr_tooltip"
+                        if o.item_id is None and tip is not None and not tip.is_bag:
+                            chk_id = self._resolve_catalog_item_id(None, tip.name)
+                            t_name = tip.name.strip()
+                            t_low = t_name.lower()
+                            # PM-069: If tooltip OCR captures a battle-end banner ("Defeat!",
+                            # "Victory!", "Fight statistics"), we are no longer in SHOP — abort
+                            # immediately before executing any drags or post-shop Fight! taps.
+                            raw_tip_joined = " ".join(tip.raw_texts[:4]).lower()
+                            if t_low in ("defeat!", "defeat", "victory!", "victory", "match over") or any(
+                                kw in raw_tip_joined
+                                for kw in ("defeat!", "victory!", "match over", "fight statistics")
+                            ):
+                                left_shop_mid_turn = True
+                                left_shop_screen = "battle_end"
                                 self._think(
-                                    "SKIP",
-                                    f"Dropped slot #{o.slot_index} ({o.cost}g): tooltip name unknown (raw={list(tip.raw_texts[:3])})",
+                                    "SCREEN",
+                                    f"Detected non-SHOP screen ('{t_name}') during tooltip scan — aborting shop turn immediately",
                                     level="warn",
-                                    meta={"slot": o.slot_index, "cost": o.cost},
                                 )
-                            continue
-                        _ui_noise = (
-                            "inventory",
-                            "ventor",
-                            "banish",
-                            "storage",
-                            "shop",
-                            "gains +",
-                            "reduce",
-                            "taken by",
-                            "by 20%",
-                            "by 30%",
-                            "chance",
-                            "duration",
-                            "cooldown",
-                            "accuracy",
-                            "damage",
-                            "stamina",
-                        )
-                        alpha_cnt = sum(1 for ch in t_name if ch.isalpha())
-                        is_clean_title = (
-                            len(t_name) >= 4
-                            and alpha_cnt >= max(3, int(len(t_name) * 0.65))
-                            and not any(nw in t_low for nw in _ui_noise)
-                            and not t_name.isupper()
-                        )
-                        is_high_rar_title = is_clean_title and tip.rarity.lower() in (
-                            "rare",
-                            "epic",
-                            "legendary",
-                            "mythic",
-                        )
-                        if (
-                            chk_id not in self._catalog.items
-                            and tip.category not in ("weapon", "armor")
-                            and not is_high_rar_title
-                            and not any(
-                                k in t_low
-                                for k in (
-                                    "scythe",
-                                    "sickle",
-                                    "sword",
-                                    "dagger",
-                                    "axe",
-                                    "bow",
-                                    "staff",
-                                    "wand",
-                                    "spear",
-                                    "lance",
-                                    "halberd",
-                                    "hammer",
-                                    "mace",
-                                    "flail",
-                                    "blade",
-                                    "claymore",
-                                    "katana",
-                                    "broom",
-                                    "reaper",
-                                    "cleaver",
-                                    "excalibur",
-                                    "twinblade",
-                                    "twinmaw",
-                                    "rhongomiant",
-                                    "ripper",
-                                    "razor",
-                                    "sigil",
-                                    "tusk",
-                                    "thornwall",
-                                    "scalemail",
-                                    "platemail",
-                                    "cactrio",
-                                    "present",
-                                    "eggnog",
-                                    "snowman",
-                                    "boulder",
-                                    "snowball",
-                                    "aegis",
-                                    "bloodletter",
-                                    "abraxas",
-                                    "kit",
-                                    "pumpkin",
-                                    "lantern",
-                                    "skull",
-                                    "soul",
-                                    "bat",
-                                    "cat",
-                                    "shield",
-                                    "buckler",
-                                    "armor",
-                                    "chainmail",
-                                    "plate",
-                                    "helm",
-                                    "boots",
-                                    "gloves",
-                                    "gauntlet",
-                                    "ring",
-                                    "amulet",
-                                    "ruby",
-                                    "emerald",
-                                    "topaz",
-                                    "sapphire",
-                                    "amethyst",
-                                    "whetstone",
-                                    "iron",
-                                    "steel",
-                                    "bar",
-                                    "cactus",
-                                    "spiked",
-                                    "knight",
-                                    "hero",
-                                    "champion",
-                                    "herb",
-                                    "potion",
-                                    "clover",
-                                    "banana",
-                                    "apple",
-                                    "bag",
-                                    "pack",
-                                    "belt",
-                                    "pouch",
-                                    "crown",
-                                    "rune",
-                                    "essence",
-                                    "cloak",
-                                    "collar",
-                                    "clipper",
-                                )
-                            )
-                            and not any(
-                                re.search(rf"\b{re.escape(k)}\b", t_name)
-                                for k in (
-                                    "wand",
-                                    "staff",
-                                    "tome",
-                                    "scroll",
-                                    "crystal",
-                                    "hive",
-                                    "honey",
-                                    "wasp",
-                                    "vine",
-                                    "flower",
-                                    "arrow",
-                                    "quiver",
-                                    "bracer",
-                                    "pickaxe",
-                                    "tongs",
-                                    "anvil",
-                                    "candle",
-                                    "spoon",
-                                    "flour",
-                                    "butter",
-                                    "cheese",
-                                    "soup",
-                                    "steak",
-                                    "spice",
-                                    "gear",
-                                    "spring",
-                                    "bolts",
-                                    "wrench",
-                                    "drill",
-                                    "mushroom",
-                                    "spore",
-                                    "toadstool",
-                                    "slug",
-                                    "familiar",
-                                    "croaker",
-                                    "dragon",
-                                    "talisman",
-                                    "laurel",
-                                    "purse",
-                                    "scarab",
-                                    "beetle",
-                                    "turban",
-                                    "shamshir",
-                                    "scimitar",
-                                    "sphere",
-                                    "lamp",
-                                    "focus",
-                                    "shard",
-                                )
-                            )
-                        ):
-                            drop_unlisted_cnt += 1
-                            if (o.slot_index, "drop_unlisted") not in announced_skips:
-                                announced_skips.add((o.slot_index, "drop_unlisted"))
-                                self._think(
-                                    "SKIP",
-                                    f"Dropped slot #{o.slot_index} ({o.cost}g): '{t_name}' not in catalog/allowlist",
-                                    level="muted",
-                                    meta={"slot": o.slot_index, "name": t_name, "cost": o.cost},
-                                )
-                            continue
-                    chk_lbl = (tip.name if tip is not None else None) or o.item_id or ""
-                    chk_res = self._resolve_catalog_item_id(o.item_id, chk_lbl)
-                    cat_chk = self._catalog.items.get(chk_res)
-                    is_bag_chk = (tip is not None and tip.is_bag) or (
-                        cat_chk is not None and cat_chk.is_bag
-                    )
-                    if self._tracker is not None and not is_bag_chk:
-                        max_cap, is_perm_cap = self._hero_policy.cap_for_item(chk_res)
-                        if max_cap is not None:
-                            _live_cnt = sum(
-                                1 for ti in self._tracker.placed_items if ti.item_id == chk_res
-                            )
-                            _cnt_chk = (
-                                max(_live_cnt, self._match_buy_counts.get(chk_res, 0))
-                                if is_perm_cap
-                                else _live_cnt
-                            )
-                            if _cnt_chk >= max_cap:
-                                drop_capped_cnt += 1
-                                if (o.slot_index, "drop_capped") not in announced_skips:
-                                    announced_skips.add((o.slot_index, "drop_capped"))
+                                break
+                            if t_low in ("", "unknown"):
+                                # PM-057: If a shop tooltip reads empty/unknown mid-pass, check whether
+                                # an Android ANR dialog popped over the Shop and tap "Wait" immediately.
+                                if last_frame is not None and self._settle_delay_s > 0:
+                                    pre_anr_n = len(executed_ops)
+                                    anr_chk_f = self._controller.screencap()
+                                    if anr_chk_f is not None:
+                                        last_frame = self._dismiss_dimmed_modal_if_open(
+                                            anr_chk_f, executed_ops
+                                        )
+                                        if (
+                                            len(executed_ops) > pre_anr_n
+                                            and executed_ops[-1].get("kind") == "dismiss_android_anr"
+                                        ):
+                                            continue
+                                drop_unknown_cnt += 1
+                                if len(unknown_samples) < 2:
+                                    unknown_samples.append(list(tip.raw_texts[:4]))
+                                if (o.slot_index, "drop_unknown") not in announced_skips:
+                                    announced_skips.add((o.slot_index, "drop_unknown"))
                                     self._think(
                                         "SKIP",
-                                        f"Capped slot #{o.slot_index}: {chk_lbl or chk_res} ({o.cost}g) — already at {_cnt_chk}/{max_cap}",
+                                        f"Dropped slot #{o.slot_index} ({o.cost}g): tooltip name unknown (raw={list(tip.raw_texts[:3])})",
+                                        level="warn",
+                                        meta={"slot": o.slot_index, "cost": o.cost},
+                                    )
+                                continue
+                            _ui_noise = (
+                                "inventory",
+                                "ventor",
+                                "banish",
+                                "storage",
+                                "shop",
+                                "gains +",
+                                "reduce",
+                                "taken by",
+                                "by 20%",
+                                "by 30%",
+                                "chance",
+                                "duration",
+                                "cooldown",
+                                "accuracy",
+                                "damage",
+                                "stamina",
+                            )
+                            alpha_cnt = sum(1 for ch in t_name if ch.isalpha())
+                            is_clean_title = (
+                                len(t_name) >= 4
+                                and alpha_cnt >= max(3, int(len(t_name) * 0.65))
+                                and not any(nw in t_low for nw in _ui_noise)
+                                and not t_name.isupper()
+                            )
+                            is_high_rar_title = is_clean_title and tip.rarity.lower() in (
+                                "rare",
+                                "epic",
+                                "legendary",
+                                "mythic",
+                            )
+                            if (
+                                chk_id not in self._catalog.items
+                                and tip.category not in ("weapon", "armor")
+                                and not is_high_rar_title
+                                and not any(
+                                    k in t_low
+                                    for k in (
+                                        "scythe",
+                                        "sickle",
+                                        "sword",
+                                        "dagger",
+                                        "axe",
+                                        "bow",
+                                        "staff",
+                                        "wand",
+                                        "spear",
+                                        "lance",
+                                        "halberd",
+                                        "hammer",
+                                        "mace",
+                                        "flail",
+                                        "blade",
+                                        "claymore",
+                                        "katana",
+                                        "broom",
+                                        "reaper",
+                                        "cleaver",
+                                        "excalibur",
+                                        "twinblade",
+                                        "twinmaw",
+                                        "rhongomiant",
+                                        "ripper",
+                                        "razor",
+                                        "sigil",
+                                        "tusk",
+                                        "thornwall",
+                                        "scalemail",
+                                        "platemail",
+                                        "cactrio",
+                                        "present",
+                                        "eggnog",
+                                        "snowman",
+                                        "boulder",
+                                        "snowball",
+                                        "aegis",
+                                        "bloodletter",
+                                        "abraxas",
+                                        "kit",
+                                        "pumpkin",
+                                        "lantern",
+                                        "skull",
+                                        "soul",
+                                        "bat",
+                                        "cat",
+                                        "shield",
+                                        "buckler",
+                                        "armor",
+                                        "chainmail",
+                                        "plate",
+                                        "helm",
+                                        "boots",
+                                        "gloves",
+                                        "gauntlet",
+                                        "ring",
+                                        "amulet",
+                                        "ruby",
+                                        "emerald",
+                                        "topaz",
+                                        "sapphire",
+                                        "amethyst",
+                                        "whetstone",
+                                        "iron",
+                                        "steel",
+                                        "bar",
+                                        "cactus",
+                                        "spiked",
+                                        "knight",
+                                        "hero",
+                                        "champion",
+                                        "herb",
+                                        "potion",
+                                        "clover",
+                                        "banana",
+                                        "apple",
+                                        "bag",
+                                        "pack",
+                                        "belt",
+                                        "pouch",
+                                        "crown",
+                                        "rune",
+                                        "essence",
+                                        "cloak",
+                                        "collar",
+                                        "clipper",
+                                    )
+                                )
+                                and not any(
+                                    re.search(rf"\b{re.escape(k)}\b", t_name)
+                                    for k in (
+                                        "wand",
+                                        "staff",
+                                        "tome",
+                                        "scroll",
+                                        "crystal",
+                                        "hive",
+                                        "honey",
+                                        "wasp",
+                                        "vine",
+                                        "flower",
+                                        "arrow",
+                                        "quiver",
+                                        "bracer",
+                                        "pickaxe",
+                                        "tongs",
+                                        "anvil",
+                                        "candle",
+                                        "spoon",
+                                        "flour",
+                                        "butter",
+                                        "cheese",
+                                        "soup",
+                                        "steak",
+                                        "spice",
+                                        "gear",
+                                        "spring",
+                                        "bolts",
+                                        "wrench",
+                                        "drill",
+                                        "mushroom",
+                                        "spore",
+                                        "toadstool",
+                                        "slug",
+                                        "familiar",
+                                        "croaker",
+                                        "dragon",
+                                        "talisman",
+                                        "laurel",
+                                        "purse",
+                                        "scarab",
+                                        "beetle",
+                                        "turban",
+                                        "shamshir",
+                                        "scimitar",
+                                        "sphere",
+                                        "lamp",
+                                        "focus",
+                                        "shard",
+                                    )
+                                )
+                            ):
+                                drop_unlisted_cnt += 1
+                                if (o.slot_index, "drop_unlisted") not in announced_skips:
+                                    announced_skips.add((o.slot_index, "drop_unlisted"))
+                                    self._think(
+                                        "SKIP",
+                                        f"Dropped slot #{o.slot_index} ({o.cost}g): '{t_name}' not in catalog/allowlist",
                                         level="muted",
-                                        meta={"slot": o.slot_index, "name": chk_lbl or chk_res, "cost": o.cost},
+                                        meta={"slot": o.slot_index, "name": t_name, "cost": o.cost},
+                                    )
+                                continue
+                        chk_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                        chk_res = self._resolve_catalog_item_id(o.item_id, chk_lbl)
+                        if self._observe_hero_exclusive_item(
+                            chk_res, source=tip_src, label=chk_lbl
+                        ):
+                            hero_switched_in_pass = True
+                            if _rescore_pass == 0 and planned_scored_offers:
+                                break
+                        cat_chk = self._catalog.items.get(chk_res)
+                        is_bag_chk = (tip is not None and tip.is_bag) or (
+                            cat_chk is not None and cat_chk.is_bag
+                        )
+                        if not is_bag_chk and chk_res in self._turn_sold_ids:
+                            drop_capped_cnt += 1
+                            if (o.slot_index, "anti_rebuy") not in announced_skips:
+                                announced_skips.add((o.slot_index, "anti_rebuy"))
+                                self._think(
+                                    "SKIP",
+                                    f"Anti-rebuy skip slot #{o.slot_index}: {chk_lbl or chk_res} ({o.cost}g) — sold earlier this turn",
+                                    level="muted",
+                                    meta={"slot": o.slot_index, "name": chk_lbl or chk_res, "cost": o.cost},
+                                )
+                            continue
+                        if self._tracker is not None and not is_bag_chk:
+                            max_cap, is_perm_cap = self._hero_policy.cap_for_item(chk_res)
+                            if max_cap is not None:
+                                _storage_cap_src = (
+                                    self._tracker.storage_items or current_state.grid.storage_items
+                                )
+                                _live_cnt = sum(
+                                    1 for ti in self._tracker.placed_items if ti.item_id == chk_res
+                                ) + sum(
+                                    1
+                                    for s in _storage_cap_src
+                                    if (s if isinstance(s, str) else getattr(s, "item_id", None))
+                                    == chk_res
+                                )
+                                _cnt_chk = (
+                                    max(_live_cnt, self._match_buy_counts.get(chk_res, 0))
+                                    if is_perm_cap
+                                    else _live_cnt
+                                )
+                                if _cnt_chk >= max_cap:
+                                    drop_capped_cnt += 1
+                                    if (o.slot_index, "drop_capped") not in announced_skips:
+                                        announced_skips.add((o.slot_index, "drop_capped"))
+                                        self._think(
+                                            "SKIP",
+                                            f"Capped slot #{o.slot_index}: {chk_lbl or chk_res} ({o.cost}g) — already at {_cnt_chk}/{max_cap}",
+                                            level="muted",
+                                            meta={"slot": o.slot_index, "name": chk_lbl or chk_res, "cost": o.cost},
+                                        )
+                                    continue
+
+                        hero_prof = get_hero_profile(self._hero)
+                        opt_bag_cells = int(
+                            self._opt_strategy.get("target_bag_cells", hero_prof.target_bag_cells)
+                        )
+                        opt_bag_round = int(
+                            self._opt_strategy.get(
+                                "bag_priority_until_round", hero_prof.bag_priority_until_round
+                            )
+                        )
+                        opt_stam_ratio = float(
+                            self._opt_strategy.get("max_stamina_ratio", hero_prof.max_stamina_ratio)
+                        )
+                        opt_stam_pen = float(
+                            self._opt_strategy.get(
+                                "stamina_overdraft_penalty", hero_prof.stamina_overdraft_penalty
+                            )
+                        )
+                        hero_regen = (
+                            self._hero_def.stamina_regen
+                            if self._hero_def is not None
+                            else hero_prof.stamina_regen
+                        )
+                        stam_demand = (
+                            self._tracker.stamina_demand_per_sec(self._catalog)
+                            if self._tracker is not None
+                            else 0.0
+                        )
+                        if is_bag_chk:
+                            bag_min_w, bag_min_h = _bag_min_dims(chk_lbl, cat_chk)
+                            min_empty_stop = 8 if self._hero == "enoch" else 4
+                            if (
+                                unlocked_cnt >= 52
+                                or (unlocked_cnt >= opt_bag_cells and len(empty_cells) >= min_empty_stop)
+                                or not _bag_candidate_targets(
+                                    cal,
+                                    current_state.grid.unlocked_mask,
+                                    min_w=bag_min_w,
+                                    min_h=bag_min_h,
+                                )
+                            ):
+                                if (o.slot_index, "bag_full") not in announced_skips:
+                                    announced_skips.add((o.slot_index, "bag_full"))
+                                    self._think(
+                                        "SKIP",
+                                        f"Skipping bag slot #{o.slot_index}: {chk_lbl} ({o.cost}g) — {unlocked_cnt} cells unlocked / {len(empty_cells)} empty / no {bag_min_w}x{bag_min_h} locked pocket",
+                                        level="muted",
+                                        meta={"slot": o.slot_index, "name": chk_lbl, "cost": o.cost},
                                     )
                                 continue
 
-                    hero_prof = get_hero_profile(self._hero)
-                    opt_bag_cells = int(
-                        self._opt_strategy.get("target_bag_cells", hero_prof.target_bag_cells)
-                    )
-                    opt_bag_round = int(
-                        self._opt_strategy.get(
-                            "bag_priority_until_round", hero_prof.bag_priority_until_round
+                        eff_weapons = weapons_bought
+                        # Keep active board items and Storage items separate when calling
+                        # `score_hero_offer` so stranded Storage copies never trigger X+X self-craft
+                        # buys (`iron_bar + iron_bar -> steel_bar`) while `dup_saturation` and
+                        # cross-item craft paths stay accurate across board + Storage.
+                        eff_board_ids: list[str] | None = (
+                            list(board_only_ids_ctx) if self._tracker is not None else None
                         )
-                    )
-                    opt_stam_ratio = float(
-                        self._opt_strategy.get("max_stamina_ratio", hero_prof.max_stamina_ratio)
-                    )
-                    opt_stam_pen = float(
-                        self._opt_strategy.get(
-                            "stamina_overdraft_penalty", hero_prof.stamina_overdraft_penalty
+                        eff_storage_ids: list[str] | None = (
+                            list(storage_ids_ctx) if self._tracker is not None else None
                         )
-                    )
-                    hero_regen = (
-                        self._hero_def.stamina_regen
-                        if self._hero_def is not None
-                        else hero_prof.stamina_regen
-                    )
-                    stam_demand = (
-                        self._tracker.stamina_demand_per_sec(self._catalog)
-                        if self._tracker is not None
-                        else 0.0
-                    )
-                    if is_bag_chk:
-                        bag_min_w, bag_min_h = _bag_min_dims(chk_lbl, cat_chk)
-                        min_empty_stop = 8 if self._hero == "enoch" else 4
-                        if (
-                            unlocked_cnt >= 52
-                            or (unlocked_cnt >= opt_bag_cells and len(empty_cells) >= min_empty_stop)
-                            or not _bag_candidate_targets(
-                                cal,
-                                current_state.grid.unlocked_mask,
-                                min_w=bag_min_w,
-                                min_h=bag_min_h,
+                        eff_bag_cap: int | None = None
+                        eff_bag_until: int | None = None
+                        if self._hero != "enoch":
+                            eff_bag_cap = 52 if len(empty_cells) < 4 else opt_bag_cells
+                            eff_bag_until = min(10, opt_bag_round)
+                        if self._hero == "ronan":
+                            # Only fall back to match_buy_counts floor when visual sync is blind
+                            # (board_count < 2). When DINOv2 visual sync is live, weapons_bought
+                            # reflects real board weapons; monotonic _match_buy_counts never
+                            # decrements on craft/sell and previously caused permanent R12-R20
+                            # stamina_cap(5/4) lockouts even at 0 live weapons.
+                            if int(self._last_visual_sync.get("board_count", 0)) < 2:
+                                _carry_buy_cnt = sum(
+                                    cnt
+                                    for cid, cnt in self._match_buy_counts.items()
+                                    if (
+                                        (ci := self._catalog.items.get(cid)) is not None
+                                        and "weapon" in ci.tags
+                                        and ci.stamina_cost > 0
+                                        and cid not in ("wooden_sword", "training_blade", "wooden_club")
+                                    )
+                                )
+                                eff_weapons = max(weapons_bought, min(2, _carry_buy_cnt))
+                            # Sync rescued stamina-sustain buys (e.g. Banana/Stamina Sack via Storage)
+                            # into board_ids_ctx only when visual sync is not locked.
+                            if eff_board_ids is not None and int(self._last_visual_sync.get("board_count", 0)) < 2:
+                                for _sid in ("banana", "stamina_sack", "tenacity_potion", "wrath_potion"):
+                                    _bought_s = int(self._match_buy_counts.get(_sid, 0))
+                                    _have_s = sum(1 for _b in eff_board_ids if _b == _sid)
+                                    if _bought_s > _have_s:
+                                        eff_board_ids.extend([_sid] * (_bought_s - _have_s))
+
+                        sc, reason = score_hero_offer(
+                            self._hero,
+                            tooltip=tip,
+                            item_id=chk_res,
+                            cost=o.cost,
+                            on_sale=o.on_sale,
+                            round_num=round_num,
+                            unlocked_cells=unlocked_cnt,
+                            weapons_count=eff_weapons,
+                            empty_cells=len(empty_cells),
+                            board_item_ids=eff_board_ids,
+                            storage_item_ids=eff_storage_ids,
+                            catalog=self._catalog,
+                            stamina_demand_per_sec=stam_demand,
+                            stamina_regen=hero_regen,
+                            target_bag_cells=eff_bag_cap,
+                            bag_priority_until_round=eff_bag_until,
+                            max_stamina_ratio=None if self._hero == "enoch" else opt_stam_ratio,
+                            stamina_overdraft_penalty=None if self._hero == "enoch" else opt_stam_pen,
+                            gold=gold,
+                        )
+                        if self._active_macro_directive is not None:
+                            m_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                            m_bonus, m_reason = priority_score_bonus(
+                                item_id=chk_res,
+                                item_text=m_lbl,
+                                directive=self._active_macro_directive,
+                                catalog=self._catalog,
+                                base_score=sc,
+                                base_reason=reason,
                             )
+                            if m_bonus > 0.0 and m_reason is not None:
+                                sc += m_bonus
+                                reason = f"{reason}, {m_reason}"
+                        if (
+                            self._tracker is not None
+                            and sc > -15.0
+                            and "craft_1step" not in reason
+                            and "stamina_cap" not in reason
                         ):
-                            if (o.slot_index, "bag_full") not in announced_skips:
-                                announced_skips.add((o.slot_index, "bag_full"))
+                            chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
+                            chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)
+                            hero_l_rec = str(getattr(self, "_hero", "ronan") or "ronan").strip().lower()
+                            late_starters = (
+                                ("wooden_sword", "wooden_club", "training_blade", "wooden_stick", "broom")
+                                if hero_l_rec == "dorf"
+                                else (
+                                    "wooden_sword",
+                                    "wooden_club",
+                                    "training_blade",
+                                    "wooden_stick",
+                                    "rock",
+                                    "broom",
+                                )
+                            )
+                            is_late_starter = chk_res_any in late_starters
+                            # Delegate to `score_craft_path` so hero restrictions, non-forge intermediate
+                            # bar guards (`iron_bar -> steel_bar`), unused shared results, and Storage
+                            # self-craft rules are never bypassed by raw recipe scanning.
+                            cpath_any = score_craft_path(
+                                chk_res_any,
+                                board_only_ids_ctx,
+                                self._catalog,
+                                hero=self._hero,
+                                storage_item_ids=storage_ids_ctx,
+                            )
+                            if not is_late_starter and bool(cpath_any.direct_results):
+                                sc += 24.0
+                                reason = f"{reason} +completes_recipe(+24)"
+                        offer_lbl = (tip.name if tip is not None else None) or o.item_id or ""
+                        offer_rar = (
+                            (tip.rarity if tip is not None else None)
+                            or (cat_chk.rarity if cat_chk is not None else "common")
+                        ).lower()
+                        scored_entry = ScoredOffer(
+                            slot_index=int(o.slot_index),
+                            item_id=chk_res,
+                            score=sc,
+                            cost=int(o.cost or 0),
+                            is_bag=is_bag_chk,
+                            rarity=offer_rar,
+                            label=offer_lbl,
+                            reason=reason,
+                        )
+                        planned_scored_offers.append(scored_entry)
+                        offer_meta_by_slot[int(o.slot_index)] = (o, tip, offer_lbl, offer_rar)
+                        _offer_lbl = offer_lbl or f"slot#{o.slot_index}"
+                        if is_affordable:
+                            if self._shop_planner.qualifies_for_buy(obs_board, scored_entry):
+                                self._think(
+                                    "OFFER",
+                                    f"Candidate {sc:+.1f} · {reason}",
+                                    meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
+                                )
+                            else:
                                 self._think(
                                     "SKIP",
-                                    f"Skipping bag slot #{o.slot_index}: {chk_lbl} ({o.cost}g) — {unlocked_cnt} cells unlocked / {len(empty_cells)} empty / no {bag_min_w}x{bag_min_h} locked pocket",
+                                    f"Pass {sc:+.1f} · {reason}",
                                     level="muted",
-                                    meta={"slot": o.slot_index, "name": chk_lbl, "cost": o.cost},
+                                    meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
                                 )
-                            continue
-
-                    eff_weapons = weapons_bought
-                    eff_board_ids: list[str] | None = (
-                        list(board_ids_ctx) if self._tracker is not None else None
-                    )
-                    eff_bag_cap: int | None = None
-                    eff_bag_until: int | None = None
-                    if self._hero != "enoch":
-                        eff_bag_cap = 52 if len(empty_cells) < 4 else opt_bag_cells
-                        eff_bag_until = min(10, opt_bag_round)
-                    if self._hero == "ronan":
-                        # Floor weapon count with permanent carry-weapon buys this match so tracker
-                        # drift can never undercount weapons_count down to 0 and over-stack 3+ weapons.
-                        _carry_buy_cnt = sum(
-                            cnt
-                            for cid, cnt in self._match_buy_counts.items()
-                            if (
-                                (ci := self._catalog.items.get(cid)) is not None
-                                and "weapon" in ci.tags
-                                and ci.stamina_cost > 0
-                                and cid not in ("wooden_sword", "training_blade", "wooden_club")
-                            )
-                        )
-                        eff_weapons = max(weapons_bought, _carry_buy_cnt)
-                        # Sync rescued stamina-sustain buys (e.g. Banana/Stamina Sack via Storage)
-                        # into board_ids_ctx so sustain_count is never undercounted at 1 when 2 are live.
-                        if eff_board_ids is not None:
-                            for _sid in ("banana", "stamina_sack", "tenacity_potion", "wrath_potion"):
-                                _bought_s = int(self._match_buy_counts.get(_sid, 0))
-                                _have_s = sum(1 for _b in eff_board_ids if _b == _sid)
-                                if _bought_s > _have_s:
-                                    eff_board_ids.extend([_sid] * (_bought_s - _have_s))
-
-                    sc, reason = score_hero_offer(
-                        self._hero,
-                        tooltip=tip,
-                        item_id=chk_res,
-                        cost=o.cost,
-                        on_sale=o.on_sale,
-                        round_num=round_num,
-                        unlocked_cells=unlocked_cnt,
-                        weapons_count=eff_weapons,
-                        empty_cells=len(empty_cells),
-                        board_item_ids=eff_board_ids,
-                        catalog=self._catalog,
-                        stamina_demand_per_sec=stam_demand,
-                        stamina_regen=hero_regen,
-                        target_bag_cells=eff_bag_cap,
-                        bag_priority_until_round=eff_bag_until,
-                        max_stamina_ratio=None if self._hero == "enoch" else opt_stam_ratio,
-                        stamina_overdraft_penalty=None if self._hero == "enoch" else opt_stam_pen,
-                        gold=gold,
-                    )
-                    # Nick's live AVOID/PREFER steering from the Game Boy app (runs/user_feedback.jsonl).
-                    if self._settle_delay_s > 0:
-                        nd_lbl = (tip.name if tip is not None else None) or o.item_id or ""
-                        nd_delta, nd_reason = item_directive_delta(nd_lbl, hero=self._hero)
-                        if nd_reason is not None:
-                            sc = nd_delta if nd_delta < 0 else sc + nd_delta
-                            reason = f"{reason}, {nd_reason}"
-                    if self._active_macro_directive is not None:
-                        m_lbl = (tip.name if tip is not None else None) or o.item_id or ""
-                        m_bonus, m_reason = priority_score_bonus(
-                            item_id=chk_res,
-                            item_text=m_lbl,
-                            directive=self._active_macro_directive,
-                            catalog=self._catalog,
-                            base_score=sc,
-                            base_reason=reason,
-                        )
-                        if m_bonus > 0.0 and m_reason is not None:
-                            sc += m_bonus
-                            reason = f"{reason}, {m_reason}"
-                    if (
-                        self._tracker is not None
-                        and sc > -15.0
-                        and "craft_1step" not in reason
-                        and "stamina_cap" not in reason
-                    ):
-                        chk_lbl_any = (tip.name if tip is not None else None) or o.item_id or ""
-                        chk_res_any = self._resolve_catalog_item_id(o.item_id, chk_lbl_any)
-                        hero_l_rec = str(getattr(self, "_hero", "ronan") or "ronan").strip().lower()
-                        late_starters = (
-                            ("wooden_sword", "wooden_club", "training_blade", "wooden_stick", "broom")
-                            if hero_l_rec == "dorf"
-                            else (
-                                "wooden_sword",
-                                "wooden_club",
-                                "training_blade",
-                                "wooden_stick",
-                                "rock",
-                                "broom",
-                            )
-                        )
-                        is_late_starter = chk_res_any in late_starters
-                        owned_counts_now = Counter(
-                            [ti.item_id for ti in self._tracker.placed_items]
-                            + [
-                                s if isinstance(s, str) else s.item_id
-                                for s in self._tracker.storage_items
-                            ]
-                        )
-                        completes_2ing = any(
-                            (chk_res_any == rec.ingredients[0] and owned_counts_now[rec.ingredients[1]] >= 1)
-                            or (chk_res_any == rec.ingredients[1] and owned_counts_now[rec.ingredients[0]] >= 1)
-                            for rec in self._catalog.recipes.values()
-                        )
-                        completes_multi = any(
-                            chk_res_any in m_ings
-                            and all(
-                                owned_counts_now[k] >= (cnt - (1 if k == chk_res_any else 0))
-                                for k, cnt in Counter(m_ings).items()
-                            )
-                            for m_ings, _m_res in getattr(self._catalog, "multi_recipes", ())
-                        )
-                        if not is_late_starter and (completes_2ing or completes_multi):
-                            sc += 24.0
-                            reason = f"{reason} +completes_recipe(+24)"
-                    offer_lbl = (tip.name if tip is not None else None) or o.item_id or ""
-                    offer_rar = (
-                        (tip.rarity if tip is not None else None)
-                        or (cat_chk.rarity if cat_chk is not None else "common")
-                    ).lower()
-                    scored_entry = ScoredOffer(
-                        slot_index=int(o.slot_index),
-                        item_id=chk_res,
-                        score=sc,
-                        cost=int(o.cost or 0),
-                        is_bag=is_bag_chk,
-                        rarity=offer_rar,
-                        label=offer_lbl,
-                        reason=reason,
-                    )
-                    planned_scored_offers.append(scored_entry)
-                    offer_meta_by_slot[int(o.slot_index)] = (o, tip, offer_lbl, offer_rar)
-                    _offer_lbl = offer_lbl or f"slot#{o.slot_index}"
-                    if is_affordable:
-                        if self._shop_planner.qualifies_for_buy(obs_board, scored_entry):
+                        elif (o.slot_index, "unaffordable_scored") not in announced_skips:
+                            announced_skips.add((o.slot_index, "unaffordable_scored"))
                             self._think(
-                                "OFFER",
-                                f"Candidate {sc:+.1f} · {reason}",
+                                "OFFER" if sc >= 18.0 else "SKIP",
+                                f"Unaffordable ({o.cost}g > {gold}g) {sc:+.1f} · {reason} (evaluating Lock/Banish)",
+                                level="info" if sc >= 18.0 else "muted",
                                 meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
                             )
-                        else:
-                            self._think(
-                                "SKIP",
-                                f"Pass {sc:+.1f} · {reason}",
-                                level="muted",
-                                meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
-                            )
-                    elif (o.slot_index, "unaffordable_scored") not in announced_skips:
-                        announced_skips.add((o.slot_index, "unaffordable_scored"))
-                        self._think(
-                            "OFFER" if sc >= 18.0 else "SKIP",
-                            f"Unaffordable ({o.cost}g > {gold}g) {sc:+.1f} · {reason} (evaluating Lock/Banish)",
-                            level="info" if sc >= 18.0 else "muted",
-                            meta={"slot": o.slot_index, "name": _offer_lbl, "cost": o.cost, "score": round(sc, 2)},
-                        )
+                    if left_shop_mid_turn or not hero_switched_in_pass:
+                        break
 
                 if left_shop_mid_turn:
                     break
+                if pending_post_reroll_buyback_check and planned_scored_offers:
+                    pending_post_reroll_buyback_check = False
+                    self.evaluate_buyback_after_reroll(
+                        current_state,
+                        shop_offer_ids=[
+                            (se.item_id, se.cost) for se in planned_scored_offers if not se.is_bag
+                        ],
+                        gold=gold,
+                    )
                 total_silent_drops = drop_unknown_cnt + drop_unlisted_cnt + drop_capped_cnt
                 if self._settle_delay_s > 0 and total_silent_drops >= 2 and not planned_scored_offers:
                     sample_note = f" sample={unknown_samples}" if unknown_samples else ""
@@ -2210,8 +2944,14 @@ class BackpackShopTurnAction(
                                 )
                                 sells += 1
                                 sold_room = True
-                                self._tracker.record_sell(
+                                refund_v = self._tracker.record_sell(
                                     instance_id=victim.instance_id, catalog=self._catalog
+                                )
+                                self._record_turn_sell(
+                                    victim.item_id,
+                                    name=victim.display_name,
+                                    refund_gold=refund_v if refund_v > 0 else None,
+                                    round_num=round_num,
                                 )
                                 current_state = self._tracker.to_game_state(
                                     screen=current_state.screen,
@@ -2939,8 +3679,10 @@ class BackpackShopTurnAction(
                 )
                 if can_banish_now:
                     did_banish = False
+                    attempted_banish = False
                     b_cost = 0
                     b_offer = None
+                    failed_offer = None
                     cand_rar = ""
                     cand_lbl = ""
                     banish_pool = list(post_buy_offers)
@@ -2957,6 +3699,7 @@ class BackpackShopTurnAction(
                         if banish_step.action != "banish" or banish_step.slot_index is None:
                             break
                         cand_offer, _btip, cand_lbl, cand_rar = offer_meta_by_slot[banish_step.slot_index]
+                        attempted_banish = True
                         did_banish, b_cost = self._try_banish_junk(
                             cand_offer,
                             cal,
@@ -2967,10 +3710,11 @@ class BackpackShopTurnAction(
                         )
                         if did_banish:
                             b_offer = cand_offer
-                            break
-                        banish_pool = [
-                            off for off in banish_pool if off.slot_index != banish_step.slot_index
-                        ]
+                        else:
+                            failed_offer = cand_offer
+                        # Fail-closed: never chain a second Banish attempt in the same pass
+                        # after a failed or mismatched attempt.
+                        break
                     if did_banish and b_offer is not None:
                         banishes += 1
                         self._think(
@@ -2996,6 +3740,64 @@ class BackpackShopTurnAction(
                             slot_tooltips.pop(b_offer.slot_index, None)
                             announced_skips = {k for k in announced_skips if k[0] != b_offer.slot_index}
                         continue
+                    if attempted_banish:
+                        # Immediately resync live state & gold after any failed/mismatched Banish
+                        # so downstream rerolls never act on stale gold or leave an overlay stuck.
+                        frame_b = self._controller.screencap()
+                        if frame_b is not None:
+                            frame_b = self._dismiss_dimmed_modal_if_open(frame_b, executed_ops)
+                            last_frame = frame_b
+                        observed_gold: int | None = None
+                        refreshed_b: GameState | None = None
+                        if frame_b is not None:
+                            refreshed_b = _fast_refresh(frame_b)
+                            observed_gold = refreshed_b.gold
+                            if observed_gold is None and hasattr(self._recognizer, "parse_hud_int"):
+                                observed_gold = self._recognizer.parse_hud_int(frame_b, "gold")
+                        if observed_gold is None:
+                            observed_gold = getattr(self, "_last_banish_after_gold", None)
+                        if refreshed_b is not None and refreshed_b.screen == ScreenState.SHOP:
+                            if observed_gold is not None and refreshed_b.gold is None:
+                                refreshed_b = refreshed_b.model_copy(update={"gold": observed_gold})
+                            if self._tracker is not None:
+                                if observed_gold is not None:
+                                    self._tracker.gold = observed_gold
+                                current_state, weapons_bought = self._reconcile_tracker_state(
+                                    refreshed_b, frame_b
+                                )
+                            else:
+                                current_state = refreshed_b
+                            resync_obs = self._board_observer.observe(
+                                last_frame,
+                                current_state,
+                                self._tracker,
+                                weapons_count_override=weapons_bought,
+                            )
+                            empty_cells = list(resync_obs.empty_cells)
+                        if observed_gold is not None:
+                            if observed_gold < gold:
+                                self._think(
+                                    "BANISH",
+                                    f"Unexpected gold change after failed Banish of {cand_lbl or 'item'} ({gold}g -> {observed_gold}g) — resyncing live gold",
+                                    level="warn",
+                                    meta={
+                                        "gold_before": gold,
+                                        "gold_after": observed_gold,
+                                        "name": cand_lbl,
+                                    },
+                                )
+                                if failed_offer is not None:
+                                    tried_slots.discard(failed_offer.slot_index)
+                                    slot_tooltips.pop(failed_offer.slot_index, None)
+                            gold = observed_gold
+                            current_state.gold = observed_gold
+                            if self._tracker is not None:
+                                self._tracker.gold = observed_gold
+                        step_obs = replace(
+                            step_obs,
+                            gold=gold,
+                            empty_cells=tuple(empty_cells),
+                        )
 
                 if self._settle_delay_s > 0 and not current_state.shop_offers:
                     # Never spam reroll behind a Relic/Boon modal when 0 shop offers are visible;
@@ -3245,6 +4047,9 @@ class BackpackShopTurnAction(
                     bought_slots.clear()
                     slot_tooltips.clear()
                     announced_skips.clear()
+                    pending_post_reroll_buyback_check = True
+                    if self.evaluate_buyback_after_reroll(current_state) is not None:
+                        pending_post_reroll_buyback_check = False
                 elif self._settle_delay_s > 0 and refreshed.screen != ScreenState.SHOP:
                     # PM-060: Before exiting the shop loop on UNKNOWN (e.g. failed Banish dimmed
                     # modal or mid-shop Android ANR dialog), try dismissing once & re-parsing so
@@ -3287,6 +4092,7 @@ class BackpackShopTurnAction(
                     break
 
         if left_shop_mid_turn:
+            self._last_sold_buyback = None
             summary = {
                 "screen": left_shop_screen or current_state.screen.value,
                 "round_num": current_state.round_num,
@@ -3343,11 +4149,12 @@ class BackpackShopTurnAction(
         before_stats = compute_board_stats(solve_grid, self._catalog, hero=self._hero_def)
         before_star_hits = before_stats.active_star_hits
         # Run live OR-Tools CP-SAT once CUDA visual sync locks board coordinates (board_count >= 2
-        # and unknown_occ <= 4); fall back to LIVE_BYPASSED only when blind/unsynced.
+        # and unknown_occ <= 8); moves above unknown_occ=2 are strictly gated on DINOv2-confirmed
+        # disjoint src/dst cells by `_cpsat_moves_safe_with_unknown_occ` (fail closed otherwise).
         visual_cpsat_ready = (
             self._dinov2_matcher is not None
             and int(self._last_visual_sync.get("board_count", 0)) >= 2
-            and len(unknown_occ) <= 4
+            and len(unknown_occ) <= 8
         )
         if self._settle_delay_s > 0 and not visual_cpsat_ready:
             placed_ids = [p.item_id for p in solve_grid.placed_items]
@@ -3399,47 +4206,77 @@ class BackpackShopTurnAction(
             )
 
         before_craft_count = before_stats.craft_pair_count
+        src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
+            (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
+        }
+        cpsat_gain_ok = len(solution.craft_pairs) > before_craft_count or (
+            len(solution.craft_pairs) >= before_craft_count
+            and solution.active_star_hits >= before_star_hits + 2
+        )
+        live_moves = (
+            _safe_live_cpsat_slice(
+                moves,
+                max_ops=3 if self._settle_delay_s > 0 else 4,
+                allow_storage_swaps=(self._settle_delay_s <= 0 and len(unknown_occ) <= 2),
+            )
+            if initial_frame is not None
+            else moves
+        )
         # Allow visually-guarded live CP-SAT repacking (max 3 non-cyclic moves) when CUDA visual
         # sync is locked and CP-SAT finds strictly more ready craft pairs or +2 star gain
-        # without losing crafts (PM-015).
+        # without losing crafts (PM-015). For 2 < unknown_occ <= 4, apply ONLY if every moved
+        # item is positively DINOv2-confirmed on the current frame and all src/dst cells are
+        # strictly disjoint from unknown_occ (fail closed otherwise).
+        cpsat_visual_placed: list[PlacedItem] = list(self._last_visual_placed)
+        if not cpsat_visual_placed and isinstance(self._last_visual_sync.get("board_placements"), list):
+            for idx_bp, entry in enumerate(self._last_visual_sync["board_placements"]):
+                if (
+                    isinstance(entry, dict)
+                    and isinstance(entry.get("item_id"), str)
+                    and isinstance(entry.get("origin"), (list, tuple))
+                    and len(entry["origin"]) == 2
+                ):
+                    cpsat_visual_placed.append(
+                        PlacedItem(
+                            instance_id=f"dino_sync_{idx_bp}",
+                            item_id=entry["item_id"],
+                            origin=Coord(row=int(entry["origin"][0]), col=int(entry["origin"][1])),
+                            rotation=int(entry.get("rotation", 0) or 0),  # type: ignore[arg-type]
+                        )
+                    )
+        unknown_occ_safe = len(unknown_occ) <= 2 or (
+            len(unknown_occ) <= 8
+            and _cpsat_moves_safe_with_unknown_occ(
+                live_moves,
+                src_rot_by_cell=src_rot_by_cell,
+                visual_placed=cpsat_visual_placed,
+                unknown_occ=unknown_occ,
+                catalog=self._catalog,
+                unlocked_mask=current_state.grid.unlocked_mask,
+            )
+        )
         should_repack = (
             (self._settle_delay_s <= 0 or visual_cpsat_ready)
             and (
                 (initial_frame is None and (solution.craft_pairs or solution.active_star_hits > 0))
                 or (
                     initial_frame is not None
-                    and len(unknown_occ) <= 2
-                    and (
-                        len(solution.craft_pairs) > before_craft_count
-                        or (
-                            len(solution.craft_pairs) >= before_craft_count
-                            and solution.active_star_hits >= before_star_hits + 2
-                        )
-                    )
+                    and unknown_occ_safe
+                    and cpsat_gain_ok
                 )
             )
         )
         if should_repack:
-            src_rot_by_cell: dict[tuple[str, Coord], Rotation] = {
-                (p.item_id, p.origin): p.rotation for p in solve_grid.placed_items
-            }
-            live_moves = (
-                _safe_live_cpsat_slice(
-                    moves,
-                    max_ops=3 if self._settle_delay_s > 0 else 4,
-                    allow_storage_swaps=(self._settle_delay_s <= 0),
-                )
-                if initial_frame is not None
-                else moves
-            )
             if self._settle_delay_s > 0 and live_moves:
                 self._think(
                     "CPSAT",
                     f"Live CP-SAT ({solution.status}): stars {before_star_hits}->{solution.active_star_hits}, "
-                    f"crafts={before_craft_count}->{len(solution.craft_pairs)}, executing {len(live_moves)} guarded moves",
+                    f"crafts={before_craft_count}->{len(solution.craft_pairs)}, executing {len(live_moves)} guarded moves"
+                    + (f" (unknown_occ={len(unknown_occ)} disjoint)" if len(unknown_occ) > 2 else ""),
                 )
             applied_any = False
             aborted_repack = False
+            applied_moves: list[tuple[MoveOp, Rotation]] = []
             for op in live_moves:
                 raw_live_occ_before: set[Coord] | None = (
                     self._recognizer.detect_occupied_cells(
@@ -3558,8 +4395,37 @@ class BackpackShopTurnAction(
                             )
                             aborted_repack = True
                             break
+                applied_moves.append((op, src_rot))
             if self._tracker is not None and applied_any and not aborted_repack:
                 self._tracker.apply_solution(solution, catalog=self._catalog)
+                # Keep cached visual placements synchronized with successfully executed moves.
+                if self._last_visual_placed:
+                    updated_vis = list(self._last_visual_placed)
+                    for mv_op, mv_src_rot in applied_moves:
+                        if mv_op.kind != "move_on_board" or mv_op.src_cell is None or mv_op.dst_cell is None:
+                            continue
+                        mv_dst_rot: Rotation = ((mv_src_rot + mv_op.rotation_steps * 90) % 360)  # type: ignore[assignment]
+                        for idx_v, vp in enumerate(updated_vis):
+                            if vp.item_id == mv_op.item_id and vp.origin == mv_op.src_cell:
+                                updated_vis[idx_v] = vp.model_copy(
+                                    update={"origin": mv_op.dst_cell, "rotation": mv_dst_rot}
+                                )
+                                break
+                    self._last_visual_placed = updated_vis
+                    if isinstance(self._last_visual_sync, dict) and "board_placements" in self._last_visual_sync:
+                        self._last_visual_sync["board_placements"] = [
+                            {
+                                "item_id": p.item_id,
+                                "origin": [p.origin.row, p.origin.col],
+                                "rotation": int(p.rotation),
+                            }
+                            for p in updated_vis
+                        ]
+            elif aborted_repack:
+                # Board visual state may have diverged mid-repack; fail closed downstream.
+                self._last_visual_placed = []
+                if isinstance(self._last_visual_sync, dict):
+                    self._last_visual_sync.pop("board_placements", None)
         elif self._settle_delay_s > 0 and visual_cpsat_ready:
             self._think(
                 "CPSAT",
@@ -3617,6 +4483,40 @@ class BackpackShopTurnAction(
         if last_frame is not None:
             last_frame = self._close_storage_drawer_if_open(last_frame, cal, executed_ops)
 
+        # Critical Storage / Board Spill Failsafe (post-shop / pre-Fight): engage if a mid-turn
+        # rescue circuit-breaker tripped or Storage remains critically jammed before Fight!.
+        if self._settle_delay_s > 0 and last_frame is not None:
+            fs_post_blobs = _find_storage_item_blobs(last_frame, cal)
+            fs_post_occ = (
+                self._recognizer.detect_occupied_cells(last_frame, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set()
+            )
+            fs_post_empty = len(
+                _find_empty_unlocked_cells(current_state.grid.unlocked_mask, fs_post_occ)
+            )
+            fs_post_should, fs_post_reason = assess_critical_storage_failsafe(
+                storage_blob_count=len(fs_post_blobs),
+                empty_cells=fs_post_empty,
+                critical_spill_detected=bool(getattr(self, "_critical_spill_detected", False)),
+                consecutive_jammed_turns=int(getattr(self, "_consecutive_jammed_storage_turns", 0)),
+                board_occ_drop=int(getattr(self, "_critical_spill_occ_drop", 0)),
+                round_num=int(current_state.round_num or 1),
+            )
+            if fs_post_should:
+                fs_post_budget_s = min(40.0 * lat_scale, 48.0)
+                last_frame, current_state, fs_post_rep = self._run_critical_storage_failsafe(
+                    last_frame,
+                    current_state,
+                    cal,
+                    dy_off,
+                    executed_ops,
+                    reason=f"pre_fight:{fs_post_reason}",
+                    deadline_ts=time.monotonic() + fs_post_budget_s,
+                )
+                failsafe_events.append(fs_post_rep)
+                sells += int(fs_post_rep.get("sold", 0))
+
         # Board configuration confirmation check: optimize star-bearing items & rearrange empty bags if needed.
         board_config_report: dict[str, Any] = {}
         if initial_frame is not None and last_frame is not None:
@@ -3649,6 +4549,12 @@ class BackpackShopTurnAction(
         last_frame, current_state, prefight_storage_blobs = self._finalize_prefight_and_fight(
             last_frame, current_state, cal, dy_off, executed_ops
         )
+        if prefight_storage_blobs >= FAILSAFE_PERSISTENT_JAM_BLOBS:
+            self._consecutive_jammed_storage_turns += 1
+        else:
+            self._consecutive_jammed_storage_turns = 0
+        # In-game store-sell-memory expires when the shop turn ends.
+        self._last_sold_buyback = None
 
         unlocked_cells = sum(sum(r) for r in current_state.grid.unlocked_mask)
         occupied_cells = (
@@ -3669,6 +4575,7 @@ class BackpackShopTurnAction(
         )
         summary = {
             "screen": current_state.screen.value,
+            "hero": self._hero,
             "round_num": current_state.round_num,
             "gold": current_state.gold,
             "buys": buys,
@@ -3687,6 +4594,7 @@ class BackpackShopTurnAction(
             "solve_ms": solution.solve_ms,
             "ops_count": len(executed_ops),
             "board_config_assessment": board_config_report,
+            "failsafe_events": failsafe_events,
             "cpstat": cpstat.model_dump(),
         }
         self.last_turn_summary = summary
@@ -3712,7 +4620,11 @@ class BackpackShopTurnAction(
         elif op.src_cell is not None and op.dst_cell is not None:
             x1, y1 = _footprint_center(active_cal, op.src_cell, item_def, src_rotation)
             x2, y2 = _footprint_center(active_cal, op.dst_cell, item_def, dst_rotation)
-            y2 = min(active_cal.resolution.height - 110, y2 + dy_off)
+            y2 = min(
+                active_cal.resolution.height
+                - max(60, round(110 * active_cal.resolution.height / 2400)),
+                y2 + dy_off,
+            )
             if op.rotation_steps % 4 != 0:
                 self._gestures.drag_and_rotate(
                     x1, y1, x2, y2, op.rotation_steps, tap_x=tap_x, tap_y=tap_y, duration_ms=450
@@ -3726,7 +4638,11 @@ class BackpackShopTurnAction(
         elif op.kind == "move_from_storage" and op.dst_cell is not None:
             x1, y1 = _storage_center(active_cal, slot_idx)
             x2, y2 = _footprint_center(active_cal, op.dst_cell, item_def, dst_rotation)
-            y2 = min(active_cal.resolution.height - 110, y2 + dy_off)
+            y2 = min(
+                active_cal.resolution.height
+                - max(60, round(110 * active_cal.resolution.height / 2400)),
+                y2 + dy_off,
+            )
             if op.rotation_steps % 4 != 0:
                 self._gestures.drag_and_rotate(
                     x1, y1, x2, y2, op.rotation_steps, tap_x=tap_x, tap_y=tap_y, duration_ms=450

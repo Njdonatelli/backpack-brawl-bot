@@ -140,7 +140,7 @@ def test_ronan_and_enoch_exact_facade_parity_and_milestone1_synergy() -> None:
     assert sc_r_facade > sc_sigil_no_armor
     assert "stars_want_board(" not in rsn_sigil_no_armor
 
-    # Spiked Shield gains bidirectional star + mechanic synergy when paired with Knight's Aegis.
+    # Spiked Shield gains star + mechanic synergy when paired with Knight's Sigil (v8.1.2 Armor-star anchor).
     shield_tip = ItemTooltip(
         name="Spiked Shield",
         category="armor",
@@ -158,12 +158,12 @@ def test_ronan_and_enoch_exact_facade_parity_and_milestone1_synergy() -> None:
         unlocked_cells=32,
         weapons_count=2,
         empty_cells=6,
-        board_item_ids=["knight_s_aegis", "fanged_axe", "banana"],
+        board_item_ids=["knight_s_sigil", "fanged_axe", "banana"],
         catalog=cat,
     )
     assert sc_shield_syn > 40.0
     assert "hero_mech(" in rsn_shield_syn
-    assert "star_fit_board(knight_s_aegis" in rsn_shield_syn
+    assert "star_fit_board(knight_s_sigil" in rsn_shield_syn
 
     # Enoch parity: `score_enoch_offer` == `score_hero_offer("enoch", ...)`
     soil_tip = ItemTooltip(
@@ -669,11 +669,17 @@ def test_synergy_bracket_parsing_and_consumer_only_mana_hygiene() -> None:
         assert "mana" in prof.mechanics_consumed
         assert "mana" not in prof.mechanics_produced, f"{iid} falsely marked as Mana producer"
 
-    # Plaguebringer's Pendant consumes Poison without producing Poison.
+    # In Season 8 (v8.1.2), Plaguebringer's Pendant inflicts Poison per Star Plant/Potion/Fungus/Skull
+    # and spends Mana to activate Poison; Hot Blooded consumes Burn without producing Burn.
     plague = lookup_item_synergy_profile("plaguebringer_s_pendant")
     assert plague is not None
     assert "poison" in plague.mechanics_consumed
-    assert "poison" not in plague.mechanics_produced
+    assert "mana" in plague.mechanics_consumed
+    assert "poison" in plague.mechanics_produced
+    hot_blooded = lookup_item_synergy_profile("hot_blooded")
+    assert hot_blooded is not None
+    assert "burn" in hot_blooded.mechanics_consumed
+    assert "burn" not in hot_blooded.mechanics_produced
 
     # Opponent-Mana drain (`Use 3 Mana from opponent`) must not require self-Mana.
     serpent = lookup_item_synergy_profile("serpent_s_tongue")
@@ -1026,11 +1032,12 @@ def test_unused_star_tags_non_mana_payoffs_and_relics() -> None:
     )
     assert sc_collar < 0.0 and "unused_star_tag(pet,-12.0)" in r_collar
 
+    # Ancient Vessel targets Plant/Skull in v8.1.2; penalized on Dorf (0 class Plants & 0 class Skulls).
     vessel_tip = ItemTooltip(
         name="Ancient Vessel", category="accessory", rarity="mythic", is_bag=False, stamina_cost=0.0, has_craft=False
     )
     _sc_vessel, r_vessel = score_hero_offer(
-        "maximus",
+        "dorf",
         vessel_tip,
         "ancient_vessel",
         cost=11,
@@ -1044,12 +1051,9 @@ def test_unused_star_tags_non_mana_payoffs_and_relics() -> None:
     )
     assert "unused_star_tag(plant,-12.0)" in r_vessel
 
-    # Non-self-producing mechanic payoffs: Plaguebringer's Pendant (Poison) on Chana/Celeste,
-    # Hot Blooded (Burn) on Mycella, Toxic Symbiosis (Poison) on Skara.
-    p_pen, p_rsns = evaluate_unused_benefit_penalty(
-        "plaguebringer_s_pendant", "Plaguebringer's Pendant", [], hero="chana"
-    )
-    assert p_pen == -9.0 and "unused_mech_cons(poison,-9.0)" in p_rsns
+    # Non-self-producing mechanic payoffs: Hot Blooded (Burn) on Mycella, Toxic Symbiosis (Poison) on Skara.
+    hb_pen, hb_rsns = evaluate_unused_benefit_penalty("hot_blooded", "Hot Blooded", [], hero="mycella")
+    assert hb_pen == -9.0 and "unused_mech_cons(burn,-9.0)" in hb_rsns
 
     hot_tip = ItemTooltip(
         name="Hot Blooded", category="accessory", rarity="relic", is_bag=False, stamina_cost=0.0, has_craft=False
@@ -1104,12 +1108,19 @@ def test_unused_star_tags_non_mana_payoffs_and_relics() -> None:
         "skara",
         "Pet Trainer's Whistle Relic Gain 1 Luck per Star Pet On Star Melee Weapon hit 20% chance all Star Pet gain +1 Damage",
     ) < score_hero_relic_or_unique("skara", "Gambler's Dice Relic")
+    # Board-aware Relic/Unique scoring & hard <=1 Relic / <=1 Round-8 Unique enforcement via synergy_engine.
     assert score_hero_relic_or_unique(
-        "chana", "Plaguebringer's Pendant Relic Every 5 Poison gain 3 Mana Use 6 Mana to activate Poison"
-    ) < 0.0
+        "ronan",
+        "Spinegrowth Signet Relic",
+        board_items=["spiked_shield", "thornwall"],
+        locked_relic_id="gambler_s_dice",
+    ) == -25.0
     assert score_hero_relic_or_unique(
-        "celeste", "Plaguebringer's Pendant Relic Every 5 Poison gain 3 Mana Use 6 Mana to activate Poison"
-    ) < 0.0
+        "ronan",
+        "Knight's Blessing Unique",
+        board_items=["spiked_shield", "thornwall"],
+        locked_relic_id="spinegrowth_signet",
+    ) > 0.0
 
     # Hyphenated Relic/Unique names normalize and match with word boundaries.
     lookup = _get_relic_unique_lookup()

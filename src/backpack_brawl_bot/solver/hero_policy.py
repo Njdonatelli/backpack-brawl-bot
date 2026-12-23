@@ -45,50 +45,72 @@ class HeroItemPolicy:
     def _norm(text: str) -> str:
         return text.lower().replace("_", " ").strip()
 
+    @staticmethod
+    def _is_seasonal_token_exempt(low: str) -> bool:
+        """Seasonal items whose names contain gear/item tokens (e.g. Axe-shaped Present, Filled Chocolate Clover/Shield)."""
+        return "present" in low or "filled chocolate" in low
+
     def is_tier_s(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
+        if self._is_seasonal_token_exempt(low):
+            return False
         return _matches_any(low, self.tier_s)
 
     def is_tier_a(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
+        if self._is_seasonal_token_exempt(low):
+            return False
         return _matches_any(low, self.tier_a)
 
     def is_avoid_always(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        if _matches_any(low, self.tier_s):
+        if not self._is_seasonal_token_exempt(low) and _matches_any(low, self.tier_s):
             return False
         return _matches_any(low, self.avoid_always)
 
     def is_avoid_late(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        if _matches_any(low, self.tier_s):
+        if not self._is_seasonal_token_exempt(low) and _matches_any(low, self.tier_s):
             return False
         return _matches_any(low, self.avoid_late)
 
     def is_junk_shop(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        if _matches_any(low, self.tier_s):
+        if not self._is_seasonal_token_exempt(low) and _matches_any(low, self.tier_s):
             return False
         return _matches_any(low, self.junk_shop_words)
 
     def is_junk_board(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        if _matches_any(low, self.tier_s) or _matches_any(low, self.tier_a) or _matches_any(low, self.protected_board_words):
+        if not self._is_seasonal_token_exempt(low) and (
+            _matches_any(low, self.tier_s)
+            or _matches_any(low, self.tier_a)
+            or _matches_any(low, self.protected_board_words)
+        ):
             return False
         return _matches_any(low, self.junk_board_words)
 
     def is_junk_storage(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
-        if _matches_any(low, self.tier_s) or _matches_any(low, self.tier_a) or _matches_any(low, self.protected_storage_words):
+        if not self._is_seasonal_token_exempt(low) and (
+            _matches_any(low, self.tier_s)
+            or _matches_any(low, self.tier_a)
+            or _matches_any(low, self.protected_storage_words)
+        ):
             return False
         return _matches_any(low, self.junk_storage_words)
 
     def is_protected_board(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
+        if self._is_seasonal_token_exempt(low):
+            return False
         return _matches_any(low, self.protected_board_words)
 
     def is_protected_storage(self, name_or_id: str) -> bool:
         low = self._norm(name_or_id)
+        # Seasonal Presents/Filled Chocolates and Bag of Flour (common ingredient, not a Bag) must not match shared gear/bag tokens.
+        if self._is_seasonal_token_exempt(low) or low == "bag of flour":
+            return False
         return _matches_any(low, self.protected_storage_words)
 
     def is_purgeable_storage(
@@ -103,33 +125,53 @@ class HeroItemPolicy:
         Never approves Tier-S/A, protected board/storage gear, Dorf mining minerals,
         weapons/armor/shields/bags, or empty/unknown categories. When ``severe_overflow``
         is True (>=10 non-bag Storage blobs), hero-specific soft protections on spawned
-        consumables/plants (e.g. Buzz Sunflowers) yield so Storage drains instead of choking.
+        consumables/plants (e.g. Buzz Sunflowers, Chana Starblooms, Nymphedora Dragonleaf)
+        yield so Storage drains instead of choking.
         """
         low = self._norm(name_or_id)
         if not low:
             return False
-        if (
+        if self.is_protected_storage(low):
+            return False
+        hero_soft_words = _HERO_PROTECTED_PURGE_WORDS.get(self.hero, ())
+        slug = re.sub(r"[^a-z0-9]+", "_", low).strip("_")
+        is_hero_soft_spawner = bool(
+            (hero_soft_words and _matches_any(low, hero_soft_words))
+            or slug in self.item_caps
+        )
+        if not (severe_overflow and is_hero_soft_spawner) and (
             self.is_tier_s(low)
             or self.is_tier_a(low)
-            or self.is_protected_storage(low)
             or self.is_protected_board(low)
         ):
             return False
         if self.hero == "dorf" and _matches_any(low, _DORF_MINERAL_PROTECTED_WORDS):
             return False
-        # Protect hero-native stacking/food-matrix/econ engines at normal Storage levels,
-        # but let severe Storage overload (>=10 items) liquidate excess spawned clutter.
         if (
             not severe_overflow
-            and self.hero in _HERO_PROTECTED_PURGE_WORDS
-            and _matches_any(low, _HERO_PROTECTED_PURGE_WORDS[self.hero])
+            and self.hero == "dorf"
+            and _matches_any(low, _DORF_RAW_COMMON_MINERAL_WORDS)
         ):
+            return False
+        # Protect hero-native stacking/food-matrix/econ engines at normal Storage levels,
+        # but let severe Storage overload (>=10 items) liquidate excess spawned clutter.
+        if not severe_overflow and hero_soft_words and _matches_any(low, hero_soft_words):
             return False
         # Opus R8c C1: Always reject empty/unknown and gear/weapon/bag categories BEFORE any
         # junk short-circuit so an irreversible Storage purge can never destroy weapons or gear.
+        # Under severe Dorf overflow, raw common minerals (tagged ranged_weapon in catalog) may purge.
         cat = category.lower().strip()
-        if cat in ("", "weapon", "armor", "shield", "helmet", "boots", "bag"):
+        is_crowded_dorf_raw_mineral = (
+            severe_overflow
+            and self.hero == "dorf"
+            and low in _DORF_RAW_COMMON_MINERAL_EXACT
+        )
+        if cat in ("", "armor", "shield", "helmet", "boots", "bag"):
             return False
+        if cat == "weapon" and not is_crowded_dorf_raw_mineral:
+            return False
+        if is_crowded_dorf_raw_mineral:
+            return True
         if self.is_junk_storage(low):
             return True
         return _matches_any(low, _SATURATION_PURGE_ALLOWLIST)
@@ -161,12 +203,16 @@ _SHARED_PROTECTED_BOARD_WORDS: tuple[str, ...] = (
     "buckler",
     "aegis",
     "thornwall",
+    "unbreakable",
+    "bulwark",
     "armor",
     "platemail",
     "scalemail",
     "chainmail",
+    "forgeplate",
     "helmet",
     "helm",
+    "faceguard",
     "sigil",
     "cactrio",
     "excalibur",
@@ -209,12 +255,16 @@ _SHARED_PROTECTED_STORAGE_WORDS: tuple[str, ...] = (
     "buckler",
     "aegis",
     "thornwall",
+    "unbreakable",
+    "bulwark",
     "armor",
     "platemail",
     "scalemail",
     "chainmail",
+    "forgeplate",
     "helmet",
     "helm",
+    "faceguard",
     "sigil",
     "cactrio",
     "boots",
@@ -227,14 +277,17 @@ _SHARED_PROTECTED_STORAGE_WORDS: tuple[str, ...] = (
     "spear",
     "tusk",
     "whetstone",
-    "iron bar",
-    "steel bar",
     "bag",
     "sack",
     "pack",
     "pouch",
     "satchel",
     "quiver",
+)
+
+_FORGE_PROTECTED_STORAGE_WORDS: tuple[str, ...] = (
+    "iron bar",
+    "steel bar",
 )
 
 _RONAN_TIER_S: tuple[str, ...] = (
@@ -244,12 +297,14 @@ _RONAN_TIER_S: tuple[str, ...] = (
     "hero sword",
     "iron sword",
     "fine sword",
+    "knight's razor",
     "knight",
     "aegis",
     "champion",
     "excalibur",
     "rhongomiant",
     "errant lance",
+    "piercing lance",
     "twinblade",
     "twinmaw",
     "fanged blade",
@@ -267,6 +322,7 @@ _RONAN_TIER_S: tuple[str, ...] = (
     "armor kit",
     "spiked shield",
     "heater shield",
+    "reinforced shield",
     "defender's shield",
     "thornwall",
     "unbreakable wall",
@@ -274,20 +330,25 @@ _RONAN_TIER_S: tuple[str, ...] = (
     "sniper's monocle",
     "winged thorns",
     "knight's blessing",
+    "shield spikes",
+    "weapons rack",
+    "ironwill banner",
+    "hungering ward",
+    "young squire",
     "tower shield",
     "plate armor",
     "platemail",
     "scalemail",
     "chainmail",
     "bolstered helmet",
+    "steadfast boots",
     "iron helmet",
     "berserker helmet",
     "gloves of power",
     "man-o-lorian",
-    "ethereal cloak",
     "hag's cauldron",
-    "cauldron",
     "spinegrowth signet",
+    "prickly potion",
     "large water potion",
     "blood siphon potion",
     "vanguard belt",
@@ -306,7 +367,6 @@ _RONAN_TIER_S: tuple[str, ...] = (
     "clover",
     "cleansing crown",
     "speed essence",
-    "rune of r'lyeh",
     "unique",
 )
 
@@ -333,7 +393,6 @@ _RONAN_TIER_A: tuple[str, ...] = (
     "hammer",
     "mace",
     "crown",
-    "burning water",
     "vampiric gloves",
     "ethereal cloak",
     "spiked collar",
@@ -347,10 +406,6 @@ _RONAN_AVOID_ALWAYS: tuple[str, ...] = (
     "book",
     "mana orb",
     "mana essence",
-    "frost essence",
-    "fire essence",
-    "poison essence",
-    "life essence",
     "holy essence",
     "magic essence",
     "death essence",
@@ -364,14 +419,16 @@ _RONAN_AVOID_ALWAYS: tuple[str, ...] = (
     "emerald scarab",
     "serpent's tongue",
     "serpents tongue",
+    "fishing harpoon",
+    "torch",
+    "burning water",
+    "rune of r'lyeh",
 )
 
 _RONAN_AVOID_LATE: tuple[str, ...] = (
     "wooden stick",
-    "torch",
     "broom",
     "rock",
-    "apple",
 )
 
 _RONAN_JUNK_SHOP: tuple[str, ...] = (
@@ -380,8 +437,6 @@ _RONAN_JUNK_SHOP: tuple[str, ...] = (
     "coal",
     "fisherman",
     "fisherman's hook",
-    "ginseng",
-    "coconut",
     "night dahlia",
     "dahlia",
     "longing begonia",
@@ -393,13 +448,12 @@ _RONAN_JUNK_SHOP: tuple[str, ...] = (
     "lavender",
     "carp",
     "fish",
-    "rat",
+    "brown rat",
+    "muck rat",
     "wooden stick",
     "wooden club",
     "broom",
     "stinkbug",
-    "succulent",
-    "garlic",
     "bow tie",
     "bowtie",
     "potato",
@@ -413,30 +467,34 @@ _RONAN_JUNK_SHOP: tuple[str, ...] = (
     "flytrap",
     "mars flytrap",
     "nightshade",
-    "sausage",
     "brain",
     "branch",
     "feather",
     "weathered skull",
-    "spice",
-    "leather cloak",
     "creepy doll",
-    "bronze bar",
-    "apple",
-    "torch",
     "seeds",
-    "seed",
     "jellybeans",
-    "cherry",
     "wooden spoon",
+    "cheese",
+    "mild cheese",
+    "succulent cheese",
+    "coconut",
+    "watermelon",
+    "tender sausage",
+    "spicy sausage",
+    "succulent",
+    "ginseng root",
+    "poison apple",
+    "pitahaya",
+    "spice",
 )
 
 _RONAN_JUNK_BOARD: tuple[str, ...] = (
     "snowball",
     "boulder",
-    "coconut",
     "rat",
-    "sausage",
+    "brown rat",
+    "muck rat",
     "rock",
     "pebble",
     "coal",
@@ -446,8 +504,6 @@ _RONAN_JUNK_BOARD: tuple[str, ...] = (
     "weathered skull",
     "fish",
     "carp",
-    "garlic",
-    "apple",
     "flytrap",
     "nightshade",
     "leaf",
@@ -459,16 +515,11 @@ _RONAN_JUNK_BOARD: tuple[str, ...] = (
     "flower",
     "herb",
     "petal",
-    "seed",
+    "seeds",
     "branch",
     "mana essence",
-    "frost essence",
-    "fire essence",
-    "poison essence",
     "scarab",
-    "spice",
     "pendant",
-    "leather cloak",
     "creepy doll",
     "quiver",
     "present",
@@ -492,8 +543,20 @@ _RONAN_JUNK_BOARD: tuple[str, ...] = (
     "ore",
     "wing",
     "winged",
-    "pebble",
     "lava rock",
+    "cheese",
+    "mild cheese",
+    "succulent cheese",
+    "donut",
+    "coconut",
+    "watermelon",
+    "tender sausage",
+    "spicy sausage",
+    "succulent",
+    "ginseng root",
+    "poison apple",
+    "pitahaya",
+    "spice",
 )
 
 _RONAN_JUNK_STORAGE: tuple[str, ...] = (
@@ -507,23 +570,20 @@ _RONAN_JUNK_STORAGE: tuple[str, ...] = (
     "winged",
     "snowball",
     "boulder",
-    "coconut",
     "rat",
+    "brown rat",
+    "muck rat",
     "stinkbug",
     "wild rose",
     "witd rose",
     "dahlia",
     "begonia",
-    "garlic",
     "carrot",
     "potato",
-    "sausage",
     "carp",
     "fish",
     "fly agaric",
     "seeds",
-    "seed",
-    "cherry",
     "wooden spoon",
     "wooden stick",
     "wooden club",
@@ -538,14 +598,23 @@ _RONAN_JUNK_STORAGE: tuple[str, ...] = (
     "cactus",
     "tusk",
     "weathered skull",
-    "apple",
     "poison apple",
-    "leather cloak",
-    "bronze bar",
     "wooden sword",
     "training blade",
     "throwing hatchet",
     "frost emblem",
+    "present",
+    "cheese",
+    "mild cheese",
+    "succulent cheese",
+    "donut",
+    "coconut",
+    "watermelon",
+    "tender sausage",
+    "spicy sausage",
+    "succulent",
+    "ginseng root",
+    "spice",
 )
 
 _RONAN_ITEM_CAPS: dict[str, int] = {
@@ -556,10 +625,12 @@ _RONAN_ITEM_CAPS: dict[str, int] = {
     "tournament_lance": 1,
     "woodsmans_axe": 2,
     "woodsman_s_axe": 2,
-    "iron_bar": 1,
+    "iron_bar": 2,
     "bronze_bar": 1,
     "whetstone": 1,
     "armor_kit": 2,
+    "knight_s_sigil": 1,
+    "leather_belt": 1,
     "leather_boots": 1,
     "steadfast_boots": 1,
     "skull_cap": 1,
@@ -580,8 +651,8 @@ _RONAN_ITEM_CAPS: dict[str, int] = {
     "sausage": 1,
     "nightshade": 1,
     "weathered_skull": 1,
-    "wing_clipper": 2,
-    "cactus": 2,
+    "wing_clipper": 1,
+    "cactus": 3,
     "banana": 2,
     "apple": 1,
     "red_apple": 1,
@@ -628,7 +699,7 @@ RONAN_POLICY = HeroItemPolicy(
     junk_board_words=_RONAN_JUNK_BOARD,
     junk_storage_words=_RONAN_JUNK_STORAGE,
     protected_board_words=_SHARED_PROTECTED_BOARD_WORDS,
-    protected_storage_words=_SHARED_PROTECTED_STORAGE_WORDS,
+    protected_storage_words=(*_SHARED_PROTECTED_STORAGE_WORDS, *_FORGE_PROTECTED_STORAGE_WORDS),
     disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
     item_caps=_RONAN_ITEM_CAPS,
     permanent_cap_ids=_RONAN_PERMANENT_CAPS,
@@ -655,7 +726,7 @@ DEFAULT_POLICY = HeroItemPolicy(
     junk_board_words=("snowball", "boulder", "pebble", "rock", "coal", "wooden stick", "present"),
     junk_storage_words=("snowball", "boulder", "pebble", "rock", "coal", "wooden stick", "present"),
     protected_board_words=_SHARED_PROTECTED_BOARD_WORDS,
-    protected_storage_words=_SHARED_PROTECTED_STORAGE_WORDS,
+    protected_storage_words=(*_SHARED_PROTECTED_STORAGE_WORDS, *_FORGE_PROTECTED_STORAGE_WORDS),
     disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
     item_caps={"rock": 1, "wooden_stick": 1},
     permanent_cap_ids=frozenset({"rock", "wooden_stick"}),
@@ -865,7 +936,9 @@ ENOCH_POLICY = HeroItemPolicy(
     protected_storage_words=_ENOCH_PROTECTED_STORAGE_WORDS,
     disposable_starter_weapons=_SHARED_DISPOSABLE_STARTER_WEAPONS,
     item_caps=_ENOCH_ITEM_CAPS,
-    permanent_cap_ids=frozenset({"rock", "wooden_stick", "dagger", "throwing_hatchet", "sash"}),
+    permanent_cap_ids=frozenset(
+        {"rock", "wooden_stick", "dagger", "throwing_hatchet", "sash", "whetstone", "wooden_sword"}
+    ),
 )
 
 _POLICIES: dict[str, HeroItemPolicy] = {
@@ -880,13 +953,6 @@ _DORF_MINERAL_PROTECTED_WORDS: tuple[str, ...] = (
     "silver sand",
     "sheet metal",
     "scrap metal",
-    "iron ore",
-    "gold ore",
-    "copper ore",
-    "ore",
-    "coal",
-    "rock",
-    "pebble",
     "boulder",
     "stone",
     "crystal",
@@ -895,8 +961,35 @@ _DORF_MINERAL_PROTECTED_WORDS: tuple[str, ...] = (
     "ingot",
 )
 
+_DORF_RAW_COMMON_MINERAL_WORDS: tuple[str, ...] = (
+    "iron ore",
+    "adamantite ore",
+    "gold ore",
+    "copper ore",
+    "ore",
+    "lumps of coal",
+    "coal",
+    "rock",
+    "pebble",
+    "lava rock",
+)
+
+_DORF_RAW_COMMON_MINERAL_EXACT: frozenset[str] = frozenset(
+    {
+        "iron ore",
+        "adamantite ore",
+        "gold ore",
+        "copper ore",
+        "lumps of coal",
+        "coal",
+        "rock",
+        "pebble",
+        "lava rock",
+    }
+)
+
 _HERO_PROTECTED_PURGE_WORDS: dict[str, tuple[str, ...]] = {
-    "pepper": ("potato", "watermelon", "mild cheese", "donut", "carrot", "apple", "spice", "succulent", "butter"),
+    "pepper": ("potato", "watermelon", "mild cheese", "donut", "carrot", "apple", "spice", "succulent", "butter", "bag of flour", "grapes"),
     "nymphedora": ("dragonleaf", "donut", "watermelon", "succulent"),
     "mycella": ("fly agaric", "fleshcap", "rotcap", "mindcap", "watermelon", "spoiled sausage", "rotten apple", "succulent"),
     "buzz": ("wildflower", "caterpillar", "poppy", "donut"),
@@ -904,6 +997,126 @@ _HERO_PROTECTED_PURGE_WORDS: dict[str, tuple[str, ...]] = {
     "zahir": ("emerald scarab", "sun scarab", "moon scarab", "twilight scarab", "glass sphere", "crystal ball", "burning water", "fly agaric", "silver sand"),
     "chana": ("starbloom", "mana crystal", "water potion"),
     "skara": ("bandage", "bloody bandages", "powdered dragonbone", "rock", "wooden club"),
+    "celeste": ("spark", "water potion"),
+    "fern": ("heartleaf", "oakheart acorn", "water potion"),
+    "harkon": ("fury fungus",),
+    "maximus": ("lumen", "water potion"),
+    "morrow": ("guppy", "length of rope", "flotsam", "tidal clam"),
+    "tink": ("gear", "spring", "scrap metal", "steel bolts"),
+}
+
+# Per-hero item caps for round-spawning / stacker items across all synthesized heroes
+# (Ronan and Enoch keep their explicit hand-tuned cap tables above).
+_HERO_SPAWNER_ITEM_CAPS: dict[str, dict[str, int]] = {
+    "buzz": {
+        "caterpillar": 2,
+        "sunflower": 3,
+        "wildflower_seeds": 3,
+        "poppy": 3,
+        "honey_bee": 2,
+        "manuka_honey": 2,
+        "water_potion": 2,
+    },
+    "celeste": {
+        "spark": 3,
+        "water_potion": 2,
+    },
+    "chana": {
+        "starbloom": 3,
+        "water_potion": 2,
+        "frost_emblem": 2,
+        "lava_rock": 2,
+    },
+    "dorf": {
+        "rock": 3,
+        "lumps_of_coal": 3,
+        "iron_ore": 3,
+        "lava_rock": 2,
+        "wax_candle": 2,
+        "iron_bar": 2,
+        "steel_bar": 2,
+    },
+    "fern": {
+        "heartleaf": 3,
+        "oakheart_acorn": 2,
+        "water_potion": 2,
+    },
+    "harkon": {
+        "fury_fungus": 3,
+        "rock": 2,
+    },
+    "hob_gang": {
+        "water_potion": 2,
+        "finely_ground_gravel": 2,
+        "ball_of_thread": 2,
+    },
+    "kragg": {
+        "sturdy_stick": 3,
+    },
+    "maximus": {
+        "lumen": 3,
+        "water_potion": 2,
+        "spiked_mace": 2,
+        "brown_rat": 2,
+        "boulder": 1,
+    },
+    "morrow": {
+        "guppy": 3,
+        "length_of_rope": 3,
+        "flotsam": 2,
+        "tidal_clam": 2,
+    },
+    "mycella": {
+        "spore": 3,
+        "fleshcap": 3,
+        "mindcap": 3,
+        "rotcap": 3,
+        "fly_agaric": 3,
+        "watermelon": 2,
+        "succulent": 2,
+        "rotten_apple": 2,
+        "spoiled_sausage": 2,
+    },
+    "nymphedora": {
+        "dragonleaf": 4,
+        "succulent": 2,
+        "water_potion": 2,
+    },
+    "pepper": {
+        "potato": 3,
+        "butter": 3,
+        "carrot": 3,
+        "bag_of_flour": 2,
+        "mild_cheese": 3,
+        "apple": 2,
+        "watermelon": 3,
+        "grapes": 2,
+        "succulent": 2,
+        "brown_rat": 2,
+        "muck_rat": 2,
+    },
+    "sage": {
+        "iron_bolt": 3,
+        "jade_stone": 2,
+    },
+    "skara": {
+        "bandage": 3,
+        "wild_rose": 1,
+        "water_potion": 2,
+    },
+    "tink": {
+        "gear": 3,
+        "spring": 3,
+        "scrap_metal": 3,
+        "steel_bolts": 3,
+        "iron_bar": 2,
+    },
+    "zahir": {
+        "glass_sphere": 2,
+        "emerald_scarab": 3,
+        "silver_sand": 2,
+        "water_potion": 2,
+    },
 }
 
 _SATURATION_PURGE_ALLOWLIST: tuple[str, ...] = (
@@ -915,14 +1128,18 @@ _SATURATION_PURGE_ALLOWLIST: tuple[str, ...] = (
     "carp",
     "caterpillar",
     "sunflower",
+    "wildflower seeds",
     "poppy",
     "dragonleaf",
     "potato",
+    "butter",
+    "grapes",
     "bag of flour",
     "water potion",
     "starbloom",
     "cactus",
     "brown rat",
+    "muck rat",
     "ginseng root",
     "coconut",
     "tulip",
@@ -934,6 +1151,8 @@ _SATURATION_PURGE_ALLOWLIST: tuple[str, ...] = (
     "present",
     "carrot",
     "apple",
+    "rotten apple",
+    "spoiled sausage",
     "donut",
     "mild cheese",
     "corny corn",
@@ -942,9 +1161,40 @@ _SATURATION_PURGE_ALLOWLIST: tuple[str, ...] = (
     "fly agaric",
     "marsh mushroom",
     "spore",
+    "fleshcap",
+    "mindcap",
+    "rotcap",
+    "spark",
+    "heartleaf",
+    "oakheart acorn",
+    "fury fungus",
+    "lumen",
+    "guppy",
+    "length of rope",
+    "flotsam",
+    "tidal clam",
+    "bandage",
+    "gear",
+    "spring",
+    "steel bolts",
+    "wax candle",
+    "iron bar",
+    "steel bar",
     "silver sand",
     "sheet metal",
     "scrap metal",
+    "iron ore",
+    "adamantite ore",
+    "gold ore",
+    "lumps of coal",
+    "coal",
+    "rock",
+    "pebble",
+    "lava rock",
+)
+
+_GEAR_STORAGE_TYPES: frozenset[str] = frozenset(
+    {"weapon", "melee", "ranged", "armor", "shield", "helmet", "boots", "bag"}
 )
 
 _UNIVERSAL_STORAGE_JUNK: tuple[str, ...] = (
@@ -965,6 +1215,7 @@ _UNIVERSAL_STORAGE_JUNK: tuple[str, ...] = (
 def _synthesize_policy_from_profile(hero_key: str) -> HeroItemPolicy | None:
     """Build a contradiction-free HeroItemPolicy from HERO_PROFILES for non-Ronan/Enoch heroes."""
     from backpack_brawl_bot.solver.hero_strategy import HERO_PROFILES
+    from backpack_brawl_bot.solver.synergy import lookup_item_synergy_profile
 
     profile = HERO_PROFILES.get(hero_key)
     if profile is None:
@@ -981,17 +1232,40 @@ def _synthesize_policy_from_profile(hero_key: str) -> HeroItemPolicy | None:
     )
     tier_a_set = set(tier_a)
 
-    # Protect hero's own Tier-S signature items on board & Storage (excluding overly broad single words).
-    hero_prot = tuple(t for t in tier_s if len(t) >= 4 and t != "unique")
-    prot_board = tuple(dict.fromkeys((*_SHARED_PROTECTED_BOARD_WORDS, *hero_prot)))
-    prot_storage = tuple(dict.fromkeys((*_SHARED_PROTECTED_STORAGE_WORDS, *hero_prot)))
+    hero_caps = _HERO_SPAWNER_ITEM_CAPS.get(hero_key, {})
+
+    def _skip_storage_auto_protect(tok: str) -> bool:
+        slug = re.sub(r"[^a-z0-9]+", "_", tok.lower()).strip("_")
+        if slug in hero_caps:
+            return True
+        syn_prof = lookup_item_synergy_profile(slug, tok)
+        return (
+            syn_prof is not None
+            and syn_prof.rarity in ("common", "uncommon")
+            and not (syn_prof.types & _GEAR_STORAGE_TYPES)
+        )
+
+    # Protect hero's own Tier-S signature items on board; in Storage, skip common/uncommon
+    # non-gear stackers/spawners and capped round-producers so overflow drains cleanly.
+    hero_prot_board = tuple(t for t in tier_s if len(t) >= 4 and t != "unique")
+    hero_prot_storage = tuple(t for t in hero_prot_board if not _skip_storage_auto_protect(t))
+    forge_storage = _FORGE_PROTECTED_STORAGE_WORDS if hero_key == "dorf" else ()
+    prot_board = tuple(dict.fromkeys((*_SHARED_PROTECTED_BOARD_WORDS, *hero_prot_board)))
+    prot_storage = tuple(
+        dict.fromkeys((*_SHARED_PROTECTED_STORAGE_WORDS, *forge_storage, *hero_prot_storage))
+    )
     protected_all = tier_s_set | tier_a_set | set(prot_board) | set(prot_storage)
 
-    # Keep mining/ore/coal safe for Dorf, and rock/pebble safe for Skara (Bonebreaker's Bludgeon -> Main Event Maul).
+    # Keep mining/ore/coal safe for Dorf, rock/pebble safe for Skara (Bonebreaker's Bludgeon -> Main Event Maul),
+    # and brown rat/boulder safe for Maximus (Church Rat -> Exalted Ratriarch; Light Golem -> Seraph Watcher).
     mining_safe = (
         {"rock", "pebble", "coal", "boulder"}
         if hero_key == "dorf"
-        else ({"rock", "pebble"} if hero_key == "skara" else set())
+        else (
+            {"rock", "pebble"}
+            if hero_key == "skara"
+            else ({"brown rat", "boulder"} if hero_key == "maximus" else set())
+        )
     )
     raw_junk = (
         *DEFAULT_POLICY.junk_storage_words,
@@ -1014,6 +1288,7 @@ def _synthesize_policy_from_profile(hero_key: str) -> HeroItemPolicy | None:
     avoid_always = tuple(w for w in DEFAULT_POLICY.avoid_always if w not in protected_all)
     avoid_late = tuple(w for w in DEFAULT_POLICY.avoid_late if w not in protected_all and w not in mining_safe)
     item_caps = {k: v for k, v in DEFAULT_POLICY.item_caps.items() if k not in mining_safe}
+    item_caps.update(hero_caps)
     perm_caps = frozenset(k for k in DEFAULT_POLICY.permanent_cap_ids if k not in mining_safe)
 
     disp_starters = (

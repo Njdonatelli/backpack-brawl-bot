@@ -9,7 +9,7 @@ import numpy as np
 
 from backpack_brawl_bot.models import MoveOp
 from backpack_brawl_bot.vision import CalibrationConfig
-from backpack_brawl_bot.vision.obb_detector import get_default_obb_detector
+from backpack_brawl_bot.vision.obb_detector import get_default_obb_detector, storage_pill_bounds
 
 
 def _find_storage_item_blobs(
@@ -22,11 +22,11 @@ def _find_storage_item_blobs(
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
     if fh < 64 or fw < 64:
         return []
-    cell_w = max(12.0, float(calibration.board_grid.width) / max(1, calibration.board_grid.cols))
-    cell_h = max(12.0, float(calibration.board_grid.height) / max(1, calibration.board_grid.rows))
     scaled_cal = calibration.scale_to(fh, fw)
+    cell_w = max(12.0, float(scaled_cal.board_grid.width) / max(1, scaled_cal.board_grid.cols))
+    cell_h = max(12.0, float(scaled_cal.board_grid.height) / max(1, scaled_cal.board_grid.rows))
     board_bottom = scaled_cal.board_grid.y + scaled_cal.board_grid.height
-    scaled_cell_h = scaled_cal.board_grid.height / max(1, scaled_cal.board_grid.rows)
+    scaled_cell_h = cell_h
     # Clear the bottom gold board frame on wider 16:10 tablets (e.g. Tab S8+ 1752x2800).
     y0 = max(int(fh * 0.844), int(board_bottom + scaled_cell_h * 0.35))
     y1 = int(fh * 0.990)
@@ -44,9 +44,9 @@ def _find_storage_item_blobs(
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
     h_ch, s_ch, v_ch = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
 
-    # Mask out the "Storage ▲" toggle pill (x=36%..64%, y<=88.0%).
-    pill_y1 = max(0, int(fh * 0.880) - y0)
-    pill_x0, pill_x1 = int(fw * 0.36), int(fw * 0.64)
+    # Mask out the "Storage ▲" toggle pill using calibrated ROI / play-area center (16:10 safe).
+    pill_x0, _pill_y0, pill_x1, pill_y1_abs = storage_pill_bounds(scaled_cal, fh, fw)
+    pill_y1 = max(0, pill_y1_abs - y0)
 
     if obb_blobs:
         # Hybrid OBB + HSV augmentation: run HSV bag detection FIRST so uncovered Storage bags
@@ -74,7 +74,8 @@ def _find_storage_item_blobs(
             pill_x1=pill_x1,
             bag_boxes=obb_bag_boxes,
         )
-        pad = max(10, int(14 * fw / 1080))
+        play_w = max(64, int(scaled_cal.board_grid.width))
+        pad = max(10, int(14 * play_w / 1080))
         merged = list(obb_blobs)
         for hb in (*hsv_bags, *hsv_items):
             hx, hy = int(hb["x"]), int(hb["y"])
@@ -161,6 +162,13 @@ def _detect_hsv_storage_bags(
         short_cells = min(float(rw), float(rh)) / cell_h
         long_cells = max(float(rw), float(rh)) / cell_h
         b_mask = (bag_labels == b_idx).astype(np.uint8)
+        # Only 1x1 bag in catalog is red-brown Bolstering Bag; skip grey 1x1 stones (e.g. Whetstone).
+        if short_cells < 1.45 and long_cells < 1.45:
+            comp_h = h_ch[b_mask > 0]
+            comp_s = s_ch[b_mask > 0]
+            red_brown_1x1 = float(np.mean(((comp_h <= 22) | (comp_h >= 165)) & (comp_s >= 45)))
+            if red_brown_1x1 < 0.45:
+                continue
         b_pad = cv2.copyMakeBorder(b_mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
         b_dist = cv2.distanceTransform(b_pad, cv2.DIST_L2, 5)[1:-1, 1:-1]
         _, _, _, b_loc = cv2.minMaxLoc(b_dist)

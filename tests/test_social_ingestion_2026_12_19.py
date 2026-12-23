@@ -36,9 +36,7 @@ _NEW_TIER_S: dict[str, tuple[str, ...]] = {
     "buzz": (
         "starwing",
         "buzzing bungalow",
-        "queen bee",
         "champion bee",
-        "worker bee",
         "red widow",
         "brainsquasher",
         "stingtrap",

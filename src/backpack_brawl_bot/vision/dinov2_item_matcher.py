@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -122,6 +124,127 @@ def _hsv_hist(bgr: np.ndarray, mask_u8: np.ndarray | None = None) -> np.ndarray:
     if norm > 1e-6:
         hist = hist / norm
     return hist.astype(np.float32)
+
+
+_PORTRAIT_EXTENSIONS: tuple[str, ...] = (".png", ".webp", ".jpg", ".jpeg")
+_PORTRAIT_VARIANT_SUFFIX_RE = re.compile(
+    r"(?:_skin\d+|_alt\d*|_learned_[0-9a-f]+|_\d+)$",
+    re.IGNORECASE,
+)
+
+
+def _resolve_portrait_hero_name(p_file: Path, root: Path) -> str:
+    """Resolve canonical hero ID from a portrait path inside `root` or `root/<hero>/`.
+
+    Subdirectory layout (`root/<hero>/any_skin.png`) takes the subdirectory name verbatim;
+    flat files (`root/<hero>_skin01.png`) strip trailing variant suffixes while preserving
+    multi-word hero IDs such as `hob_gang`.
+    """
+    try:
+        rel = p_file.resolve().relative_to(root.resolve())
+    except ValueError:
+        try:
+            rel = p_file.relative_to(root)
+        except ValueError:
+            rel = Path(p_file.name)
+
+    if len(rel.parts) >= 2:
+        raw_hero = rel.parts[0].strip().lower().replace(" ", "_").replace("-", "_")
+        return raw_hero.strip("_")
+
+    stem = p_file.stem.strip().lower().replace(" ", "_").replace("-", "_")
+    while True:
+        stripped = _PORTRAIT_VARIANT_SUFFIX_RE.sub("", stem)
+        if stripped == stem or not stripped:
+            break
+        stem = stripped
+    return stem.strip("_")
+
+
+def _iter_portrait_files(root: Path) -> list[Path]:
+    """Return sorted portrait image files in `root/*` and `root/*/*`."""
+    if not root.is_dir():
+        return []
+    files: list[Path] = []
+    for child in sorted(root.iterdir()):
+        if child.name.startswith("."):
+            continue
+        if child.is_file() and child.suffix.lower() in _PORTRAIT_EXTENSIONS:
+            files.append(child)
+        elif child.is_dir():
+            for sub in sorted(child.iterdir()):
+                if sub.name.startswith("."):
+                    continue
+                if sub.is_file() and sub.suffix.lower() in _PORTRAIT_EXTENSIONS:
+                    files.append(sub)
+    return files
+
+
+def _portrait_dir_signature(files: Sequence[Path]) -> tuple[int, int, int]:
+    """Lightweight directory signature `(count, max_mtime_ns, total_bytes)` for cache validation."""
+    max_mtime = 0
+    total_bytes = 0
+    for p in files:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        max_mtime = max(max_mtime, st.st_mtime_ns)
+        total_bytes += int(st.st_size)
+    return (len(files), max_mtime, total_bytes)
+
+
+def _load_normalized_portrait_bgr(
+    p_file: Path,
+    *,
+    backdrop_bgr: tuple[int, int, int] = _BAG_BACKDROP_BGR,
+) -> np.ndarray | None:
+    """Load a hero portrait (BGR, Gray, or RGBA) and square-crop non-square skins around the head."""
+    raw = cv2.imread(str(p_file), cv2.IMREAD_UNCHANGED)
+    if raw is None or raw.size == 0:
+        return None
+    if raw.ndim == 2:
+        bgr = cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+    elif raw.shape[2] == 4:
+        alpha = raw[:, :, 3:4].astype(np.float32) / 255.0
+        fg = raw[:, :, :3].astype(np.float32)
+        bg = np.array(backdrop_bgr, dtype=np.float32).reshape(1, 1, 3)
+        bgr = np.clip(fg * alpha + bg * (1.0 - alpha), 0, 255).astype(np.uint8)
+    else:
+        bgr = raw[:, :, :3]
+
+    rh, rw = int(bgr.shape[0]), int(bgr.shape[1])
+    short_side = min(rh, rw)
+    long_side = max(rh, rw)
+    if short_side > 0 and (long_side / float(short_side)) > 1.08:
+        if rw > rh:
+            x0 = (rw - short_side) // 2
+            bgr = bgr[:, x0 : x0 + short_side]
+        else:
+            y0 = max(0, int((rh - short_side) * 0.25))
+            bgr = bgr[y0 : y0 + short_side, :]
+    return bgr
+
+
+def _aggregate_portrait_scores(
+    hero_names: Sequence[str],
+    scores: Sequence[float],
+) -> tuple[str | None, float, float]:
+    """Aggregate per-portrait scores by canonical hero (`max`) before computing margin over second."""
+    best_by_hero: dict[str, float] = {}
+    for hero, score in zip(hero_names, scores, strict=True):
+        if not hero:
+            continue
+        s = float(score)
+        prev = best_by_hero.get(hero)
+        if prev is None or s > prev:
+            best_by_hero[hero] = s
+    if not best_by_hero:
+        return None, 0.0, 0.0
+    ranked = sorted(best_by_hero.items(), key=lambda kv: kv[1], reverse=True)
+    best_hero, best_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) >= 2 else 0.0
+    return best_hero, best_score, best_score - second_score
 
 
 def _masked_ncc(query_bgr: np.ndarray, tmpl_bgr: np.ndarray, mask_u8: np.ndarray) -> float:
@@ -345,6 +468,118 @@ def _segment_shop_offer_crop(
     return out_bgr, out_mask, crop_ar, False
 
 
+def _segment_reward_modal_slot_crop(
+    frame: np.ndarray,
+    *,
+    cx: int,
+    cy: int,
+    x0: int,
+    x1: int,
+    y0: int,
+    y1: int,
+    card_bg_bgr: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Segment one Relic/Unique sprite from the matte-brown reward modal card onto `_BAG_BACKDROP_BGR`."""
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    x0_c = max(0, min(fw - 1, x0))
+    x1_c = max(x0_c + 1, min(fw, x1))
+    y0_c = max(0, min(fh - 1, y0))
+    y1_c = max(y0_c + 1, min(fh, y1))
+    patch = frame[y0_c:y1_c, x0_c:x1_c]
+    if patch.size == 0 or float(patch.std()) < 5.0:
+        return None
+    ph, pw = int(patch.shape[0]), int(patch.shape[1])
+    if ph < 12 or pw < 12:
+        return None
+
+    u = fh / 2400.0 if fh > 400 else (1151.0 / 2400.0)
+    bg = (
+        card_bg_bgr
+        if card_bg_bgr is not None
+        else np.median(patch.reshape(-1, 3), axis=0).astype(np.float32)
+    )
+    bg_mean = float(bg.mean())
+    if not (20.0 <= bg_mean <= 95.0):
+        # Non-standard background: fall back to a centered square crop inside the slot window.
+        half = min(pw // 2, ph // 2)
+        lx = max(half, min(pw - half, cx - x0_c))
+        ly = max(half, min(ph - half, cy - y0_c))
+        sub = patch[max(0, ly - half) : min(ph, ly + half), max(0, lx - half) : min(pw, lx + half)]
+        if sub.size == 0 or float(sub.std()) < 5.0:
+            return None
+        return sub.copy(), np.full(sub.shape[:2], 255, dtype=np.uint8)
+
+    diff = np.linalg.norm(patch.astype(np.float32) - bg.astype(np.float32), axis=2)
+    fg = (diff > 22.0).astype(np.uint8) * 255
+    k = max(5, int(13 * u)) | 1
+    fg_clean = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    n_lbl, labels, stats, _centroids = cv2.connectedComponentsWithStats(fg_clean, connectivity=8)
+
+    anchor_x = cx - x0_c
+    anchor_y = cy - y0_c
+    min_area = max(60, int(180.0 * u * u))
+    best_lbl = -1
+    best_dist = 1e9
+    for lbl in range(1, n_lbl):
+        if int(stats[lbl, cv2.CC_STAT_AREA]) < min_area:
+            continue
+        bx = int(stats[lbl, cv2.CC_STAT_LEFT])
+        by = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw_c = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh_c = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        dx = max(0, bx - anchor_x, anchor_x - (bx + bw_c))
+        dy = max(0, by - anchor_y, anchor_y - (by + bh_c))
+        dist = math.hypot(dx, dy)
+        if dist < best_dist:
+            best_dist = dist
+            best_lbl = lbl
+
+    if best_lbl < 0 or best_dist > max(36.0, 90.0 * u):
+        return None
+
+    comp_mask = (labels == best_lbl).astype(np.uint8) * 255
+    pbx = int(stats[best_lbl, cv2.CC_STAT_LEFT])
+    pby = int(stats[best_lbl, cv2.CC_STAT_TOP])
+    pbw = int(stats[best_lbl, cv2.CC_STAT_WIDTH])
+    pbh = int(stats[best_lbl, cv2.CC_STAT_HEIGHT])
+    merge_gap = max(8, round(20.0 * u))
+    sub_min_area = max(25, int(75.0 * u * u))
+    for lbl in range(1, n_lbl):
+        if lbl == best_lbl or int(stats[lbl, cv2.CC_STAT_AREA]) < sub_min_area:
+            continue
+        bx = int(stats[lbl, cv2.CC_STAT_LEFT])
+        by = int(stats[lbl, cv2.CC_STAT_TOP])
+        bw_c = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh_c = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        if (
+            max(0, bx - (pbx + pbw), pbx - (bx + bw_c)) <= merge_gap
+            and max(0, by - (pby + pbh), pby - (by + bh_c)) <= merge_gap
+        ):
+            comp_mask[labels == lbl] = 255
+
+    contours, _ = cv2.findContours(comp_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(comp_mask)
+    cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
+    ys, xs = np.nonzero(filled)
+    if len(ys) == 0:
+        return None
+
+    xm0, xm1 = int(xs.min()), int(xs.max()) + 1
+    ym0, ym1 = int(ys.min()), int(ys.max()) + 1
+    sub_bgr = patch[ym0:ym1, xm0:xm1].copy()
+    sub_mask = filled[ym0:ym1, xm0:xm1]
+    sub_bgr[sub_mask == 0] = _BAG_BACKDROP_BGR
+    pad_y = max(2, round((ym1 - ym0) * 0.10))
+    pad_x = max(2, round((xm1 - xm0) * 0.10))
+    out_bgr = cv2.copyMakeBorder(
+        sub_bgr, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=_BAG_BACKDROP_BGR
+    )
+    out_mask = cv2.copyMakeBorder(
+        sub_mask, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=0
+    )
+    return out_bgr, out_mask
+
+
 def _create_ort_session(model_path: Path, dml_device_id: int | None = None) -> tuple[ort.InferenceSession, str]:
     """Create ONNXRuntime session preferring CUDA (RTX GPU), then DirectML, then CPU."""
     if hasattr(ort, "preload_dlls"):
@@ -480,6 +715,85 @@ class Dinov2ItemMatcher:
         self._shop_thumb_bgr: np.ndarray = np.zeros((0, _STAGE2_SIZE, _STAGE2_SIZE, 3), dtype=np.uint8)
         self._shop_thumb_mask: np.ndarray = np.zeros((0, _STAGE2_SIZE, _STAGE2_SIZE), dtype=np.uint8)
         self._shop_entries: list[dict[str, object]] = []
+        self._portrait_cache: dict[
+            str, tuple[tuple[int, int, int], list[str], np.ndarray, np.ndarray]
+        ] = {}
+
+    def embed_images(
+        self,
+        bgr_list: Sequence[np.ndarray],
+        *,
+        pad_value: tuple[int, ...] = _BAG_BACKDROP_BGR,
+    ) -> np.ndarray:
+        """Public helper returning L2-normalized DINOv2 embeddings for BGR image crops."""
+        return self._embed_batch(list(bgr_list), pad_value=pad_value)
+
+    def match_hero_portrait(
+        self,
+        portrait_bgr: np.ndarray,
+        portraits_dir: Path | str = Path("data/hero_portraits"),
+        *,
+        mask_u8: np.ndarray | None = None,
+        dino_weight: float = 0.65,
+    ) -> tuple[str | None, float, float]:
+        """Match a circular SHOP hero portrait crop against `data/hero_portraits` (flat & per-hero subdirs).
+
+        Combines DINOv2 cosine similarity with circular-masked HSV Hue-Sat cosine similarity,
+        aggregating per-hero max scores before computing `margin_over_second`.
+        Returns `(best_hero, best_score, margin_over_second)`.
+        """
+        if portrait_bgr is None or getattr(portrait_bgr, "size", 0) == 0:
+            return None, 0.0, 0.0
+        pdir = Path(portraits_dir)
+        files = _iter_portrait_files(pdir)
+        if not files:
+            return None, 0.0, 0.0
+        dir_sig = _portrait_dir_signature(files)
+        cache_key = str(pdir.resolve())
+        cached = self._portrait_cache.get(cache_key)
+        if cached is None or cached[0] != dir_sig:
+            ref_names: list[str] = []
+            ref_bgrs: list[np.ndarray] = []
+            ref_hsvs: list[np.ndarray] = []
+            for p_file in files:
+                hero_id = _resolve_portrait_hero_name(p_file, pdir)
+                if not hero_id:
+                    continue
+                ref = _load_normalized_portrait_bgr(p_file)
+                if ref is None or ref.size == 0:
+                    continue
+                rh, rw = int(ref.shape[0]), int(ref.shape[1])
+                rmask = np.zeros((rh, rw), dtype=np.uint8)
+                cv2.circle(rmask, (rw // 2, rh // 2), max(4, int(min(rh, rw) * 0.46)), 255, -1)
+                masked_ref = ref.copy()
+                masked_ref[rmask == 0] = _BAG_BACKDROP_BGR
+                ref_names.append(hero_id)
+                ref_bgrs.append(masked_ref)
+                ref_hsvs.append(_hsv_hist(ref, rmask))
+            if not ref_names:
+                return None, 0.0, 0.0
+            ref_embs = self._embed_batch(ref_bgrs)
+            ref_hsv_mat = np.vstack(ref_hsvs).astype(np.float32)
+            cached = (dir_sig, ref_names, ref_embs, ref_hsv_mat)
+            self._portrait_cache[cache_key] = cached
+
+        _sig, ref_names, ref_embs, ref_hsv_mat = cached
+        qh, qw = int(portrait_bgr.shape[0]), int(portrait_bgr.shape[1])
+        if mask_u8 is not None and mask_u8.shape[:2] == (qh, qw):
+            qmask = mask_u8
+        else:
+            qmask = np.zeros((qh, qw), dtype=np.uint8)
+            cv2.circle(qmask, (qw // 2, qh // 2), max(4, int(min(qh, qw) * 0.46)), 255, -1)
+        q_hsv = _hsv_hist(portrait_bgr, qmask)
+        q_masked = portrait_bgr.copy()
+        q_masked[qmask == 0] = _BAG_BACKDROP_BGR
+        q_emb = self._embed_batch([q_masked])[0]
+
+        dino_sims = ref_embs @ q_emb
+        hsv_sims = ref_hsv_mat @ q_hsv
+        w_dino = max(0.0, min(1.0, float(dino_weight)))
+        combo = w_dino * dino_sims + (1.0 - w_dino) * hsv_sims
+        return _aggregate_portrait_scores(ref_names, combo.tolist())
 
     def _embed_batch(
         self,
@@ -896,6 +1210,191 @@ class Dinov2ItemMatcher:
                 hits[int(o.slot_index)] = (top_id, float(top_sc))
 
         return hits
+
+    def identify_reward_modal_slots(
+        self,
+        frame: np.ndarray,
+        slot_xs: Sequence[float],
+        *,
+        is_unique_modal: bool,
+        hero: str | None = None,
+        icon_y_frac: float | None = None,
+        cal: CalibrationConfig | None = None,
+        score_threshold: float = 0.68,
+        dino_threshold: float = 0.58,
+        margin_threshold: float = 0.08,
+    ) -> dict[float, tuple[str, float]]:
+        """Batch-match unlabeled Relic/Unique modal sprites via rot=0 DINOv2 + Stage-2 HSV/NCC.
+
+        Relic modals match against ALL rot=0 catalog Relics (cross-hero shared Relic pool);
+        Unique modals restrict strictly to rot=0 hero-specific Uniques. Returns
+        `{x_frac: (item_id, score)}` only for visually confident, non-duplicate matches.
+        """
+        if (
+            frame is None
+            or getattr(frame, "ndim", 0) < 3
+            or not slot_xs
+            or self._emb_matrix.shape[0] == 0
+        ):
+            return {}
+
+        fh, fw = int(frame.shape[0]), int(frame.shape[1])
+        if fh < 200 or fw < 100:
+            return {}
+
+        target_rarity = "unique" if is_unique_modal else "relic"
+        hero_norm = (
+            " ".join(hero.strip().lower().replace("_", " ").replace("-", " ").split())
+            if hero
+            else None
+        )
+
+        cand_indices: list[int] = []
+        for idx in range(len(self._entries)):
+            if self._entry_rots[idx] != 0:
+                continue
+            iid = self._entry_item_ids[idx]
+            cat_item = self._catalog.items.get(iid)
+            if cat_item is None or str(cat_item.rarity).lower() != target_rarity:
+                continue
+            if is_unique_modal and hero_norm is not None:
+                e_hero = " ".join(
+                    str(self._entry_heroes[idx]).strip().lower().replace("_", " ").replace("-", " ").split()
+                )
+                if e_hero != hero_norm:
+                    continue
+            cand_indices.append(idx)
+
+        if not cand_indices:
+            return {}
+
+        y_frac = (
+            float(icon_y_frac)
+            if icon_y_frac is not None
+            else (0.325 if is_unique_modal else 0.323)
+        )
+        cy = int(fh * y_frac)
+        y0 = max(0, int(fh * 0.232))
+        y1 = min(fh, int(fh * 0.405))
+
+        if cal is not None:
+            scaled = cal.scale_to(fh, fw)
+            play_x = int(scaled.board_grid.x)
+            play_w = max(1, int(scaled.board_grid.width))
+        else:
+            play_x, play_w = 0, fw
+
+        band_x0 = max(0, play_x + int(play_w * 0.08))
+        band_x1 = min(fw, play_x + int(play_w * 0.92))
+        band_roi = frame[y0:y1, band_x0:band_x1]
+        if band_roi.size == 0 or float(band_roi.std()) < 5.0:
+            return {}
+        card_bg = np.median(band_roi.reshape(-1, 3), axis=0).astype(np.float32)
+
+        sorted_pairs = sorted(enumerate(slot_xs), key=lambda pair: float(pair[1]))
+        cxs = [int(fw * float(xf)) for _i, xf in sorted_pairs]
+        default_hw = max(32, int(play_w * (0.14 if is_unique_modal else 0.11)))
+
+        valid_xfs: list[float] = []
+        crops: list[np.ndarray] = []
+        masks: list[np.ndarray] = []
+        for pos, (_orig_i, xf) in enumerate(sorted_pairs):
+            cx = cxs[pos]
+            left_bound = (
+                max(band_x0, (cxs[pos - 1] + cx) // 2) if pos > 0 else max(band_x0, cx - default_hw)
+            )
+            right_bound = (
+                min(band_x1, (cx + cxs[pos + 1]) // 2)
+                if pos + 1 < len(cxs)
+                else min(band_x1, cx + default_hw)
+            )
+            seg = _segment_reward_modal_slot_crop(
+                frame,
+                cx=cx,
+                cy=cy,
+                x0=left_bound,
+                x1=right_bound,
+                y0=y0,
+                y1=y1,
+                card_bg_bgr=card_bg,
+            )
+            if seg is None:
+                continue
+            crop_bgr, fg_mask = seg
+            valid_xfs.append(float(xf))
+            crops.append(crop_bgr)
+            masks.append(fg_mask)
+
+        if not crops:
+            return {}
+
+        idx_arr = np.array(cand_indices, dtype=np.int64)
+        cand_embs = np.ascontiguousarray(self._emb_matrix[idx_arr])
+        cand_hsvs = np.ascontiguousarray(self._hsv_matrix[idx_arr])
+
+        q_embs = self._embed_batch(crops, pad_value=_BAG_BACKDROP_BGR)
+        dino_mat = q_embs @ cand_embs.T
+
+        raw_hits: dict[float, tuple[str, float]] = {}
+        for qi, xf in enumerate(valid_xfs):
+            q_sq = _letterbox_square(crops[qi], size=_STAGE2_SIZE, pad_value=_BAG_BACKDROP_BGR)
+            q_m_sq = _letterbox_square(masks[qi], size=_STAGE2_SIZE, pad_value=(0,))
+            q_hsv = _hsv_hist(q_sq, q_m_sq)
+            q_hsv_img = cv2.cvtColor(q_sq, cv2.COLOR_BGR2HSV)
+
+            d_vec = dino_mat[qi]
+            h_vec = cand_hsvs @ q_hsv
+            pre = 0.82 * d_vec + 0.18 * h_vec
+            top_n = min(len(cand_indices), 8)
+            order = np.argsort(-pre)[:top_n]
+
+            scored: list[tuple[float, float, str]] = []
+            for loc_j in order:
+                glob_j = cand_indices[int(loc_j)]
+                t_bgr = self._thumb_bgr[glob_j]
+                t_mask = self._thumb_mask[glob_j]
+                ncc = max(0.0, _masked_ncc(q_sq, t_bgr, t_mask))
+                fg_h = cv2.calcHist([q_hsv_img], [0, 1], t_mask, [18, 8], [0, 180, 0, 256]).reshape(-1)
+                hn = float(np.linalg.norm(fg_h))
+                fg_hsv_cos = float(np.dot(fg_h / hn, self._hsv_matrix[glob_j])) if hn > 1e-6 else 0.0
+                d_cos = float(d_vec[int(loc_j)])
+                final_sc = 0.57 * d_cos + 0.18 * fg_hsv_cos + 0.25 * ncc
+                scored.append((final_sc, d_cos, self._entry_item_ids[glob_j]))
+
+            if not scored:
+                continue
+            # Keep the highest Stage-2 score per distinct item_id so multi-entry indices never
+            # compare an item against another copy of itself when computing top-2 margin.
+            best_per_id: dict[str, tuple[float, float]] = {}
+            for sc_v, d_v, iid_v in scored:
+                prev = best_per_id.get(iid_v)
+                if prev is None or sc_v > prev[0]:
+                    best_per_id[iid_v] = (sc_v, d_v)
+            ranked = sorted(
+                ((sc_v, d_v, iid_v) for iid_v, (sc_v, d_v) in best_per_id.items()),
+                key=lambda item: item[0],
+                reverse=True,
+            )
+            top_sc, top_dino, top_id = ranked[0]
+            margin = (top_sc - ranked[1][0]) if len(ranked) >= 2 else 1.0
+            if top_sc >= score_threshold and top_dino >= dino_threshold and margin >= margin_threshold:
+                raw_hits[xf] = (top_id, float(top_sc))
+
+        # Deduplication guard: a Relic/Unique modal never offers duplicate items.
+        by_item: dict[str, list[tuple[float, float]]] = {}
+        for xf, (iid, sc) in raw_hits.items():
+            by_item.setdefault(iid, []).append((sc, xf))
+
+        final_hits: dict[float, tuple[str, float]] = {}
+        for iid, entries in by_item.items():
+            if len(entries) == 1:
+                sc, xf = entries[0]
+                final_hits[xf] = (iid, sc)
+            else:
+                entries.sort(key=lambda item: item[0], reverse=True)
+                if entries[0][0] - entries[1][0] >= 0.05:
+                    final_hits[entries[0][1]] = (iid, entries[0][0])
+        return final_hits
 
     def recognize_board_and_storage(
         self,

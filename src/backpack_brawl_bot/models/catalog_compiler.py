@@ -1,26 +1,28 @@
 """Build-time catalog compiler and fast compiled-artifact loader.
 
-Compiles the overlapping catalog JSON sources (`unlocked_catalog.json`,
+Compiles the overlapping catalog JSON sources (`official_encyclopedia.json`,
 `wikigg_items.json`, `wikigg_recipes.json`, `wiki_catalog_enrichment.json`,
-`ingame_catalog_shapes.json`, and `wiki_buffs_debuffs.json`) together with
-pre-parsed synergy mechanics into a single deterministic, validated artifact at
-`data/catalog_compiled.json`.
+`ingame_catalog_shapes.json`, `unlocked_catalog.json`, and `wiki_buffs_debuffs.json`)
+together with pre-parsed ability & synergy metadata into a single deterministic,
+validated artifact at `data/catalog_compiled.json`.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import networkx as nx
 import pydantic_core
 
 from backpack_brawl_bot import __version__
 from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.schemas import Coord, ItemDef, RecipeDef, StarOffset
 
-COMPILED_SCHEMA_VERSION: int = 1
+COMPILED_SCHEMA_VERSION: int = 2
 _REPO_ROOT: Path = Path(__file__).resolve().parents[3]
 DEFAULT_COMPILED_CATALOG_PATH: Path = _REPO_ROOT / "data" / "catalog_compiled.json"
 
@@ -114,12 +116,41 @@ def _resolve_source_base_root(
     return _REPO_ROOT
 
 
+def _is_4_connected_coords(cells: Sequence[Coord]) -> bool:
+    """Return True iff `cells` is non-empty and forms a single 4-connected component."""
+    pts = {(c.row, c.col) for c in cells}
+    if not pts:
+        return False
+    start = next(iter(pts))
+    visited = {start}
+    stack = [start]
+    while stack:
+        r, c = stack.pop()
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nb = (r + dr, c + dc)
+            if nb in pts and nb not in visited:
+                visited.add(nb)
+                stack.append(nb)
+    return len(visited) == len(pts)
+
+
 def _validate_compiled_catalog(catalog: Catalog, repo_root: Path) -> None:
-    """Validate 0 clobbered verified wiki shapes and 100% valid recipe references."""
+    """Validate Season 8 catalog invariants against `official_encyclopedia.json`."""
     data_dir = repo_root / "data"
+    official_path = data_dir / "official_encyclopedia.json"
     wiki_items_path = data_dir / "wikigg_items.json"
     ingame_shapes_path = data_dir / "ingame_catalog_shapes.json"
 
+    official_payload: dict[str, Any] = (
+        json.loads(official_path.read_text(encoding="utf-8"))
+        if official_path.is_file()
+        else {}
+    )
+    official_items: dict[str, Any] = (
+        official_payload.get("items", {})
+        if isinstance(official_payload, dict)
+        else {}
+    )
     wiki_items: dict[str, Any] = (
         json.loads(wiki_items_path.read_text(encoding="utf-8")).get("items", {})
         if wiki_items_path.is_file()
@@ -131,58 +162,194 @@ def _validate_compiled_catalog(catalog: Catalog, repo_root: Path) -> None:
         else {}
     )
 
+    if "twilight_scarb" in catalog.items:
+        raise ValueError(
+            "Compiled catalog validation failed: typo duplicate 'twilight_scarb' must be stripped"
+        )
+
     empty_cell_items: list[str] = []
-    clobbered_wiki_shapes: list[str] = []
+    disconnected_cell_items: list[str] = []
+    clobbered_shapes: list[str] = []
+    starting_and_round8_overlap: list[str] = []
+    non_shared_relics: list[str] = []
+
+    use_official_shapes = bool(official_items)
     for item_id, item in sorted(catalog.items.items()):
         if not item.cells:
             empty_cell_items.append(item_id)
-        w = wiki_items.get(item_id) if isinstance(wiki_items, dict) else None
+        elif not _is_4_connected_coords(item.cells):
+            disconnected_cell_items.append(item_id)
+
+        if item.is_starting_hero_bag and item.is_round8_unique:
+            starting_and_round8_overlap.append(item_id)
+        if item.rarity.strip().lower() == "relic" and item.hero.strip().lower() != "shared":
+            non_shared_relics.append(f"{item_id}({item.hero})")
+
         ig = ingame_items.get(item_id) if isinstance(ingame_items, dict) else None
-        if (
-            isinstance(w, dict)
-            and w.get("cells")
-            and not (isinstance(ig, dict) and ig.get("cells"))
-        ):
-            wiki_cells = {(int(r), int(c)) for r, c in w["cells"]}
-            cat_cells = {(c.row, c.col) for c in item.cells}
-            if wiki_cells != cat_cells:
-                clobbered_wiki_shapes.append(item_id)
+        if isinstance(ig, dict) and ig.get("cells"):
+            continue
+        if use_official_shapes:
+            off = official_items.get(item_id) if isinstance(official_items, dict) else None
+            if isinstance(off, dict) and off.get("cells"):
+                expected_cells = {(int(r), int(c)) for r, c in off["cells"]}
+                cat_cells = {(c.row, c.col) for c in item.cells}
+                if expected_cells != cat_cells:
+                    clobbered_shapes.append(item_id)
+        else:
+            w = wiki_items.get(item_id) if isinstance(wiki_items, dict) else None
+            if isinstance(w, dict) and w.get("cells"):
+                wiki_cells = {(int(r), int(c)) for r, c in w["cells"]}
+                cat_cells = {(c.row, c.col) for c in item.cells}
+                if wiki_cells != cat_cells:
+                    clobbered_shapes.append(item_id)
 
     if empty_cell_items:
         raise ValueError(
             f"Compiled catalog validation failed: {len(empty_cell_items)} items have empty cells: "
             f"{empty_cell_items[:10]}"
         )
-    if clobbered_wiki_shapes:
+    if disconnected_cell_items:
         raise ValueError(
-            f"Compiled catalog validation failed: {len(clobbered_wiki_shapes)} verified wiki shapes "
-            f"clobbered: {clobbered_wiki_shapes[:10]}"
+            f"Compiled catalog validation failed: {len(disconnected_cell_items)} items have "
+            f"non-4-connected cell footprints: {disconnected_cell_items[:10]}"
+        )
+    if clobbered_shapes:
+        source_label = "official encyclopedia" if use_official_shapes else "verified wiki"
+        raise ValueError(
+            f"Compiled catalog validation failed: {len(clobbered_shapes)} {source_label} shapes "
+            f"clobbered: {clobbered_shapes[:10]}"
+        )
+    if starting_and_round8_overlap:
+        raise ValueError(
+            f"Compiled catalog validation failed: {len(starting_and_round8_overlap)} Starting Hero "
+            f"Bags tagged as is_round8_unique: {starting_and_round8_overlap[:10]}"
+        )
+    if non_shared_relics:
+        raise ValueError(
+            f"Compiled catalog validation failed: {len(non_shared_relics)} Relics do not have "
+            f"hero='Shared': {non_shared_relics[:10]}"
         )
 
     invalid_recipes: list[str] = []
+    self_loop_recipes: list[str] = []
+    illegal_rarity_recipes: list[str] = []
+    craft_dag: nx.DiGraph = nx.DiGraph()
+
     for rec_id, rec in sorted(catalog.recipes.items()):
         if rec.id != rec_id:
             invalid_recipes.append(f"{rec_id}: mismatched id '{rec.id}'")
-        elif len(rec.ingredients) != 2:
+            continue
+        if len(rec.ingredients) != 2:
             invalid_recipes.append(f"{rec_id}: expected 2 ingredients, got {len(rec.ingredients)}")
-        elif rec.ingredients[0] not in catalog.items or rec.ingredients[1] not in catalog.items:
+            continue
+        if rec.ingredients[0] not in catalog.items or rec.ingredients[1] not in catalog.items:
             invalid_recipes.append(f"{rec_id}: unknown ingredient in {rec.ingredients}")
-        elif rec.result_id not in catalog.items:
+            continue
+        if rec.result_id not in catalog.items:
             invalid_recipes.append(f"{rec_id}: unknown result_id '{rec.result_id}'")
+            continue
+        if rec.result_id in rec.ingredients:
+            self_loop_recipes.append(f"{rec_id}: {rec.ingredients} -> {rec.result_id}")
+        res_rarity = catalog.items[rec.result_id].rarity.strip().lower()
+        if res_rarity in ("relic", "unique"):
+            illegal_rarity_recipes.append(f"{rec_id} ({res_rarity})")
+        for ing in rec.ingredients:
+            craft_dag.add_edge(ing, rec.result_id)
 
     for ings, result_id in catalog.multi_recipes:
         if len(ings) < 3:
             invalid_recipes.append(f"multi:{result_id}: expected >=3 ingredients, got {len(ings)}")
-        elif any(ing not in catalog.items for ing in ings):
+            continue
+        if any(ing not in catalog.items for ing in ings):
             invalid_recipes.append(f"multi:{result_id}: unknown ingredient in {ings}")
-        elif result_id not in catalog.items:
+            continue
+        if result_id not in catalog.items:
             invalid_recipes.append(f"multi:{result_id}: unknown result_id '{result_id}'")
+            continue
+        if result_id in ings:
+            self_loop_recipes.append(f"multi:{result_id}: {ings} -> {result_id}")
+        res_rarity = catalog.items[result_id].rarity.strip().lower()
+        if res_rarity in ("relic", "unique"):
+            illegal_rarity_recipes.append(f"multi:{result_id} ({res_rarity})")
+        for ing in ings:
+            craft_dag.add_edge(ing, result_id)
 
     if invalid_recipes:
         raise ValueError(
             f"Compiled catalog validation failed: {len(invalid_recipes)} invalid recipe refs: "
             f"{invalid_recipes[:10]}"
         )
+    if self_loop_recipes:
+        raise ValueError(
+            f"Compiled catalog validation failed: {len(self_loop_recipes)} self-loop recipes: "
+            f"{self_loop_recipes[:10]}"
+        )
+    if illegal_rarity_recipes:
+        raise ValueError(
+            f"Compiled catalog validation failed: {len(illegal_rarity_recipes)} recipes produce "
+            f"Relic/Unique items: {illegal_rarity_recipes[:10]}"
+        )
+    if not nx.is_directed_acyclic_graph(craft_dag):
+        cycle = nx.find_cycle(craft_dag)
+        raise ValueError(
+            f"Compiled catalog validation failed: crafting DAG contains cycle: {cycle}"
+        )
+
+    if official_items:
+        expected_relics = {
+            iid
+            for iid, rec in official_items.items()
+            if isinstance(rec, dict)
+            and rec.get("cells")
+            and str(rec.get("rarity") or "").strip().lower() == "relic"
+        }
+        expected_uniques = {
+            iid
+            for iid, rec in official_items.items()
+            if isinstance(rec, dict)
+            and rec.get("cells")
+            and str(rec.get("rarity") or "").strip().lower() == "unique"
+        }
+        expected_starting_bags: set[str] = set()
+        heroes_block = official_payload.get("heroes")
+        if isinstance(heroes_block, dict):
+            for hd in heroes_block.values():
+                if not isinstance(hd, dict):
+                    continue
+                for raw_id in hd.get("starting_backpack") or ():
+                    iid = str(raw_id).strip()
+                    if iid in expected_uniques:
+                        expected_starting_bags.add(iid)
+        expected_round8_uniques = expected_uniques - expected_starting_bags
+
+        actual_relics = {
+            iid for iid, it in catalog.items.items() if it.rarity.strip().lower() == "relic"
+        }
+        actual_starting_bags = {
+            iid for iid, it in catalog.items.items() if it.is_starting_hero_bag
+        }
+        actual_round8_uniques = {
+            iid for iid, it in catalog.items.items() if it.is_round8_unique
+        }
+
+        if actual_relics != expected_relics:
+            raise ValueError(
+                f"Compiled catalog validation failed: Relic count mismatch "
+                f"(actual={len(actual_relics)}, expected={len(expected_relics)}, "
+                f"diff={sorted(actual_relics ^ expected_relics)[:10]})"
+            )
+        if actual_starting_bags != expected_starting_bags:
+            raise ValueError(
+                f"Compiled catalog validation failed: Starting Hero Bag mismatch "
+                f"(actual={len(actual_starting_bags)}, expected={len(expected_starting_bags)}, "
+                f"diff={sorted(actual_starting_bags ^ expected_starting_bags)[:10]})"
+            )
+        if actual_round8_uniques != expected_round8_uniques:
+            raise ValueError(
+                f"Compiled catalog validation failed: Round-8 Unique mismatch "
+                f"(actual={len(actual_round8_uniques)}, expected={len(expected_round8_uniques)}, "
+                f"diff={sorted(actual_round8_uniques ^ expected_round8_uniques)[:10]})"
+            )
 
 
 def _hydrate_catalog_from_payload(data: dict[str, Any]) -> Catalog:
@@ -207,12 +374,17 @@ def _hydrate_catalog_from_payload(data: dict[str, Any]) -> Catalog:
     for item_id, entry in raw_items.items():
         fields = _defaults_copy()
         fields.update(entry)
-        fields.pop("star_target_tags", None)
-        fields.pop("mechanics_produced", None)
-        fields.pop("mechanics_consumed", None)
         fields["tags"] = tuple(fields["tags"])
         if "bag_bonus_tags" in entry:
             fields["bag_bonus_tags"] = tuple(entry["bag_bonus_tags"])
+        if "subtypes" in entry:
+            fields["subtypes"] = tuple(entry["subtypes"])
+        if "star_target_tags" in entry:
+            fields["star_target_tags"] = tuple(entry["star_target_tags"])
+        if "mechanics_produced" in entry:
+            fields["mechanics_produced"] = tuple(entry["mechanics_produced"])
+        if "mechanics_consumed" in entry:
+            fields["mechanics_consumed"] = tuple(entry["mechanics_consumed"])
 
         try:
             fields["cells"] = tuple(_coord_cache[(r, c)] for r, c in entry["cells"])
@@ -274,12 +446,11 @@ def compile_catalog_artifact(
     output_path: Path | None = None,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Compile all catalog sources + synergy mechanics into a deterministic JSON artifact.
+    """Compile all catalog sources + ability/synergy metadata into a deterministic JSON artifact.
 
-    Validates 0 clobbered verified wiki shapes and valid recipe references before writing.
+    Validates Season 8 catalog invariants before writing.
     """
     from backpack_brawl_bot.models.catalog_builder import load_full_catalog
-    from backpack_brawl_bot.solver.synergy import load_wiki_synergy_index
 
     resolved_root = Path(repo_root).resolve() if repo_root is not None else _REPO_ROOT
     resolved_output = (
@@ -304,7 +475,6 @@ def compile_catalog_artifact(
 
     _validate_compiled_catalog(catalog, resolved_root)
 
-    synergy_index = load_wiki_synergy_index()
     compiled_items: dict[str, dict[str, Any]] = {}
     synergy_enriched_count = 0
 
@@ -317,17 +487,11 @@ def compile_catalog_artifact(
                 [s.row, s.col, list(s.tag_filter), s.bonus] for s in item_def.stars
             ]
 
-        prof = synergy_index.get(item_id)
-        if prof is not None:
-            star_targets = sorted(prof.star_target_tags)
-            produced = sorted(prof.mechanics_produced)
-            consumed = sorted(prof.mechanics_consumed)
-            if star_targets or produced or consumed:
-                synergy_enriched_count += 1
-        else:
-            star_targets = []
-            produced = []
-            consumed = []
+        star_targets = sorted(item_def.star_target_tags)
+        produced = sorted(item_def.mechanics_produced)
+        consumed = sorted(item_def.mechanics_consumed)
+        if star_targets or produced or consumed:
+            synergy_enriched_count += 1
 
         entry["star_target_tags"] = star_targets
         entry["mechanics_produced"] = produced
@@ -363,7 +527,9 @@ def compile_catalog_artifact(
         json.dumps(artifact, separators=(",", ":"), sort_keys=True, ensure_ascii=True)
         + "\n"
     )
-    resolved_output.write_text(serialized, encoding="utf-8")
+    tmp_output = resolved_output.with_suffix(resolved_output.suffix + ".tmp")
+    tmp_output.write_text(serialized, encoding="utf-8")
+    tmp_output.replace(resolved_output)
     _COMPILED_CACHE.pop(resolved_output.resolve(), None)
     return artifact
 

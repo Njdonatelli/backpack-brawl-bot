@@ -102,15 +102,22 @@ def test_web_sse_server_serves_html_json_and_live_events(tmp_path: Path) -> None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        # 1. HTML page with neutral UX-first layout & PWA install hooks
+        # 1. Video-only HTML page & route switcher (no rate/manual/refresh/token/teach controls)
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=3) as resp:
             html = resp.read().decode("utf-8")
             assert resp.status == 200
-            assert "--bg:#0F1115" in html
+            assert "--bg:#090B0F" in html
             assert "--lcd-0" not in html
             assert "/manifest.webmanifest" in html
+            assert "/api/stream.mjpeg" in html
+            assert "route-local" in html
+            assert "route-remote" in html
             assert "beforeinstallprompt" in html
-            assert "EventSource" in html
+            assert "EventSource" not in html
+            assert "teach" not in html.lower()
+            for removed in ("screen-rate", "screen-now", "auth-bar", "30FPS", "Manual", "Refresh"):
+                assert removed not in html, f"Unexpected removed UI control: {removed}"
+            assert "Content-Security-Policy" in resp.headers
 
         # 1b. PWA manifest, service worker, and 192/512 PNG icons
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=3) as resp:
@@ -189,7 +196,6 @@ def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
         runs_dir=tmp_path,
         poll_interval_s=0.05,
         screen_provider=lambda: fake_jpg,
-        stream_fps=30,
     )
     port = int(server.server_address[1])
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -198,14 +204,16 @@ def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=3) as resp:
             html = resp.read().decode("utf-8")
             assert "/api/stream.mjpeg" in html
-            assert "workspace" in html
-            assert "30FPS" in html
+            assert "route-local" in html
+            assert "route-remote" in html
+            for removed in ("screen-rate", "screen-now", "auth-bar", "30FPS", "Manual", "Refresh"):
+                assert removed not in html
 
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/stream.mjpeg?fps=30")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/stream.mjpeg")
         with urllib.request.urlopen(req, timeout=4) as resp:
             assert resp.status == 200
             assert "multipart/x-mixed-replace" in resp.headers.get("Content-Type", "")
-            assert int(resp.headers.get("X-Stream-Fps", "0")) >= 30
+            assert int(resp.headers.get("X-Stream-Fps", "0")) == 60
 
             # Read at least 5 complete MJPEG frames and verify stream status reports active client.
             buf = bytearray()
@@ -220,7 +228,7 @@ def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stream/status", timeout=3) as st_resp:
                 st = json.loads(st_resp.read().decode("utf-8"))
-                assert st["target_fps"] >= 30
+                assert st["target_fps"] == 60
                 assert st["clients"] >= 1
     finally:
         server.shutdown()
@@ -228,7 +236,6 @@ def test_mjpeg_stream_delivers_30fps_frames_and_status(tmp_path: Path) -> None:
 
 
 def test_every_thought_tags_preserved_and_routed_in_ui(tmp_path: Path) -> None:
-    from backpack_brawl_bot.api.live_feed import LIVE_FEED_HTML
     from backpack_brawl_bot.automation.thought_feed import VALID_TAGS
 
     feed_path = tmp_path / "live_thoughts.jsonl"
@@ -239,7 +246,6 @@ def test_every_thought_tags_preserved_and_routed_in_ui(tmp_path: Path) -> None:
         rec = feed.emit(tag, f"Sample {tag} thought")
         assert rec is not None
         assert rec["tag"] == tag
-        assert f'"{tag}"' in LIVE_FEED_HTML
 
     events, _ = read_tail_thoughts(feed_path, limit=20)
     assert [e["tag"] for e in events] == list(expected_tags)
@@ -308,5 +314,126 @@ def test_tooltip_inspection_emits_click_and_observation_thoughts(tmp_path: Path)
     )
     assert tip2 is not None and tip2.name == "Spiked Shield"
     assert any(t == "INSPECT" and "Observed slot #2 (7g) (cached) -> Spiked Shield" in m for t, m in emitted)
+
+
+def test_stream_size_matches_device_aspect_ratio_without_black_bars(
+    monkeypatch: Any,
+) -> None:
+    from backpack_brawl_bot.api import live_feed
+
+    assert live_feed._parse_wm_size(b"Physical size: 1752x2800\n") == (1752, 2800)
+    assert (
+        live_feed._parse_wm_size(b"Physical size: 1752x2800\nOverride size: 720x1600\n")
+        == (720, 1600)
+    )
+    assert live_feed._parse_wm_size(b"error: device offline") is None
+
+    # Tab S8+ 1752x2800 (10:16 portrait) -> 480x768 (exact 16px alignment, <0.2% aspect error).
+    assert live_feed._compute_stream_size(1752, 2800) == "480x768"
+    # 9:20 emulator -> 368x816 (16px aligned, <0.3% aspect error).
+    assert live_feed._compute_stream_size(1080, 2400) == "368x816"
+    # 9:16 portrait -> 432x768 (exact match).
+    assert live_feed._compute_stream_size(1080, 1920) == "432x768"
+    # Landscape tablet -> 768x480.
+    assert live_feed._compute_stream_size(2800, 1752) == "768x480"
+
+    monkeypatch.setattr(
+        live_feed,
+        "_adb_socket_exec",
+        lambda _serial, _svc, **_kw: (b"Physical size: 1752x2800\n", ""),
+    )
+    assert live_feed._resolve_device_stream_size("R52T40JLJJL") == "480x768"
+
+    monkeypatch.setattr(
+        live_feed,
+        "_adb_socket_exec",
+        lambda _serial, _svc, **_kw: (None, "offline"),
+    )
+    assert live_feed._resolve_device_stream_size("R52T40JLJJL") == live_feed.DEFAULT_STREAM_SIZE
+
+    assert "object-fit:contain" in live_feed.LIVE_FEED_HTML
+
+
+def test_extract_jpegs_preserves_split_soi_across_chunks() -> None:
+    from backpack_brawl_bot.api.live_feed import _extract_jpegs
+
+    buf = bytearray(b"junk\xff")
+    assert _extract_jpegs(buf) == []
+    assert buf == bytearray(b"\xff")
+    buf.extend(b"\xd8\x01\x02\xff\xd9tail")
+    assert _extract_jpegs(buf) == [b"\xff\xd8\x01\x02\xff\xd9"]
+
+
+def test_screen_cache_force_bypasses_shared_frame(tmp_path: Path) -> None:
+    from backpack_brawl_bot.api.live_feed import _EmulatorScreenCache
+
+    shared = tmp_path / "live_screen.jpg"
+    shared.write_bytes(b"\xff\xd8" + b"\x11" * 200 + b"\xff\xd9")
+    fresh = b"\xff\xd8" + b"\x22" * 200 + b"\xff\xd9"
+    calls = 0
+
+    def _cap() -> bytes:
+        nonlocal calls
+        calls += 1
+        return fresh
+
+    cache = _EmulatorScreenCache(
+        device_serial="emulator-5554",
+        provider=None,
+        shared_frame_path=shared,
+        shared_frame_max_age_s=60.0,
+    )
+    # Normal read uses fresh shared frame without calling capture.
+    data, hdrs, err = cache.get_jpeg(force=False)
+    assert err == "" and hdrs["X-Cache"] == "BOT-FRAME" and data == shared.read_bytes()
+
+    # Force bypasses shared frame and invokes capture directly.
+    import backpack_brawl_bot.api.live_feed as lf
+
+    orig = lf.capture_emulator_jpeg
+    lf.capture_emulator_jpeg = lambda *_a, **_kw: (_cap(), "")
+    try:
+        data_f, hdrs_f, err_f = cache.get_jpeg(force=True)
+        assert err_f == "" and hdrs_f["X-Cache"] == "MISS" and data_f == fresh and calls == 1
+    finally:
+        lf.capture_emulator_jpeg = orig
+
+
+def test_sse_binary_tail_preserves_split_line_write(tmp_path: Path) -> None:
+    feed_path = tmp_path / "live_thoughts.jsonl"
+    first = json.dumps({"seq": 1, "tag": "SESSION", "msg": "start"}) + "\n"
+    second = json.dumps({"seq": 2, "tag": "BUY", "msg": "split-line-ok"}) + "\n"
+    feed_path.write_bytes(first.encode("utf-8"))
+
+    server = create_live_feed_server(
+        host="127.0.0.1",
+        port=0,
+        runs_dir=tmp_path,
+        poll_interval_s=0.05,
+    )
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/events?tail=5", timeout=5) as resp:
+            def _write_split() -> None:
+                time.sleep(0.1)
+                mid = len(second) // 2
+                with feed_path.open("ab") as fh:
+                    fh.write(second[:mid].encode("utf-8"))
+                time.sleep(0.15)
+                with feed_path.open("ab") as fh:
+                    fh.write(second[mid:].encode("utf-8"))
+
+            threading.Thread(target=_write_split, daemon=True).start()
+            seen = ""
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and "split-line-ok" not in seen:
+                seen += resp.readline().decode("utf-8", errors="replace")
+            assert "split-line-ok" in seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
 
 

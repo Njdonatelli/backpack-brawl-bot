@@ -374,6 +374,38 @@ class PersistentBoardTracker:
                     (("mining_pick", "rusty_forge_hammer", "wooden_sword"), Coord(row=1, col=3)),
                     (("iron_ore", "wax_candle"), Coord(row=2, col=4)),
                 ]
+        elif hero_key == "maximus":
+            if live_start:
+                # Live 6x9 Maximus starts with 10 real cells: 2x3 Templar's Backpack (2..3, 2..4) + 2x2 Medium Bag (2..3, 5..6).
+                mask = [[False for _ in range(cols)] for _ in range(rows)]
+                for r in (2, 3):
+                    for c in (2, 3, 4, 5, 6):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                for r in (2, 3):
+                    for c in (2, 3, 4):
+                        if r < rows and c < cols:
+                            bag_bonuses[(r, c)] = (
+                                ("templar", "light", "weapon", "armor", "shield", "accessory", "word"),
+                                2.0,
+                            )
+                starter_specs = [
+                    (("spiked_mace", "wooden_sword"), Coord(row=2, col=2)),
+                    (("lumen", "healing_herb"), Coord(row=3, col=3)),
+                ]
+            else:
+                for r in (2, 3):
+                    for c in (2, 3, 4):
+                        if r < rows and c < cols:
+                            mask[r][c] = True
+                            bag_bonuses[(r, c)] = (
+                                ("templar", "light", "weapon", "armor", "shield", "accessory", "word"),
+                                2.0,
+                            )
+                starter_specs = [
+                    (("spiked_mace", "wooden_sword"), Coord(row=2, col=2)),
+                    (("lumen", "healing_herb"), Coord(row=3, col=3)),
+                ]
         else:
             # Default center 4x4 with a modest 2x2 starter bag bonus.
             for r in (2, 3):

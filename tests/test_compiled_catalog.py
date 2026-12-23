@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from backpack_brawl_bot import __version__
 from backpack_brawl_bot.cli import app
+from backpack_brawl_bot.models.ability_parser import load_official_parsed_abilities
 from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.catalog_builder import load_full_catalog
 from backpack_brawl_bot.models.catalog_compiler import (
@@ -24,7 +25,6 @@ from backpack_brawl_bot.models.catalog_compiler import (
     load_compiled_catalog,
 )
 from backpack_brawl_bot.models.schemas import Coord, RecipeDef
-from backpack_brawl_bot.solver.synergy import load_wiki_synergy_index
 
 
 def test_compiled_catalog_deterministic_bytes_and_metadata(tmp_path: Path) -> None:
@@ -86,9 +86,9 @@ def test_compiled_catalog_exact_parity_with_live_merge(tmp_path: Path) -> None:
 
 
 def test_compiled_artifact_contains_preparsed_synergy_mechanics() -> None:
-    """Each compiled item entry carries sorted synergy tags and mechanics from wiki synergy index."""
+    """Each compiled item entry carries sorted synergy tags and mechanics from ability_parser."""
     raw = json.loads(DEFAULT_COMPILED_CATALOG_PATH.read_text(encoding="utf-8"))
-    synergy_index = load_wiki_synergy_index()
+    parsed_official = load_official_parsed_abilities()
 
     checked = 0
     for item_id, entry in raw["items"].items():
@@ -98,14 +98,14 @@ def test_compiled_artifact_contains_preparsed_synergy_mechanics() -> None:
         assert entry["star_target_tags"] == sorted(entry["star_target_tags"])
         assert entry["mechanics_produced"] == sorted(entry["mechanics_produced"])
         assert entry["mechanics_consumed"] == sorted(entry["mechanics_consumed"])
-        prof = synergy_index.get(item_id)
+        prof = parsed_official.get(item_id)
         if prof is not None:
             assert entry["star_target_tags"] == sorted(prof.star_target_tags)
             assert entry["mechanics_produced"] == sorted(prof.mechanics_produced)
             assert entry["mechanics_consumed"] == sorted(prof.mechanics_consumed)
             checked += 1
 
-    assert checked >= 900
+    assert checked >= 1000
 
 
 def test_load_compiled_catalog_staleness_and_fallback(
@@ -215,11 +215,11 @@ def test_load_compiled_catalog_staleness_and_fallback(
 
 
 def test_validate_compiled_catalog_rejects_clobbered_shape_and_bad_recipe() -> None:
-    """Compiler validation must reject clobbered verified wiki shapes and broken recipe refs."""
+    """Compiler validation must reject clobbered shapes, disconnected cells, cycles, and illegal recipes."""
     live = load_full_catalog(use_compiled=False)
     repo_root = Path(__file__).resolve().parents[1]
 
-    # Clobber a verified wiki shape (grim_scythe has 4 cells in wikigg_items.json)
+    # Clobber a verified official encyclopedia shape (grim_scythe has 4 cells)
     bad_items = dict(live.items)
     bad_items["grim_scythe"] = bad_items["grim_scythe"].model_copy(
         update={"cells": (Coord(row=0, col=0),)}
@@ -230,8 +230,24 @@ def test_validate_compiled_catalog_rejects_clobbered_shape_and_bad_recipe() -> N
         starter_seed=False,
         multi_recipes=live.multi_recipes,
     )
-    with pytest.raises(ValueError, match="verified wiki shapes clobbered"):
+    with pytest.raises(ValueError, match="official encyclopedia shapes clobbered"):
         _validate_compiled_catalog(bad_shape_cat, repo_root)
+
+    # Disconnected cell footprint must be rejected
+    disc_items = dict(live.items)
+    disc_items["grim_scythe"] = disc_items["grim_scythe"].model_copy(
+        update={"cells": (Coord(row=0, col=0), Coord(row=2, col=2))}
+    )
+    with pytest.raises(ValueError, match="non-4-connected"):
+        _validate_compiled_catalog(
+            Catalog(
+                items=disc_items,
+                recipes=live.recipes,
+                starter_seed=False,
+                multi_recipes=live.multi_recipes,
+            ),
+            repo_root,
+        )
 
     # Inject a broken recipe referencing a missing item
     bad_recipes = dict(live.recipes)
@@ -248,6 +264,42 @@ def test_validate_compiled_catalog_rejects_clobbered_shape_and_bad_recipe() -> N
     )
     with pytest.raises(ValueError, match="invalid recipe refs"):
         _validate_compiled_catalog(bad_rec_cat, repo_root)
+
+    # Self-loop recipe must be rejected
+    loop_recipes = dict(live.recipes)
+    loop_recipes["self_loop_rock"] = RecipeDef(
+        id="self_loop_rock",
+        ingredients=("rock", "wooden_sword"),
+        result_id="rock",
+    )
+    with pytest.raises(ValueError, match="self-loop recipes"):
+        _validate_compiled_catalog(
+            Catalog(
+                items=live.items,
+                recipes=loop_recipes,
+                starter_seed=False,
+                multi_recipes=live.multi_recipes,
+            ),
+            repo_root,
+        )
+
+    # Recipe producing a Relic or Unique must be rejected
+    uniq_recipes = dict(live.recipes)
+    uniq_recipes["pumpkin_patch"] = RecipeDef(
+        id="pumpkin_patch",
+        ingredients=("harvest_pumpkin", "graveyard_soil"),
+        result_id="pumpkin_patch",
+    )
+    with pytest.raises(ValueError, match="Relic/Unique items"):
+        _validate_compiled_catalog(
+            Catalog(
+                items=live.items,
+                recipes=uniq_recipes,
+                starter_seed=False,
+                multi_recipes=live.multi_recipes,
+            ),
+            repo_root,
+        )
 
 
 def test_compiled_catalog_fast_load_latency() -> None:
@@ -297,3 +349,40 @@ def test_pm047_pm048_compiled_catalog_unique_cells_and_bag_tag_parity() -> None:
         assert [(c.row, c.col) for c in cat.items["spore"].cells] == [(0, 0)]
         assert cat.items["sporeweaver_s_sac"].is_bag is True
         assert "bag" in cat.items["sporeweaver_s_sac"].tags
+
+
+def test_season8_catalog_relic_unique_bag_and_star_invariants() -> None:
+    """Verify Season 8.1 catalog invariants on compiled artifact and live build."""
+    cat = load_compiled_catalog()
+    assert cat is not None
+    assert "twilight_scarb" not in cat.items
+
+    relics = [it for it in cat.items.values() if it.rarity == "relic"]
+    starting_bags = [it for it in cat.items.values() if it.is_starting_hero_bag]
+    round8_uniques = [it for it in cat.items.values() if it.is_round8_unique]
+    assert len(relics) == 37
+    assert all(it.hero == "Shared" for it in relics)
+    assert len(starting_bags) == 22
+    assert len(round8_uniques) == 153
+    assert all(not (it.is_starting_hero_bag and it.is_round8_unique) for it in cat.items.values())
+
+    # Plain medium_bag carries no fake bonuses; hero/special bags carry parsed bonuses.
+    assert cat.items["medium_bag"].bag_bonus_tags == ()
+    assert cat.items["medium_bag"].bag_bonus_value == 0.0
+    assert "pumpkin" in cat.items["pumpkin_patch"].bag_bonus_tags
+    assert cat.items["pumpkin_patch"].is_starting_hero_bag is True
+    assert cat.items["retiarius_net"].is_round8_unique is True
+
+    # No bogus Enoch Unique recipes; Sage Special nutmeg evolutions remain valid.
+    for bogus in ("pumpkin_patch", "rebirth_mask", "bloodsucker_s_visage"):
+        assert bogus not in cat.recipes
+    assert "genin_nutmeg" in cat.recipes
+    assert "shinobi_nutmeg" in cat.recipes
+
+    # 0 empty StarOffset.tag_filter on items with explicit star_target_tags.
+    empty_tf = [
+        it.id
+        for it in cat.items.values()
+        if it.stars and it.star_target_tags and all(not s.tag_filter for s in it.stars)
+    ]
+    assert empty_tf == []

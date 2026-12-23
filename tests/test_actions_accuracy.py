@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from backpack_brawl_bot.automation.actions import (
@@ -530,9 +532,8 @@ def test_storage_rescue_tolerates_1cell_shimmer_when_board_grows_and_reverts_rea
     assert "revert_storage_bag" in [op["kind"] for op in ops2]
 
 
-def test_runner_detects_implicit_match_reset_when_unlocked_cells_collapse(tmp_path: Any) -> None:
+def test_runner_detects_implicit_match_reset_when_unlocked_cells_collapse(tmp_path: Path) -> None:
     import json
-    from pathlib import Path
 
     from backpack_brawl_bot.automation.runner import BotRunner
 

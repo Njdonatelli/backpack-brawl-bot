@@ -14,6 +14,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from backpack_brawl_bot.models.ability_parser import (
+    BRACKET_TOKEN_CATEGORIES,
+    OFFICIAL_BRACKET_TOKENS,
+    OFFICIAL_ITEM_TYPES,
+    BagSpec,
+    ParsedItemAbilities,
+    expand_item_types,
+    load_official_bag_specs,
+    load_official_parsed_abilities,
+)
 from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.guide_rules import (
     is_season_2_present,
@@ -47,21 +57,18 @@ _ARC_AFFINITIES: dict[str, dict[str, float]] = {
         "regeneration": 3.0,
         "empower": 2.5,
         "armor": 4.5,
-        "shield": 4.0,
     },
     "crit_bleed": {
         "bleed": 5.0,
         "empower": 4.5,
         "luck": 4.0,
         "haste": 3.5,
-        "weapon": 3.0,
     },
     "haste_sustain": {
         "haste": 5.0,
         "regeneration": 4.0,
         "lifesteal": 4.0,
         "luck": 3.0,
-        "stamina": 3.5,
     },
     # Enoch archetypes
     "soul_scythe": {
@@ -102,12 +109,14 @@ _ARC_AFFINITIES: dict[str, dict[str, float]] = {
 _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
     "enoch": {
         "soul_trapper": 5.5,
+        "soul": 5.5,
         "curse": 4.5,
         "lifesteal": 4.0,
         "max_health": 3.5,
         "regeneration": 3.5,
         "blind": 3.5,
         "steal_buff": 3.0,
+        "steal": 3.0,
         "poison": 2.5,
         "luck": 2.5,
         "haste": 2.5,
@@ -126,8 +135,10 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
     # PM-049: Seed core mechanics for remaining playable heroes so hero_mech synergy fires cleanly.
     "mycella": {
         "poison": 5.0,
+        "bloom": 4.5,
         "regeneration": 4.0,
         "steal_buff": 4.0,
+        "steal": 4.0,
         "max_health": 3.5,
         "lifesteal": 3.0,
         "thorns": 2.5,
@@ -154,7 +165,8 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
     },
     "chana": {
         "burn": 5.0,
-        "frost": 4.5,
+        "chill": 4.5,
+        "slow": 4.5,
         "mana": 4.5,
         "haste": 3.5,
         "armor": 3.0,
@@ -181,6 +193,7 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
         "chill": 3.0,
         "curse": 2.5,
         "steal_buff": 2.5,
+        "steal": 2.5,
     },
     "pepper": {
         "regeneration": 5.0,
@@ -206,12 +219,14 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
         "blind": 4.5,
         "burn": 4.5,
         "seal": 5.0,
+        "light": 5.0,
         "luck": 3.0,
         "haste": 3.0,
         "mana": 2.5,
     },
     "fern": {
         "regeneration": 5.0,
+        "bloom": 4.5,
         "max_health": 4.5,
         "thorns": 4.0,
         "haste": 3.5,
@@ -232,6 +247,7 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
         "mana": 4.0,
         "regeneration": 3.5,
         "steal_buff": 3.5,
+        "steal": 3.5,
         "haste": 3.0,
         "bleed": 2.5,
     },
@@ -253,6 +269,7 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
     },
     "morrow": {
         "chill": 5.0,
+        "insanity": 5.0,
         "max_health": 4.5,
         "luck": 3.5,
         "haste": 3.5,
@@ -260,6 +277,7 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
         "bleed": 2.5,
     },
     "celeste": {
+        "static": 5.5,
         "mana": 5.0,
         "empower": 4.5,
         "armor": 4.0,
@@ -271,6 +289,7 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
         "poison": 4.5,
         "blind": 4.0,
         "steal_buff": 4.0,
+        "steal": 4.0,
         "haste": 3.5,
         "luck": 3.0,
         "max_health": 3.0,
@@ -278,7 +297,7 @@ _HERO_CORE_MECHANICS: dict[str, dict[str, float]] = {
     },
 }
 
-_STAR_TYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+_BASE_STAR_TYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("melee", re.compile(r"\bstar\b[^.\n]{0,40}\bmelee(?:\s+weapon)?\b", re.IGNORECASE)),
     ("ranged", re.compile(r"\bstar\b[^.\n]{0,40}\branged(?:\s+weapon)?\b", re.IGNORECASE)),
     ("weapon", re.compile(r"\bstar\b[^.\n]{0,40}\bweapon\b", re.IGNORECASE)),
@@ -302,9 +321,22 @@ _STAR_TYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("gem", re.compile(r"\bstar\b[^.\n]{0,40}\bgem\b", re.IGNORECASE)),
     ("soul_trapper", re.compile(r"\bstar\b[^.\n]{0,40}\btrap(?:s)?\s+a\s+soul\b", re.IGNORECASE)),
 )
+_COVERED_STAR_TYPES = {name for name, _ in _BASE_STAR_TYPE_PATTERNS}
+_STAR_TYPE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = _BASE_STAR_TYPE_PATTERNS + tuple(
+    (
+        itype,
+        re.compile(
+            rf"\bstar\b[^.\n]{{0,40}}\b{re.escape(itype.replace('_', ' '))}s?\b",
+            re.IGNORECASE,
+        ),
+    )
+    for itype in sorted(OFFICIAL_ITEM_TYPES)
+    if itype not in _COVERED_STAR_TYPES
+)
 
-_MECH_PRODUCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+_BASE_MECH_PRODUCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("soul_trapper", re.compile(r"\btrap\s+\d+\s+soul|\btraps?\s+another\s+soul", re.IGNORECASE)),
+    ("soul", re.compile(r"\btrap\s+\d+\s+soul|\btraps?\s+another\s+soul|\bgain\s+[^.\n]{0,20}\bsoul\b", re.IGNORECASE)),
     ("curse", re.compile(r"\binflict\s+[^.\n]{0,20}\bcurse\b|\bgain\s+[^.\n]{0,20}\bcurse\b", re.IGNORECASE)),
     ("blind", re.compile(r"\binflict\s+[^.\n]{0,20}\bblind\b", re.IGNORECASE)),
     ("poison", re.compile(r"\binflict\s+[^.\n]{0,20}\bpoison\b", re.IGNORECASE)),
@@ -312,10 +344,22 @@ _MECH_PRODUCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("burn", re.compile(r"\binflict\s+[^.\n]{0,20}\bburn\b", re.IGNORECASE)),
     ("chill", re.compile(r"\binflict\s+[^.\n]{0,20}\b(?:chill|frost)\b", re.IGNORECASE)),
     ("seal", re.compile(r"\binflict\s+[^.\n]{0,20}\bseal\b|\bgain\s+[^.\n]{0,20}\bseal\b", re.IGNORECASE)),
+    ("insanity", re.compile(r"\binflict\s+[^.\n]{0,20}\binsanity\b", re.IGNORECASE)),
+    ("slow", re.compile(r"\binflict\s+[^.\n]{0,20}\bslow\b", re.IGNORECASE)),
+    ("stun", re.compile(r"\b(?:inflict|apply)\s+[^.\n]{0,20}\bstun\b|\bstun\b", re.IGNORECASE)),
+    ("disable", re.compile(r"\bdisable\s+[^.\n]{0,24}", re.IGNORECASE)),
+    ("static", re.compile(r"\b(?:gain|add)\s+[^.\n]{0,20}\bstatic\b", re.IGNORECASE)),
+    ("light", re.compile(r"\b(?:gain|add|create)\s+[^.\n]{0,20}\blight\b", re.IGNORECASE)),
+    ("bloom", re.compile(r"\bbloom\s+for\b|\bgain\s+[^.\n]{0,20}\bbloom\b", re.IGNORECASE)),
+    ("dodge", re.compile(r"\bgain\s+[^.\n]{0,20}\bdodge\b", re.IGNORECASE)),
+    ("resist", re.compile(r"\bgain\s+[^.\n]{0,20}\bresist\b", re.IGNORECASE)),
+    ("invulnerable", re.compile(r"\binvulnerable\s+for\b", re.IGNORECASE)),
+    ("cleanse", re.compile(r"\bcleanse\s+\d+\b", re.IGNORECASE)),
     ("lifesteal", re.compile(r"\bgain\s+[^.\n]{0,20}\blifesteal\b", re.IGNORECASE)),
     ("regeneration", re.compile(r"\bgain\s+[^.\n]{0,20}\bregeneration\b", re.IGNORECASE)),
     ("max_health", re.compile(r"\b(?:gain|steal)\s+\d+\s+max\s+health\b", re.IGNORECASE)),
     ("steal_buff", re.compile(r"\bsteal\s+\d+\s+buff\b|\bremove\s+\d+\s+buff\b", re.IGNORECASE)),
+    ("steal", re.compile(r"\bsteal\s+\d+\s+buff\b|\bremove\s+\d+\s+buff\b", re.IGNORECASE)),
     ("luck", re.compile(r"\bgain\s+[^.\n]{0,20}\bluck\b", re.IGNORECASE)),
     ("haste", re.compile(r"\bgain\s+[^.\n]{0,20}\bhaste\b|\+\d+%\s+faster\b", re.IGNORECASE)),
     ("empower", re.compile(r"\bgain\s+[^.\n]{0,20}\bempower\b", re.IGNORECASE)),
@@ -329,9 +373,23 @@ _MECH_PRODUCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+_COVERED_PRODUCE_MECHS = {name for name, _ in _BASE_MECH_PRODUCE_PATTERNS}
+_MECH_PRODUCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = _BASE_MECH_PRODUCE_PATTERNS + tuple(
+    (
+        tok,
+        re.compile(
+            rf"\b(?:gain|inflict|apply|add|grant)\s+[^.\n]{{0,20}}\b{re.escape(tok.replace('_', ' '))}\b",
+            re.IGNORECASE,
+        ),
+    )
+    for tok in sorted(set(OFFICIAL_BRACKET_TOKENS.values()))
+    if tok not in _COVERED_PRODUCE_MECHS
+    and BRACKET_TOKEN_CATEGORIES.get(tok) in ("buff", "debuff", "control", "mechanic")
+)
 
-_MECH_CONSUME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+_BASE_MECH_CONSUME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("soul_trapper", re.compile(r"\btrap(?:s)?\s+a\s+soul\b|\bper\s+soul\b", re.IGNORECASE)),
+    ("soul", re.compile(r"\btrap(?:s)?\s+a\s+soul\b|\bper\s+soul\b", re.IGNORECASE)),
     ("curse", re.compile(r"\bper\s+[^.\n]{0,16}\bcurse\b|\bif\s+[^.\n]{0,24}\bcurse\b", re.IGNORECASE)),
     ("blind", re.compile(r"\bper\s+[^.\n]{0,16}\bblind\b", re.IGNORECASE)),
     ("poison", re.compile(r"\bper\s+[^.\n]{0,16}\bpoison\b|\bevery\s+\d+\s+poison\b|\bactivate\s+poison\b", re.IGNORECASE)),
@@ -341,7 +399,10 @@ _MECH_CONSUME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("thorns", re.compile(r"\bper\s+[^.\n]{0,16}\bthorns\b(?!\s+on\s+opponent)", re.IGNORECASE)),
     ("bleed", re.compile(r"\bper\s+[^.\n]{0,16}\bbleed\b", re.IGNORECASE)),
     ("burn", re.compile(r"\bper\s+[^.\n]{0,16}\bburn\b", re.IGNORECASE)),
+    ("chill", re.compile(r"\bper\s+[^.\n]{0,16}\b(?:chill|frost)\b", re.IGNORECASE)),
     ("seal", re.compile(r"\b(?:per|spend|consume)\s+[^.\n]{0,16}\bseal\b", re.IGNORECASE)),
+    ("static", re.compile(r"\b(?:discharge|per|spend|consume)\s+[^.\n]{0,16}\bstatic\b", re.IGNORECASE)),
+    ("insanity", re.compile(r"\bper\s+[^.\n]{0,16}\binsanity\b", re.IGNORECASE)),
     (
         "mana",
         re.compile(
@@ -353,6 +414,49 @@ _MECH_CONSUME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
+)
+_COVERED_CONSUME_MECHS = {name for name, _ in _BASE_MECH_CONSUME_PATTERNS}
+_MECH_CONSUME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = _BASE_MECH_CONSUME_PATTERNS + tuple(
+    (
+        tok,
+        re.compile(
+            rf"\b(?:spend|use|consume|per)\s+[^.\n]{{0,16}}\b{re.escape(tok.replace('_', ' '))}\b(?!\s+on\s+opponent)",
+            re.IGNORECASE,
+        ),
+    )
+    for tok in sorted(set(OFFICIAL_BRACKET_TOKENS.values()))
+    if tok not in _COVERED_CONSUME_MECHS
+    and BRACKET_TOKEN_CATEGORIES.get(tok) in ("buff", "debuff", "control", "mechanic")
+)
+
+# Universal / non-class-gated mechanics that every hero experiences naturally (time phases,
+# health/stamina/meta tokens) so they never trigger false "unmet class mechanic" penalties.
+_NON_CLASS_GATED_MECHS: frozenset[str] = frozenset(
+    {
+        "mana",
+        "dawn",
+        "day",
+        "dusk",
+        "night",
+        "health",
+        "max_health",
+        "stamina",
+        "stamina_recovery",
+        "buff",
+        "debuff",
+        "cleanse",
+        "fatigue",
+        "damage",
+        "accuracy",
+        "crit_chance",
+        "crit_damage",
+        "cooldown",
+        "gold",
+        "star",
+    }
+)
+_META_NON_COMBAT_MECHS: frozenset[str] = frozenset(
+    {"mana", "buff", "debuff", "health", "dawn", "day", "dusk", "night", "gold", "star"}
 )
 
 HARD_UNUSED_PENALTY_THRESHOLD: float = -9.0
@@ -411,21 +515,7 @@ def _slug(name: str) -> str:
 
 
 def _expand_item_types(raw_types: list[str] | tuple[str, ...]) -> frozenset[str]:
-    out: set[str] = set()
-    for t in raw_types:
-        low = str(t).strip().lower()
-        if not low:
-            continue
-        out.add(_slug(low))
-        if "melee" in low:
-            out.update(("melee", "weapon"))
-        if "ranged" in low:
-            out.update(("ranged", "weapon"))
-        if "weapon" in low:
-            out.add("weapon")
-        if "jelly bean" in low or "candy" in low:
-            out.update(("candy", "food"))
-    return frozenset(out)
+    return expand_item_types(raw_types)
 
 
 @dataclass(frozen=True)
@@ -482,7 +572,29 @@ class ItemSynergyEval:
 _SYNERGY_INDEX_CACHE: dict[str, ItemSynergyProfile] | None = None
 _HERO_CAPABILITY_CACHE: dict[str, HeroCapabilityProfile] | None = None
 _HERO_START_STAT_CACHE: dict[str, str] | None = None
+_HERO_STARTING_BAGS_CACHE: dict[str, tuple[BagSpec, ...]] | None = None
 _RECIPE_BY_ING_CACHE: dict[tuple[int, int, int], dict[str, tuple[str, ...]]] = {}
+_OPPONENT_ONLY_MECH_RX = re.compile(
+    r"\b(?:per|if\s+opponent\s+has)\s+(?:\d+(?:\.\d+)?\+?\s+)?\[?([a-z][a-z _-]{1,24})\]?\s+on\s+opponent\b",
+    re.IGNORECASE,
+)
+
+
+def _get_hero_starting_bag_specs(hero: str) -> tuple[BagSpec, ...]:
+    """Return cached official Starting Hero Bag specs for `hero` (all 19 heroes)."""
+    global _HERO_STARTING_BAGS_CACHE
+    if _HERO_STARTING_BAGS_CACHE is None:
+        by_hero: dict[str, list[BagSpec]] = {}
+        for spec in load_official_bag_specs().values():
+            if not spec.is_starting_hero_bag:
+                continue
+            hk = _norm_hero_key(spec.hero)
+            if hk and hk != "shared":
+                by_hero.setdefault(hk, []).append(spec)
+        _HERO_STARTING_BAGS_CACHE = {
+            hk: tuple(sorted(specs, key=lambda s: s.item_id)) for hk, specs in by_hero.items()
+        }
+    return _HERO_STARTING_BAGS_CACHE.get(_norm_hero_key(hero), ())
 
 
 def _load_hero_start_stats() -> dict[str, str]:
@@ -579,7 +691,7 @@ def _has_non_mana_combat_value(
         return True
     if iid in _PRIMARY_MANA_EXACT_IDS or any(aff in iid for aff in _PRIMARY_MANA_NAME_AFFIXES):
         return False
-    non_mana_mechs = (produced | consumed) - {"mana"}
+    non_mana_mechs = (produced | consumed) - _META_NON_COMBAT_MECHS
     ab_low = ab_text.lower()
     is_mythic_carry = rarity == "mythic" and bool(types & {"weapon", "pet"})
     has_heavy_defense = bool(_HIGH_ARMOR_OR_BLOCK_RX.search(ab_text))
@@ -689,8 +801,108 @@ def _build_synergy_profile_from_row(
     )
 
 
+def _filter_self_consumed_mechanics(parsed: ParsedItemAbilities) -> set[str]:
+    """Filter out opponent-buff checks (e.g. `Per [Regeneration] on opponent`) from self-consumed mechanics."""
+    consumed = set(parsed.mechanics_consumed)
+    if not consumed or not parsed.clauses:
+        return consumed
+    opp_only_candidates: set[str] = set()
+    self_mentioned: set[str] = set()
+    for clause in parsed.clauses:
+        joined = " ".join([clause.raw_trigger, *clause.effects])
+        low = joined.lower()
+        found_opp = {
+            _slug(m.group(1)) for m in _OPPONENT_ONLY_MECH_RX.finditer(joined)
+        }
+        opp_only_candidates.update(found_opp)
+        if "on opponent" not in low:
+            for tok in clause.bracket_tokens:
+                if tok in consumed:
+                    self_mentioned.add(tok)
+    for cand in opp_only_candidates:
+        if cand in consumed and cand not in self_mentioned:
+            consumed.discard(cand)
+    return consumed
+
+
+def _build_synergy_profile_from_parsed(
+    parsed: ParsedItemAbilities,
+    raw_row: dict[str, Any] | None,
+    enr_items: dict[str, dict[str, Any]],
+) -> ItemSynergyProfile:
+    """Convert a structured `ParsedItemAbilities` record from `ability_parser.py` into `ItemSynergyProfile`."""
+    iid = parsed.item_id
+    rarity = parsed.rarity
+    # Relics are cross-hero once unlocked at Emerald Rank; never attribute them to a single unlock hero.
+    hero = "shared" if rarity == "relic" else parsed.hero
+
+    types = set(parsed.expanded_types)
+    produced = set(parsed.mechanics_produced)
+    consumed = _filter_self_consumed_mechanics(parsed)
+
+    # Maintain backward-compatible mechanic aliases alongside canonical Season 8 tokens.
+    if "soul" in produced:
+        produced.add("soul_trapper")
+        types.add("soul_trapper")
+    if "soul" in consumed:
+        consumed.add("soul_trapper")
+    if "steal" in produced:
+        produced.add("steal_buff")
+    if "steal" in consumed:
+        consumed.add("steal_buff")
+
+    ab_chunks: list[str] = []
+    abilities: list[dict[str, Any]] = []
+    if raw_row is not None:
+        abilities = [ab for ab in (raw_row.get("abilities") or ()) if isinstance(ab, dict)]
+    for clause in parsed.clauses:
+        if clause.raw_trigger:
+            ab_chunks.append(clause.raw_trigger)
+        ab_chunks.extend(clause.effects)
+    ab_text = _BRACKET_TAG_RX.sub(r"\1", ". ".join(ab_chunks))
+
+    star_tags: set[str] = set(parsed.star_target_tags)
+    if not star_tags and parsed.star_count > 0:
+        enr = enr_items.get(iid, {})
+        star_tags.update(_slug(str(t)) for t in (enr.get("star_tags") or ()) if str(t).strip())
+    # Preserve `soul_trapper` star tag whenever official text explicitly checks "trap(s) a soul".
+    if re.search(r"\bstar\b[^.\n]{0,40}\btrap(?:s)?\s+a\s+soul\b", ab_text, re.IGNORECASE):
+        star_tags.add("soul_trapper")
+
+    has_direct_damage = bool(
+        raw_row is not None and (raw_row.get("damage_max") or raw_row.get("damage_min"))
+    )
+    pure_star_tags = _detect_pure_star_target_tags(
+        iid, abilities, ab_text, frozenset(types), has_direct_damage
+    )
+    has_non_mana_combat_value = _has_non_mana_combat_value(
+        iid, rarity, frozenset(types), ab_text, produced, consumed
+    )
+
+    cd = 0.0
+    if raw_row is not None and raw_row.get("cooldown") is not None:
+        try:
+            cd = float(raw_row["cooldown"])
+        except (TypeError, ValueError):
+            cd = 0.0
+
+    return ItemSynergyProfile(
+        item_id=iid,
+        hero=hero,
+        rarity=rarity,
+        types=frozenset(types),
+        star_target_tags=frozenset(star_tags),
+        mechanics_produced=frozenset(produced),
+        mechanics_consumed=frozenset(consumed),
+        cooldown=cd,
+        star_count=parsed.star_count,
+        pure_star_target_tags=pure_star_tags,
+        has_non_mana_combat_value=has_non_mana_combat_value,
+    )
+
+
 def load_wiki_synergy_index() -> dict[str, ItemSynergyProfile]:
-    """Load and cache item synergy profiles from `wikigg_items.json`, `official_encyclopedia.json`, and enrichment."""
+    """Load and cache item synergy profiles (`official_encyclopedia.json` first via `ability_parser.py`, `wikigg_items.json` fallback)."""
     global _SYNERGY_INDEX_CACHE
     if _SYNERGY_INDEX_CACHE is not None:
         return _SYNERGY_INDEX_CACHE
@@ -705,6 +917,29 @@ def load_wiki_synergy_index() -> dict[str, ItemSynergyProfile]:
             pass
 
     index: dict[str, ItemSynergyProfile] = {}
+
+    # 1. Primary source of truth: live Season 8 `official_encyclopedia.json` via `ability_parser.py`.
+    raw_official_items: dict[str, dict[str, Any]] = {}
+    if _OFFICIAL_ENCYCLOPEDIA_PATH.is_file():
+        try:
+            raw_off = json.loads(_OFFICIAL_ENCYCLOPEDIA_PATH.read_text(encoding="utf-8"))
+            off_items = raw_off.get("items", {})
+            if isinstance(off_items, dict):
+                for raw_id, row in off_items.items():
+                    if isinstance(row, dict):
+                        slug_id = _slug(str(row.get("id") or raw_id))
+                        if slug_id:
+                            raw_official_items[slug_id] = row
+        except (OSError, ValueError, TypeError):
+            raw_official_items = {}
+
+    parsed_official = load_official_parsed_abilities(_OFFICIAL_ENCYCLOPEDIA_PATH)
+    for iid, parsed in parsed_official.items():
+        index[iid] = _build_synergy_profile_from_parsed(
+            parsed, raw_official_items.get(iid), enr_items
+        )
+
+    # 2. Fallback: legacy `wikigg_items.json` ONLY for items absent from official encyclopedia.
     if _WIKIGG_ITEMS_PATH.is_file():
         try:
             raw_wi = json.loads(_WIKIGG_ITEMS_PATH.read_text(encoding="utf-8"))
@@ -713,34 +948,26 @@ def load_wiki_synergy_index() -> dict[str, ItemSynergyProfile]:
             for row in rows:
                 if not isinstance(row, dict):
                     continue
+                slug_id = _slug(str(row.get("id") or row.get("name") or ""))
+                if not slug_id or slug_id in index or slug_id == "twilight_scarb":
+                    continue
                 prof = _build_synergy_profile_from_row(row, enr_items)
                 if prof is not None:
+                    if prof.rarity == "relic" and prof.hero != "shared":
+                        prof = ItemSynergyProfile(
+                            item_id=prof.item_id,
+                            hero="shared",
+                            rarity=prof.rarity,
+                            types=prof.types,
+                            star_target_tags=prof.star_target_tags,
+                            mechanics_produced=prof.mechanics_produced,
+                            mechanics_consumed=prof.mechanics_consumed,
+                            cooldown=prof.cooldown,
+                            star_count=prof.star_count,
+                            pure_star_target_tags=prof.pure_star_target_tags,
+                            has_non_mana_combat_value=prof.has_non_mana_combat_value,
+                        )
                     index[prof.item_id] = prof
-        except (OSError, ValueError, TypeError):
-            pass
-
-    # Backfill Season 6-8 heroes & items missing from wikigg_items.json (Skara, Maximus, Mycella, Zahir, Sage, etc.).
-    if _OFFICIAL_ENCYCLOPEDIA_PATH.is_file():
-        try:
-            from backpack_brawl_bot.models.catalog_builder import _build_official_hero_map
-
-            raw_off = json.loads(_OFFICIAL_ENCYCLOPEDIA_PATH.read_text(encoding="utf-8"))
-            off_hero_map = _build_official_hero_map(raw_off)
-            off_items = raw_off.get("items", {})
-            if isinstance(off_items, dict):
-                for off_id, row in off_items.items():
-                    if not isinstance(row, dict):
-                        continue
-                    slug_id = _slug(str(row.get("id") or off_id))
-                    if not slug_id or slug_id in index:
-                        continue
-                    prof = _build_synergy_profile_from_row(
-                        row,
-                        enr_items,
-                        hero_override=off_hero_map.get(str(off_id)),
-                    )
-                    if prof is not None:
-                        index[prof.item_id] = prof
         except (OSError, ValueError, TypeError):
             pass
 
@@ -774,7 +1001,7 @@ def get_hero_capability_profile(hero: str) -> HeroCapabilityProfile:
         mana_c_cnt: dict[str, int] = {}
         for prof in idx.values():
             hk = _norm_hero_key(prof.hero)
-            if hk in ("", "shared", "none"):
+            if hk in ("", "shared", "none") or prof.rarity == "special":
                 continue
             prod_by_hero.setdefault(hk, set()).update(prof.mechanics_produced)
             cons_by_hero.setdefault(hk, set()).update(prof.mechanics_consumed)
@@ -862,8 +1089,8 @@ def evaluate_unused_benefit_penalty(
             penalty -= 5.0
             reasons.append("no_board_mana_sink(-5.0)")
 
-    # 2. Mana consumer on a hero/board with no Mana supply.
-    if cons_mana and not cap.produces_mana and "mana" not in board_produced:
+    # 2. Mana consumer on a hero/board with no Mana supply (or 0-Mana-consumer hero with no board Mana).
+    if cons_mana and "mana" not in board_produced and (not cap.produces_mana or not cap.uses_mana):
         if not prod_mana:
             if not prof.has_non_mana_combat_value:
                 penalty -= 14.0
@@ -880,7 +1107,7 @@ def evaluate_unused_benefit_penalty(
     # 3. Non-Mana mechanic payoff when neither hero class pool nor board produces it.
     unmet_mechs = sorted(
         m
-        for m in (prof.mechanics_consumed - {"mana"} - prof.mechanics_produced)
+        for m in (prof.mechanics_consumed - _NON_CLASS_GATED_MECHS - prof.mechanics_produced)
         if m not in cap.class_mechanics_produced and m not in board_produced
     )
     if unmet_mechs:
@@ -902,6 +1129,7 @@ _STAMINA_SUPPLY_KEYWORDS = (
     "banana",
     "apple",
     "stamina",
+    "endurance",
     "tenacity",
     "wrath potion",
     "heroic potion",
@@ -911,6 +1139,7 @@ _STAMINA_SUPPLY_KEYWORDS = (
 _BELT_IDS = ("vanguard_belt", "potion_belt")
 _STAMINA_POTION_IDS = (
     "stamina_potion",
+    "endurance_potion",
     "tenacity_potion",
     "wrath_potion",
     "heroic_potion",
@@ -939,6 +1168,38 @@ class BuildArcSummary:
     stamina_demand_per_sec: float
 
 
+_ALL_HERO_ARCHETYPES_LOADED: bool = False
+
+
+def _ensure_hero_arc_affinities(hero: str | None = None) -> None:
+    """Populate `_ARC_AFFINITIES` with catalog-derived 19-hero archetypes from `synergy_engine.graph`."""
+    global _ALL_HERO_ARCHETYPES_LOADED
+    if _ALL_HERO_ARCHETYPES_LOADED:
+        return
+    try:
+        from backpack_brawl_bot.synergy_engine.graph import ALL_HEROES, get_hero_archetypes
+    except ImportError:
+        return
+    heroes_to_load = (hero,) if hero else ALL_HEROES
+    for h_slug in heroes_to_load:
+        if not h_slug:
+            continue
+        for arch in get_hero_archetypes(h_slug):
+            if arch.archetype_id and arch.archetype_id not in _ARC_AFFINITIES:
+                _ARC_AFFINITIES[arch.archetype_id] = dict(arch.core_mechanics)
+    if hero is None:
+        _ALL_HERO_ARCHETYPES_LOADED = True
+
+
+def get_arc_affinities(arc: str, hero: str | None = None) -> dict[str, float]:
+    """Return mechanic affinity weights for `arc` across all 19 heroes' archetypes."""
+    if arc not in _ARC_AFFINITIES:
+        _ensure_hero_arc_affinities(hero)
+        if arc not in _ARC_AFFINITIES:
+            _ensure_hero_arc_affinities(None)
+    return _ARC_AFFINITIES.get(arc, {})
+
+
 def detect_build_arc(
     board_item_ids: list[str] | set[str],
     catalog: Catalog | None = None,
@@ -947,7 +1208,7 @@ def detect_build_arc(
     hero_stamina_regen: float = 1.05,
     round_num: int = 1,
 ) -> BuildArcSummary:
-    """Classify the board's active archetype and compute live stamina supply vs demand."""
+    """Classify the board's active archetype (all 19 heroes via `synergy_engine.graph`) and stamina economy."""
     buff_counts: dict[str, int] = {}
     debuff_counts: dict[str, int] = {}
     demand = 0.0
@@ -985,7 +1246,7 @@ def detect_build_arc(
             if "pet" in prof.types or "cat" in prof.types:
                 pet_items += 1
             for mech in prof.mechanics_produced:
-                if mech in ("curse", "blind", "poison", "bleed", "burn", "chill"):
+                if mech in ("curse", "blind", "poison", "bleed", "burn", "chill", "slow", "seal", "insanity"):
                     debuff_counts[mech] = max(debuff_counts.get(mech, 0), 1)
                 else:
                     buff_counts[mech] = max(buff_counts.get(mech, 0), 1)
@@ -1010,9 +1271,10 @@ def detect_build_arc(
                 cd = item_def.cooldown if item_def.cooldown > 0 else 2.2
                 demand += item_def.stamina_cost / cd
 
+    hero_slug = _slug(hero)
     if round_num <= 2 or len(board_item_ids) < 3:
         arc = "balanced"
-    elif hero.strip().lower() == "enoch":
+    elif hero_slug == "enoch":
         soul_pts = (
             soul_items * 2.6
             + buff_counts.get("lifesteal", 0) * 1.4
@@ -1033,7 +1295,7 @@ def detect_build_arc(
             key=lambda kv: kv[0],
         )
         arc = best_enoch[1] if best_enoch[0] >= 2.5 else "balanced"
-    else:
+    elif hero_slug == "ronan":
         thorns_pts = buff_counts.get("thorns", 0) * 2.0 + armor_items * 1.5
         bleed_pts = (
             debuff_counts.get("bleed", 0) * 2.2
@@ -1055,6 +1317,45 @@ def detect_build_arc(
             arc = "crit_bleed"
         else:
             arc = "haste_sustain"
+    else:
+        # 19-hero catalog-derived archetypes via `synergy_engine.graph`.
+        arc = "balanced"
+        try:
+            from backpack_brawl_bot.synergy_engine.graph import (
+                ALL_HEROES,
+                detect_hero_archetypes,
+            )
+
+            if hero_slug in ALL_HEROES:
+                detected = detect_hero_archetypes(hero_slug, board_lower)
+                for arch_obj, _sc in detected:
+                    if arch_obj.archetype_id and arch_obj.archetype_id not in _ARC_AFFINITIES:
+                        _ARC_AFFINITIES[arch_obj.archetype_id] = dict(arch_obj.core_mechanics)
+                if detected and detected[0][1] >= 2.0:
+                    arc = detected[0][0].archetype_id
+        except ImportError:
+            pass
+        if arc == "balanced" and hero_slug not in _HERO_CORE_MECHANICS:
+            thorns_pts = buff_counts.get("thorns", 0) * 2.0 + armor_items * 1.5
+            bleed_pts = (
+                debuff_counts.get("bleed", 0) * 2.2
+                + buff_counts.get("empower", 0) * 1.6
+                + buff_counts.get("luck", 0) * 1.2
+                + weapon_items * 0.6
+            )
+            haste_pts = (
+                buff_counts.get("haste", 0) * 2.0
+                + buff_counts.get("regeneration", 0) * 1.5
+                + buff_counts.get("lifesteal", 0) * 1.5
+            )
+            best_score = max(thorns_pts, bleed_pts, haste_pts)
+            if best_score >= 2.5:
+                if thorns_pts >= bleed_pts and thorns_pts >= haste_pts:
+                    arc = "thorns_fortress"
+                elif bleed_pts >= haste_pts:
+                    arc = "crit_bleed"
+                else:
+                    arc = "haste_sustain"
 
     return BuildArcSummary(
         arc=arc,
@@ -1095,9 +1396,9 @@ def score_arc_and_wiki_synergy(
     if not buffs and not debuffs and label:
         buffs, debuffs = lookup_item_buffs_debuffs(label)
 
-    # Archetype buff/debuff synergy from wiki_buffs_debuffs.json
-    if arc_summary.arc in _ARC_AFFINITIES:
-        aff = _ARC_AFFINITIES[arc_summary.arc]
+    # Archetype buff/debuff synergy across all 19 heroes
+    aff = get_arc_affinities(arc_summary.arc, hero=hero)
+    if aff:
         arc_gain = 0.0
         for key in (*buffs, *debuffs):
             if key in aff:
@@ -1212,19 +1513,50 @@ def _get_recipe_by_ing(catalog: Catalog) -> dict[str, tuple[str, ...]]:
     return built
 
 
+_FORGE_INTERMEDIATE_BAR_IDS: frozenset[str] = frozenset(
+    {"iron_bar", "steel_bar", "adamantite_bar"}
+)
+_FORGE_HERO_IDS: frozenset[str] = frozenset({"dorf", "ronan"})
+_FORGE_BAR_CONSUMER_IDS: frozenset[str] = frozenset(
+    {
+        "platemail",
+        "scalemail",
+        "leather_armor",
+        "chainmail",
+        "heater_shield",
+        "jagged_blade",
+        "wooden_sword",
+        "iron_sword",
+        "fine_sword",
+        "rusty_forge_hammer",
+        "iron_forge_hammer",
+        "steel_forge_hammer",
+        "mining_pick",
+        "steel_pickaxe",
+        "soup_ladle",
+        "makeshift_oar",
+        "lockpick_dart",
+        "leather_cap",
+    }
+)
+
+
 def score_craft_path(
     item_id: str,
     board_item_ids: Iterable[str],
     catalog: Catalog,
     *,
     hero: str = "ronan",
+    storage_item_ids: Iterable[str] | None = None,
 ) -> CraftPathEval:
     """Value 1-step completions, 2-step endgame chains, and partial 3+/4-ing multi-recipes."""
-    if not item_id or not board_item_ids:
+    if not item_id or (not board_item_ids and not storage_item_ids):
         return CraftPathEval(0.0, (), (), (), "")
 
     board_counts = Counter(board_item_ids)
-    if not board_counts:
+    storage_counts = Counter(storage_item_ids or ())
+    combined_counts = board_counts + storage_counts
+    if not combined_counts:
         return CraftPathEval(0.0, (), (), (), "")
 
     direct_results: list[str] = []
@@ -1238,22 +1570,49 @@ def score_craft_path(
     best_partial_val = 0.0
     best_two_step_val = 0.0
 
+    hk = _norm_hero_key(hero)
+
     def _hero_ok(item_def: ItemDef | None) -> bool:
         if item_def is None:
             return True
-        return _norm_hero_key(item_def.hero) in ("shared", _norm_hero_key(hero), "")
+        return _norm_hero_key(item_def.hero) in ("shared", hk, "")
 
     def _is_unused_shared_result(res_id: str, res_def: ItemDef | None) -> bool:
         if res_def is not None and _norm_hero_key(res_def.hero) not in ("shared", ""):
             return False
-        pen, _ = evaluate_unused_benefit_penalty(res_id, "", board_counts.keys(), hero=hero)
+        pen, _ = evaluate_unused_benefit_penalty(res_id, "", combined_counts.keys(), hero=hero)
         return pen <= HARD_UNUSED_PENALTY_THRESHOLD
 
     def _leads_to_hero_native(res_id: str) -> bool:
-        hk = _norm_hero_key(hero)
         for nxt in by_ing.get(res_id, ()):
             nxt_def = catalog.items.get(nxt)
             if nxt_def is not None and _norm_hero_key(nxt_def.hero) == hk:
+                return True
+        return False
+
+    def _has_forge_consumer(res_id: str) -> bool:
+        if bool(set(combined_counts) & _FORGE_BAR_CONSUMER_IDS):
+            return True
+        frontier = {res_id}
+        for nxt in by_ing.get(res_id, ()):
+            if nxt in _FORGE_INTERMEDIATE_BAR_IDS:
+                frontier.add(nxt)
+        for rec in catalog.recipes.values():
+            if (
+                any(b in rec.ingredients for b in frontier)
+                and rec.result_id not in _FORGE_INTERMEDIATE_BAR_IDS
+                and _hero_ok(catalog.items.get(rec.result_id))
+            ):
+                other_ings = [g for g in rec.ingredients if g not in frontier]
+                if other_ings and all(combined_counts[g] >= 1 for g in other_ings):
+                    return True
+        for m_ings, m_res in getattr(catalog, "multi_recipes", ()):
+            if (
+                any(b in m_ings for b in frontier)
+                and m_res not in _FORGE_INTERMEDIATE_BAR_IDS
+                and _hero_ok(catalog.items.get(m_res))
+                and any(combined_counts[g] >= 1 for g in m_ings if g not in frontier)
+            ):
                 return True
         return False
 
@@ -1261,6 +1620,14 @@ def score_craft_path(
         nonlocal best_direct_val, best_two_step_val
         res_def = catalog.items.get(res_id)
         if not _hero_ok(res_def):
+            return
+        # Zero part-only 0-combat forge bar merges (iron_bar -> steel_bar -> adamantite_bar)
+        # on non-forge heroes unless they actually own a forge consumer.
+        if (
+            res_id in _FORGE_INTERMEDIATE_BAR_IDS
+            and hk not in _FORGE_HERO_IDS
+            and not _has_forge_consumer(res_id)
+        ):
             return
         if _is_unused_shared_result(res_id, res_def) and not _leads_to_hero_native(res_id):
             return
@@ -1277,6 +1644,12 @@ def score_craft_path(
             next_def = catalog.items.get(next_res_id)
             if next_def is None or not _hero_ok(next_def):
                 continue
+            if (
+                next_res_id in _FORGE_INTERMEDIATE_BAR_IDS
+                and hk not in _FORGE_HERO_IDS
+                and not _has_forge_consumer(next_res_id)
+            ):
+                continue
             if _is_unused_shared_result(next_res_id, next_def):
                 continue
             next_tier = _RARITY_TIER.get(next_def.rarity.lower(), 2)
@@ -1289,7 +1662,12 @@ def score_craft_path(
         if item_id not in ings:
             continue
         other = ings[1] if ings[0] == item_id else ings[0]
-        if board_counts[other] < 1:
+        # Require at least one board copy for self-craft (X + X) so stranded Storage-only
+        # items never inflate shop craft scores into a buy/sell loop.
+        if other == item_id:
+            if board_counts[other] < 1:
+                continue
+        elif combined_counts[other] < 1:
             continue
         _register_direct(rec.result_id, (other,))
 
@@ -1299,28 +1677,29 @@ def score_craft_path(
         if item_id not in m_ings:
             continue
         req_counts = Counter(m_ings)
+        active_counts = board_counts if set(m_ings) == {item_id} else combined_counts
         # Only credit if the offered item actually fills a deficit in this recipe.
-        if board_counts[item_id] >= req_counts[item_id]:
+        if active_counts[item_id] >= req_counts[item_id]:
             continue
         rem_counts = Counter(req_counts)
         rem_counts[item_id] -= 1
         if rem_counts[item_id] <= 0:
             del rem_counts[item_id]
-        missing_after = sum(max(0, cnt - board_counts[k]) for k, cnt in rem_counts.items())
+        missing_after = sum(max(0, cnt - active_counts[k]) for k, cnt in rem_counts.items())
         if missing_after == 0:
             _register_direct(m_res, tuple(rem_counts.keys()))
         elif missing_after == 1 and len(m_ings) >= 3:
             res_def = catalog.items.get(m_res)
             if res_def is not None and _hero_ok(res_def) and not _is_unused_shared_result(m_res, res_def):
                 res_tier = _RARITY_TIER.get(res_def.rarity.lower(), 2)
-                is_hero_res = _norm_hero_key(res_def.hero) == _norm_hero_key(hero)
+                is_hero_res = _norm_hero_key(res_def.hero) == hk
                 if res_tier >= 3 or is_hero_res:
-                    have_now = sum(min(cnt, board_counts[k]) for k, cnt in rem_counts.items())
+                    have_now = sum(min(cnt, active_counts[k]) for k, cnt in rem_counts.items())
                     if have_now >= 1:
                         partial_val = min(13.0, 6.5 + 1.2 * res_tier + (1.5 if is_hero_res else 0.0))
                         best_partial_val = max(best_partial_val, partial_val)
                         partial_results.append(m_res)
-                        partner_ids.update(k for k in rem_counts if board_counts[k] >= 1)
+                        partner_ids.update(k for k in rem_counts if active_counts[k] >= 1)
 
     if not direct_results and not partial_results:
         return CraftPathEval(0.0, (), (), (), "")
@@ -1456,20 +1835,28 @@ def score_item_synergy(
     matched_stars: list[str] = []
     matched_mechs: list[str] = []
 
-    # 1. Hero-to-item synergy (native kit + core mechanics + Hero Bag fast cadence)
-    if prof_hk == h:
+    # 1. Hero-to-item synergy (native kit + core mechanics + unified Starting Hero Bag fit)
+    # Relics are cross-hero once unlocked at Emerald Rank and must NEVER suffer off-hero penalties.
+    is_relic = prof.rarity == "relic"
+    if not is_relic and prof_hk == h:
         hero_delta += 6.0
         reasons.append(f"hero_{h}(+6.0)")
-    elif prof_hk not in ("shared", ""):
+    elif not is_relic and prof_hk not in ("shared", ""):
         hero_delta -= 6.0
         reasons.append(f"other_hero_{prof.hero}(-6.0)")
 
     hero_mechs = _hero_mechanic_weights(h)
     mech_pts = 0.0
     mech_hits: list[str] = []
+    seen_mech_canonical: set[str] = set()
     for m in sorted(prof.mechanics_produced | prof.mechanics_consumed):
+        # Avoid double-counting backward-compat alias pairs (`soul`/`soul_trapper`, `steal`/`steal_buff`).
+        canon = "soul" if m == "soul_trapper" else ("steal" if m == "steal_buff" else m)
+        if canon in seen_mech_canonical:
+            continue
         w = hero_mechs.get(m, 0.0)
         if w > 0.0:
+            seen_mech_canonical.add(canon)
             mech_pts += w * 0.7
             mech_hits.append(m)
     if mech_pts > 0.0:
@@ -1477,15 +1864,47 @@ def score_item_synergy(
         hero_delta += capped_hm
         reasons.append(f"hero_mech({','.join(mech_hits[:2])},+{capped_hm:.1f})")
 
-    # Enoch's Bag of Lost Souls grants +3 Max Health on every activation inside the bag.
-    if (
-        h == "enoch"
-        and "bag" not in prof.types
-        and 0.0 < prof.cooldown <= 3.5
-        and (prof.hero == "enoch" or mech_pts > 0.0 or "weapon" in prof.types or "pet" in prof.types)
-    ):
-        hero_delta += 2.0
-        reasons.append("soul_bag_fast(+2.0)")
+    # Unified Starting Hero Bag synergy across all 19 heroes (Enoch -> `pumpkin_patch`,
+    # Sage -> 2 satchels, Hob Gang -> 3 packs, etc.) derived from `load_official_bag_specs()`.
+    if "bag" not in prof.types:
+        offer_match_tags = prof.types | {prof.item_id}
+        best_bag_bonus = 0.0
+        best_bag_id = ""
+        for bspec in _get_hero_starting_bag_specs(h):
+            if bspec.bonus_value <= 0.0 or not bspec.eligible_tags:
+                continue
+            elig = set(bspec.eligible_tags)
+            shop_tags = set(bspec.shop_condition_tags)
+            matches_shop = bool(shop_tags & offer_match_tags)
+            matches_elig = bool(elig & offer_match_tags)
+            if not matches_elig and not matches_shop:
+                continue
+            if bspec.requires_cooldown and prof.cooldown <= 0.0 and not matches_shop:
+                continue
+            if matches_shop:
+                cand_bonus = 2.5
+            elif not bspec.applies_to_all_items:
+                # Targeted Starting Hero Bag (e.g. Enoch `pumpkin_patch`, Mycella `sporeweaver_s_sac`,
+                # Dorf `reinforced_mining_bag`, Morrow `briny_fish_basket`, Tink `parts_satchel`).
+                if prof_hk == h or mech_pts > 0.0 or (0.0 < prof.cooldown <= 3.5):
+                    cand_bonus = 2.0
+                else:
+                    cand_bonus = 1.2
+            else:
+                # Universal Starting Hero Bag: only reward hero-aligned or fast-cadence combat items.
+                if (
+                    0.0 < prof.cooldown <= 3.5
+                    and (prof_hk == h or mech_pts > 0.0 or "weapon" in prof.types or "pet" in prof.types)
+                ):
+                    cand_bonus = 2.0
+                else:
+                    cand_bonus = 0.0
+            if cand_bonus > best_bag_bonus:
+                best_bag_bonus = cand_bonus
+                best_bag_id = bspec.item_id
+        if best_bag_bonus > 0.0 and best_bag_id:
+            hero_delta += best_bag_bonus
+            reasons.append(f"hero_bag_{best_bag_id}(+{best_bag_bonus:.1f})")
 
     # 2. Item-to-item star-tag & mechanic synergy against current board items
     board_profiles: list[ItemSynergyProfile] = []
@@ -1557,16 +1976,17 @@ def score_item_synergy(
             hero=h,
             round_num=round_num,
         )
-    if arc_summary is not None and arc_summary.arc in _ARC_AFFINITIES:
-        aff = _ARC_AFFINITIES[arc_summary.arc]
-        arc_pts = sum(
-            aff[m] * 0.65
-            for m in (prof.mechanics_produced | prof.mechanics_consumed)
-            if m in aff
-        )
-        if arc_pts > 0.0:
-            arc_delta = round(min(6.0, arc_pts), 1)
-            reasons.append(f"arc_{arc_summary.arc}(+{arc_delta:.1f})")
+    if arc_summary is not None:
+        aff = get_arc_affinities(arc_summary.arc, hero=h)
+        if aff:
+            arc_pts = sum(
+                aff[m] * 0.65
+                for m in (prof.mechanics_produced | prof.mechanics_consumed)
+                if m in aff
+            )
+            if arc_pts > 0.0:
+                arc_delta = round(min(6.0, arc_pts), 1)
+                reasons.append(f"arc_{arc_summary.arc}(+{arc_delta:.1f})")
 
     raw_total = hero_delta + star_delta + mechanic_delta + arc_delta
     # Common/Uncommon generic Shared items give tiny raw stats (e.g., Sash +1 Luck, Nightshade 2 Poison);

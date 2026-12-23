@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Ensure the BBB Game Boy Live Feed server (port 8766) is running via Windows Task Scheduler
+  Ensure the BBB Live video viewer server (port 8766) is running via Windows Task Scheduler
   (outside Antigravity's Job Object so it survives server restarts and stays up continuously).
 #>
 param(
@@ -38,7 +38,7 @@ $set = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask `
     -TaskName $TaskName `
-    -Description "Keep BBB Game Boy Live Feed PWA running on port $Port (outside agent job objects)" `
+    -Description "Keep BBB Live video viewer PWA running on port $Port (outside agent job objects)" `
     -Action $act `
     -Trigger $trg `
     -Settings $set `

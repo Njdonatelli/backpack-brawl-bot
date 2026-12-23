@@ -247,7 +247,8 @@ class BoardRecognizer:
         if max(b, g, r) < 12.0:
             return True
         base_stone = (
-            (4.5 <= (g - r) <= 32.0)
+            (3.0 <= (g - r) <= 32.0)
+            and (g - r >= 4.5 or (b >= 50.0 and g >= 50.0))
             and (b - r >= -5.0)
             and (-12.0 <= (b - g) <= 14.0)
             and not ((b - g) <= -7.0 and (g - r) >= 15.0)
@@ -262,6 +263,35 @@ class BoardRecognizer:
             and (b >= 50.0)
         )
         return base_stone or cyan_stone
+
+    @staticmethod
+    def _is_classic_stone_bgr(b: float, g: float, r: float) -> bool:
+        """True iff BGR matches the Classic default tan-brown locked tile background."""
+        return (
+            (40.0 <= b <= 66.0)
+            and (56.0 <= g <= 96.0)
+            and (82.0 <= r <= 142.0)
+            and (22.0 <= (r - g) <= 48.0)
+            and (14.0 <= (g - b) <= 34.0)
+        )
+
+    @classmethod
+    def _is_classic_locked_cell(cls, crop: np.ndarray, *, bottom_only: bool = False) -> bool:
+        """True iff a cell's corners and flat inner patch match the Classic locked tile skin."""
+        if crop.size == 0 or crop.ndim != 3:
+            return False
+        cb, cg, cr = cls._corner_median_bgr(crop, bottom_only=bottom_only)
+        if not cls._is_classic_stone_bgr(cb, cg, cr):
+            return False
+        h, w = crop.shape[:2]
+        mx, my = max(2, int(w * 0.22)), max(2, int(h * 0.22))
+        patch = crop[my : max(my + 1, h - my), mx : max(mx + 1, w - mx)]
+        if patch.size == 0:
+            return False
+        if float(patch.std(axis=(0, 1)).max()) >= 10.0:
+            return False
+        pb, pg, pr = (float(v) for v in np.median(patch.reshape(-1, 3), axis=0))
+        return cls._is_classic_stone_bgr(pb, pg, pr)
 
     @staticmethod
     def _corner_median_bmr(cell: np.ndarray, bottom_only: bool = False) -> float:
@@ -332,7 +362,10 @@ class BoardRecognizer:
                 crop = _crop_roi(image, scaled.cell_rect(r, c))
                 if use_corner_stone_bgr and crop.size > 0:
                     cb, cg, cr = self._corner_median_bgr(crop, bottom_only=(r == 0))
-                    is_unlocked = not self._is_locked_stone_bgr(cb, cg, cr)
+                    is_unlocked = not (
+                        self._is_locked_stone_bgr(cb, cg, cr)
+                        or self._is_classic_locked_cell(crop, bottom_only=(r == 0))
+                    )
                 elif use_corner_blue and crop.size > 0:
                     cb = self._corner_median_blue(crop)
                     is_unlocked = (cb < blue_mid) if locked_higher_blue else (cb > blue_mid)
@@ -421,7 +454,12 @@ class BoardRecognizer:
                 if crop.size == 0 or crop.ndim != 3:
                     continue
                 cb, cg, cr = self._corner_median_bgr(crop, bottom_only=(r == 0))
-                if max(cb, cg, cr) < 12.0 or not self._is_locked_stone_bgr(cb, cg, cr):
+                if max(cb, cg, cr) < 12.0:
+                    continue
+                if self._is_classic_locked_cell(crop, bottom_only=(r == 0)):
+                    out.add(Coord(row=r, col=c))
+                    continue
+                if not self._is_locked_stone_bgr(cb, cg, cr):
                     continue
                 mx = max(2, int(w * 0.22))
                 my = max(2, int(h * 0.22))
@@ -777,16 +815,20 @@ class BoardRecognizer:
         if roi_name == "gold":
             detect_boxes = getattr(self.ocr_fn, "detect_boxes", None)
             if detect_boxes is not None:
-                sx, sy = self._scale_factors(image)
-                band = _crop_roi(
-                    image,
-                    (int(380 * sx), int(1090 * sy), int(320 * sx), int(115 * sy)),
-                )
+                # Anchor the expanded fallback band to the calibrated gold ROI so 16:10 tablets
+                # (1752x2800) and scaled frames never skew into shop slots or neighbor buttons.
+                g_roi = scaled.hud_rois["gold"]
+                bx = max(0, g_roi.x - g_roi.width)
+                by = max(0, g_roi.y - 20)
+                bx2 = min(width, g_roi.x + g_roi.width * 2)
+                by2 = min(height, g_roi.y + g_roi.height + 20)
+                band = _crop_roi(image, (bx, by, max(0, bx2 - bx), max(0, by2 - by)))
                 if band.size > 0:
                     boxes = detect_boxes(band)
                     int_boxes = [b for b in boxes if _INT_RE.search(b.text)]
                     if int_boxes:
-                        int_boxes.sort(key=lambda b: b.cx, reverse=True)
+                        gold_cx_in_band = (g_roi.x + g_roi.width / 2.0) - bx
+                        int_boxes.sort(key=lambda b: (abs(b.cx - gold_cx_in_band), -b.cx))
                         m = _INT_RE.search(int_boxes[0].text)
                         if m:
                             return int(m.group(0))

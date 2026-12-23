@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -62,66 +63,39 @@ def test_summary_lines_include_context(tmp_path: Path) -> None:
     assert len(lines) == 1 and "M1R16 BAD" in lines[0]
 
 
-def test_live_feed_post_feedback_roundtrip(tmp_path: Path) -> None:
+def test_live_feed_feedback_interface_removed(tmp_path: Path) -> None:
     from backpack_brawl_bot.api.live_feed import create_live_feed_server
 
     runs = tmp_path / "runs"
     runs.mkdir()
-    (runs / "live_thoughts.jsonl").write_text(
-        json.dumps({"seq": 1, "tag": "BUY", "msg": "Bought Banana", "match_idx": 3, "round_num": 7, "version": "0.9.x"})
-        + "\n",
-        encoding="utf-8",
-    )
-    fb = runs / "user_feedback.jsonl"
-    srv = create_live_feed_server(host="127.0.0.1", port=0, runs_dir=runs, feedback_path=fb)
+    srv = create_live_feed_server(host="127.0.0.1", port=0, runs_dir=runs)
     port = srv.server_address[1]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     try:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/feedback", timeout=5)
+            raise AssertionError("GET /api/feedback should return 404")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/feedback",
             data=json.dumps({"kind": "avoid", "text": "Treasure Chest"}).encode(),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            body = json.loads(resp.read())
-        assert body["record"]["match_idx"] == 3 and body["record"]["round_num"] == 7
-        assert body["directives"]["avoid"] == ["treasure chest"]
-
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/feedback?tail=5", timeout=5) as resp:
-            got = json.loads(resp.read())
-        assert got["count"] == 1 and got["entries"][0]["kind"] == "avoid"
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raise AssertionError("POST /api/feedback should return 405")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 405
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/live", timeout=5) as resp:
             html = resp.read().decode()
-        assert 'id="teach-btn"' in html and "/api/feedback" in html
-        assert 'id="teach-target"' in html and "selectFeedTarget" in html
-        assert 'id="bell-btn"' in html and "interactive-widget=resizes-content" in html
-        assert "fonts.googleapis.com" not in html.split("</head>")[0]
-
-        # Selecting an older feed row overrides live context with that row's round/event/item.
-        req2 = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/feedback",
-            data=json.dumps({
-                "kind": "bad",
-                "text": "Should buy this instead of skipping",
-                "item": "Wooden Buckler",
-                "target": {
-                    "match_idx": 1,
-                    "round_num": 11,
-                    "last_event": "OFFER: Candidate +43.3 · Wooden Buckler (2g)",
-                },
-            }).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req2, timeout=5) as resp:
-            b2 = json.loads(resp.read())
-        r2 = b2["record"]
-        assert r2["match_idx"] == 1 and r2["round_num"] == 11
-        assert r2["item"] == "Wooden Buckler"
-        assert "Wooden Buckler" in r2["last_event"]
+        assert "teach-btn" not in html
+        assert "/api/feedback" not in html
+        assert "/api/stream.mjpeg" in html
     finally:
         srv.shutdown()
         srv.server_close()
@@ -166,7 +140,7 @@ def test_push_event_result_emits_thought_without_sms(tmp_path: Path, monkeypatch
         "Merge Madness Done",
         "2 run(s) | Best 42,100 | Rewards claimed: 5",
         tag="MINIGAME",
-        sms_to="6199079955@tmomail.net",
+        sms_to="5550100@example.invalid",
         thoughts_path=tp,
     )
     assert res["sms_ok"] is False

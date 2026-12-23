@@ -45,7 +45,7 @@ class StrategyConfig(BaseModel):
     stamina_overdraft_penalty: float = 8.0
     use_stamina_guard: bool = True
     max_stamina_ratio: float = 1.20
-    target_bag_cells: int = 34
+    target_bag_cells: int = 44
     bag_priority_until_round: int = 10
     enable_sell_weak: bool = True
     max_rerolls_per_round: int = 1
@@ -309,6 +309,7 @@ class VirtualMatchEngine:
             self._recipe_partners.setdefault(a, []).append((b, recipe.craft_bonus))
             self._recipe_partners.setdefault(b, []).append((a, recipe.craft_bonus))
         self._hero_pools: dict[str, tuple[list[ItemDef], list[ItemDef]]] = {}
+        self._shop_weights_cache: dict[tuple[str, int], list[float]] = {}
 
     def _resolve_hero(self, hero: str) -> tuple[str, HeroDef | None]:
         key = hero.strip().lower()
@@ -354,7 +355,11 @@ class VirtualMatchEngine:
         """Generate 5 deterministic shop offers for the current round."""
         non_bags, bags = self._get_pools(hero_key)
         sale_chance = float(hero_def.sale_chance) if hero_def is not None else 0.15
-        weights = [_shop_rarity_weight(it.rarity, round_num) for it in non_bags]
+        w_key = (hero_key, round_num)
+        weights = self._shop_weights_cache.get(w_key)
+        if weights is None:
+            weights = [_shop_rarity_weight(it.rarity, round_num) for it in non_bags]
+            self._shop_weights_cache[w_key] = weights
 
         offers: list[ShopOffer] = []
         # Slot 0 has a high chance to be a bag when board is not yet large
@@ -386,6 +391,8 @@ class VirtualMatchEngine:
         strategy: StrategyConfig,
         owned_ids: set[str],
         owned_tags: set[str],
+        *,
+        precomputed_board: tuple[int, int, list[str], int, float] | None = None,
     ) -> float:
         """Score a shop offer through the live hero_strategy.score_hero_offer pipeline."""
         del owned_tags
@@ -418,12 +425,21 @@ class VirtualMatchEngine:
             has_craft=has_craft,
         )
 
-        unlocked = tracker.unlocked_cell_count()
-        occupied = sum(len(ti.occupied_cells(self.catalog)) for ti in tracker.placed_items)
-        empty_cells = max(0, unlocked - occupied)
-        board_item_ids = [ti.item_id for ti in tracker.placed_items] + list(tracker.storage_items)
-        if not board_item_ids and owned_ids:
-            board_item_ids = list(owned_ids)
+        if precomputed_board is not None:
+            unlocked, empty_cells, board_item_ids, weapons_count, stam_demand = precomputed_board
+        else:
+            unlocked = tracker.unlocked_cell_count()
+            items_map = self.catalog.items
+            occupied = sum(
+                len(items_map[ti.item_id].cells) if ti.item_id in items_map else 1
+                for ti in tracker.placed_items
+            )
+            empty_cells = max(0, unlocked - occupied)
+            board_item_ids = [ti.item_id for ti in tracker.placed_items] + list(tracker.storage_items)
+            if not board_item_ids and owned_ids:
+                board_item_ids = list(owned_ids)
+            weapons_count = tracker.weapon_count(self.catalog)
+            stam_demand = tracker.stamina_demand_per_sec(self.catalog)
 
         score, _reason = score_hero_offer(
             tracker.hero,
@@ -433,11 +449,11 @@ class VirtualMatchEngine:
             on_sale=offer.on_sale,
             round_num=tracker.round_num,
             unlocked_cells=unlocked,
-            weapons_count=tracker.weapon_count(self.catalog),
+            weapons_count=weapons_count,
             empty_cells=empty_cells,
             board_item_ids=board_item_ids,
             catalog=self.catalog,
-            stamina_demand_per_sec=tracker.stamina_demand_per_sec(self.catalog),
+            stamina_demand_per_sec=stam_demand,
             stamina_regen=float(hero_def.stamina_regen) if hero_def is not None else None,
             target_bag_cells=strategy.target_bag_cells,
             bag_priority_until_round=strategy.bag_priority_until_round,
@@ -503,8 +519,8 @@ class VirtualMatchEngine:
         grid = tracker.to_grid_state()
         frozen_placed: list[PlacedItem] = []
 
-        # Keep CP-SAT fast on very large boards by prioritizing craft/star/weapon/armor items.
-        if not fast_greedy and len(grid.placed_items) > strategy.cpsat_max_items:
+        # Keep CP-SAT and fast-greedy fast on large boards by prioritizing craft/star/weapon/armor items.
+        if len(grid.placed_items) > strategy.cpsat_max_items:
             owned_ids = {p.item_id for p in grid.placed_items}
 
             def _priority(p: PlacedItem) -> tuple[int, int, int, float]:
@@ -696,18 +712,37 @@ class VirtualMatchEngine:
                     rng,
                 )
                 bought_any = False
-                # Rank offers
+                # Rank offers (precompute unchanging board metrics once per roll)
                 owned_ids = {ti.item_id for ti in tracker.placed_items}
                 owned_ids.update(tracker.storage_items)
-                owned_tags = {
-                    t.lower()
-                    for iid in owned_ids
-                    if iid in self.catalog.items
-                    for t in self.catalog.get_item(iid).tags
-                }
+                items_map = self.catalog.items
+                roll_unlocked = tracker.unlocked_cell_count()
+                roll_occupied = sum(
+                    len(items_map[ti.item_id].cells) if ti.item_id in items_map else 1
+                    for ti in tracker.placed_items
+                )
+                roll_empty = max(0, roll_unlocked - roll_occupied)
+                roll_board_ids = [ti.item_id for ti in tracker.placed_items] + list(tracker.storage_items)
+                if not roll_board_ids and owned_ids:
+                    roll_board_ids = list(owned_ids)
+                precomputed_board = (
+                    roll_unlocked,
+                    roll_empty,
+                    roll_board_ids,
+                    tracker.weapon_count(self.catalog),
+                    tracker.stamina_demand_per_sec(self.catalog),
+                )
                 scored = [
                     (
-                        self._score_offer(offer, tracker, hero_def, strat, owned_ids, owned_tags),
+                        self._score_offer(
+                            offer,
+                            tracker,
+                            hero_def,
+                            strat,
+                            owned_ids,
+                            set(),
+                            precomputed_board=precomputed_board,
+                        ),
                         offer,
                     )
                     for offer in offers
@@ -740,8 +775,10 @@ class VirtualMatchEngine:
                         continue
 
                     # Check free cells; sell weakest item if board is nearly full and upgrade is strong
+                    items_map = self.catalog.items
                     occupied_cells = sum(
-                        len(ti.occupied_cells(self.catalog)) for ti in tracker.placed_items
+                        len(items_map[ti.item_id].cells) if ti.item_id in items_map else 1
+                        for ti in tracker.placed_items
                     )
                     free_cells = tracker.unlocked_cell_count() - occupied_cells
                     item_cells = max(1, len(item_def.cells))
@@ -749,7 +786,8 @@ class VirtualMatchEngine:
                     if free_cells < item_cells and strat.enable_sell_weak and score >= 4.0:
                         self._sell_weakest_item(tracker, item_cells)
                         occupied_cells = sum(
-                            len(ti.occupied_cells(self.catalog)) for ti in tracker.placed_items
+                            len(items_map[ti.item_id].cells) if ti.item_id in items_map else 1
+                            for ti in tracker.placed_items
                         )
                         free_cells = tracker.unlocked_cell_count() - occupied_cells
 
@@ -768,7 +806,6 @@ class VirtualMatchEngine:
                             self._pack_storage_into_free_cells(tracker)
                         bought_any = True
                         owned_ids.add(offer.item_id)
-                        owned_tags.update(t.lower() for t in item_def.tags)
 
                 if not bought_any and rerolls_used < strat.max_rerolls_per_round and tracker.gold >= strat.reroll_cost + 3:
                     tracker.gold -= strat.reroll_cost
@@ -800,6 +837,7 @@ class VirtualMatchEngine:
             )
             if needs_solve:
                 run_full_cpsat = False
+                skip_fast_greedy = False
                 if strat.use_cpsat:
                     new_craft_pair = bool(craft_sig) and craft_sig != last_craft_sig
                     bags_changed = cur_unlocked != last_unlocked_cells
@@ -814,19 +852,26 @@ class VirtualMatchEngine:
                         or (bags_changed and round_num >= 3)
                         or (star_items_changed and round_num <= 5)
                     )
-                last_solution = self._solve_board(
-                    solver,
-                    tracker,
-                    hero_def,
-                    strat,
-                    solver_supports_stamina,
-                    solver_supports_prior,
-                    fast_greedy=(strat.use_cpsat and not run_full_cpsat),
-                )
-                if run_full_cpsat:
-                    cpsat_solves_used += 1
-                solve_ms = last_solution.solve_ms
-                total_solve_ms += solve_ms
+                    skip_fast_greedy = (
+                        not run_full_cpsat
+                        and round_num > 2
+                        and not new_craft_pair
+                        and not tracker.storage_items
+                    )
+                if not skip_fast_greedy:
+                    last_solution = self._solve_board(
+                        solver,
+                        tracker,
+                        hero_def,
+                        strat,
+                        solver_supports_stamina,
+                        solver_supports_prior,
+                        fast_greedy=(strat.use_cpsat and not run_full_cpsat),
+                    )
+                    if run_full_cpsat:
+                        cpsat_solves_used += 1
+                    solve_ms = last_solution.solve_ms
+                    total_solve_ms += solve_ms
                 last_board_sig = board_sig
                 last_craft_sig = craft_sig
                 last_unlocked_cells = cur_unlocked

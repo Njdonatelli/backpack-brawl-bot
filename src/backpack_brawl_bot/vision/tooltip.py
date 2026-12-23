@@ -115,6 +115,8 @@ _BAD_NAME_PREFIXES = (
 _BAD_NAME_EXACT = {
     "unknown",
     "inventory",
+    "inventor",
+    "invento",
     "iventory",
     "storage",
     "shop",

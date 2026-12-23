@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -70,6 +71,12 @@ from backpack_brawl_bot.vision import (
     detect_extra_heart_offer,
 )
 from backpack_brawl_bot.vision.battle_log import capture_settled_end_board
+from backpack_brawl_bot.vision.dinov2_item_matcher import (
+    _aggregate_portrait_scores,
+    _iter_portrait_files,
+    _load_normalized_portrait_bgr,
+    _resolve_portrait_hero_name,
+)
 
 
 @dataclass
@@ -101,86 +108,350 @@ def _save_preview(frame: np.ndarray, path: Path, max_bytes: int = 150_000) -> Pa
     return path
 
 
+def _play_area_xy(
+    fw: int,
+    fh: int,
+    x_frac: float,
+    y_frac: float,
+    cal: CalibrationConfig | None = None,
+) -> tuple[int, int]:
+    """Map normalized 9:20 UI coordinates `(x_frac, y_frac)` into height-locked play-area pixels.
+
+    Unity renders Backpack Brawl height-locked and horizontally centered with wood margins on wider
+    portrait displays (e.g. Tab S8+ 1752x2800). Anchoring UI taps to `cal.board_grid` (or the
+    height-locked 9:20 viewport fallback `fh * 0.45`) prevents wood-margin misses while preserving
+    exact 9:20 pixel coordinates on 1080x2400 and 720x1600.
+    """
+    if cal is not None:
+        scaled = cal.scale_to(fh, fw)
+        play_x = int(scaled.board_grid.x)
+        play_w = max(1, int(scaled.board_grid.width))
+    else:
+        play_w = min(fw, max(1, round(fh * 0.45)))
+        play_x = max(0, (fw - play_w) // 2)
+    px = max(0, min(fw - 1, play_x + round(play_w * x_frac)))
+    py = max(0, min(fh - 1, round(fh * y_frac)))
+    return px, py
+
+
+def _infer_shop_round_num(
+    match_turns: int,
+    *,
+    cur_shop_unlocked: int,
+    shop_trophies: int | None,
+    poll_delay_s: float,
+    fresh_match_started: bool = False,
+) -> int:
+    """Infer approximate round on mid-run live resumes while keeping fresh R1 boards at round 1."""
+    if match_turns != 1 or poll_delay_s <= 0 or fresh_match_started:
+        return match_turns
+    if (shop_trophies is None or shop_trophies <= 0) and cur_shop_unlocked < 28:
+        return 1
+    if cur_shop_unlocked >= 28 or (
+        shop_trophies is not None and shop_trophies >= 3 and cur_shop_unlocked >= 20
+    ):
+        inferred_r = max(
+            (shop_trophies or 0) + 1,
+            max(1, (cur_shop_unlocked - 8) // 3),
+        )
+        return max(match_turns, min(20, inferred_r))
+    return match_turns
+
+
+def _extract_shop_portrait_crop(
+    frame: np.ndarray,
+    cal: CalibrationConfig,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Extract the inner circular SHOP hero portrait crop + circular mask (all resolutions).
+
+    Anchored to the height-locked playfield (`play_x + 0.1505*play_w`) and `hud_rois["round"]`
+    so both 9:20 phones/emulators (`1080x2400`) and 16:10 tablets (`1752x2800`) land within ~1px
+    of the hero portrait center while masking out the wood background, gold ring, and `!` badge.
+    """
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 64 or fw < 64:
+        return None
+    scaled = cal.scale_to(fh, fw)
+    play_x = max(0, int(scaled.board_grid.x))
+    play_w = max(64, int(scaled.board_grid.width))
+    cx = play_x + round(play_w * 0.1505)
+    if "round" in scaled.hud_rois:
+        rr = scaled.hud_rois["round"]
+        cy = round(rr.y + rr.height * 0.5 + play_w * 0.0383)
+    else:
+        cy = round(fh * (0.083 if (fw / max(1, fh)) > 0.52 else 0.094))
+    r = max(16, round(play_w * 0.105))
+    x0, x1 = max(0, cx - r), min(fw, cx + r)
+    y0, y1 = max(0, cy - r), min(fh, cy + r)
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return None
+    crop = frame[y0:y1, x0:x1].copy()
+    if crop.size == 0 or float(crop.std()) < 4.0:
+        return None
+    ch, cw = int(crop.shape[0]), int(crop.shape[1])
+    cmask = np.zeros((ch, cw), dtype=np.uint8)
+    cv2.circle(cmask, (cw // 2, ch // 2), max(4, int(min(ch, cw) * 0.46)), 255, -1)
+    return crop, cmask
+
+
+def _portrait_hsv_hist(bgr: np.ndarray, mask_u8: np.ndarray) -> np.ndarray:
+    """L2-normalized 2D Hue-Saturation histogram strictly inside `mask_u8`."""
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], mask_u8, [18, 8], [0, 180, 0, 256]).reshape(-1)
+    norm = float(np.linalg.norm(hist))
+    if norm > 1e-6:
+        hist = hist / norm
+    return hist.astype(np.float32)
+
+
+def _portrait_masked_ncc(q_bgr: np.ndarray, r_bgr: np.ndarray, mask_u8: np.ndarray) -> float:
+    """Zero-mean normalized cross-correlation inside `mask_u8`."""
+    fg = mask_u8 > 0
+    if int(fg.sum()) < 16:
+        return 0.0
+    q = q_bgr[fg].astype(np.float32).reshape(-1)
+    r = r_bgr[fg].astype(np.float32).reshape(-1)
+    q -= q.mean()
+    r -= r.mean()
+    denom = float(np.linalg.norm(q) * np.linalg.norm(r))
+    if denom < 1e-6:
+        return 0.0
+    return float(np.dot(q, r) / denom)
+
+
+def _score_shop_portrait_hsv(
+    crop: np.ndarray,
+    pdir: Path,
+) -> tuple[str | None, float, float]:
+    """Score a circular SHOP portrait crop via circular-masked HSV + NCC with per-hero max aggregation."""
+    files = _iter_portrait_files(pdir)
+    if not files:
+        return None, 0.0, 0.0
+    q_sq = cv2.resize(crop, (48, 48), interpolation=cv2.INTER_AREA)
+    m_sq = np.zeros((48, 48), dtype=np.uint8)
+    cv2.circle(m_sq, (24, 24), 22, 255, -1)
+    q_hsv = _portrait_hsv_hist(q_sq, m_sq)
+    hero_names: list[str] = []
+    scores: list[float] = []
+    for p_file in files:
+        hero_id = _resolve_portrait_hero_name(p_file, pdir)
+        if not hero_id:
+            continue
+        ref = _load_normalized_portrait_bgr(p_file)
+        if ref is None or ref.size == 0:
+            continue
+        r_sq = cv2.resize(ref, (48, 48), interpolation=cv2.INTER_AREA)
+        h_cos = float(np.dot(q_hsv, _portrait_hsv_hist(r_sq, m_sq)))
+        ncc = max(0.0, _portrait_masked_ncc(q_sq, r_sq, m_sq))
+        tot = 0.72 * h_cos + 0.28 * ncc
+        hero_names.append(hero_id)
+        scores.append(tot)
+    return _aggregate_portrait_scores(hero_names, scores)
+
+
+def _match_shop_portrait(
+    frame: np.ndarray,
+    cal: CalibrationConfig,
+    *,
+    dinov2_matcher: Any | None = None,
+    portraits_dir: Path | str = Path("data/hero_portraits"),
+) -> tuple[str | None, str]:
+    """Match circular top-left SHOP portrait via DINOv2+HSV (preferred) or HSV+masked-NCC fallback."""
+    pdir = Path(portraits_dir)
+    if not pdir.is_dir():
+        return None, "unmatched"
+    extracted = _extract_shop_portrait_crop(frame, cal)
+    if extracted is None:
+        return None, "unmatched"
+    crop, cmask = extracted
+
+    # Path A: DINOv2 embedding + circular-masked HSV cosine similarity (per-hero max aggregated).
+    if dinov2_matcher is not None and hasattr(dinov2_matcher, "match_hero_portrait"):
+        try:
+            best_name, best_score, margin = dinov2_matcher.match_hero_portrait(
+                crop, pdir, mask_u8=cmask
+            )
+            if best_name is not None:
+                if best_score >= 0.72 and margin >= 0.10:
+                    return best_name, f"portrait_dinov2({best_score:.3f},m={margin:.3f})"
+                if best_score >= 0.55 and margin >= 0.03:
+                    return best_name, f"portrait_dinov2_tentative({best_score:.3f},m={margin:.3f})"
+        except (RuntimeError, ValueError, OSError, AttributeError, TypeError) as exc:
+            logger.warning("DINOv2 portrait matching failed; falling back to HSV+NCC: %s", exc)
+
+    # Path B: Circular-masked HSV 2D Hue-Sat cosine similarity + masked NCC (no DINOv2 required).
+    best_name, best_score, margin = _score_shop_portrait_hsv(crop, pdir)
+    if best_name is None:
+        return None, "unmatched"
+    if best_score >= 0.70 and margin >= 0.08:
+        return best_name, f"portrait_hsv({best_score:.3f},m={margin:.3f})"
+    if best_score >= 0.48 and margin >= 0.02:
+        return best_name, f"portrait_hsv_tentative({best_score:.3f},m={margin:.3f})"
+    return None, "unmatched"
+
+
+def _maybe_learn_hero_portrait(
+    frame: np.ndarray | None,
+    cal: CalibrationConfig,
+    hero: str,
+    dinov2_matcher: Any | None = None,
+    portraits_dir: Path | str = Path("data/hero_portraits"),
+    *,
+    poll_delay_s: float = 1.0,
+    score_threshold: float = 0.85,
+    max_learned_per_hero: int = 5,
+) -> Path | None:
+    """Auto-learn an unseen equipped alt-skin SHOP portrait after live exclusive-item confirmation.
+
+    Only saves when `poll_delay_s > 0` (live runs), the crop is non-blank, the hero is valid,
+    fewer than `max_learned_per_hero` learned crops exist for that hero, and the crop either
+    matches a different hero or scores below `score_threshold` against existing references.
+    """
+    if poll_delay_s <= 0.0:
+        return None
+    hero_clean = str(hero or "").strip().lower().replace(" ", "_").replace("-", "_").strip("_")
+    if (
+        not hero_clean
+        or hero_clean in ("random", "shared", "neutral", "unknown")
+        or "/" in hero_clean
+        or "\\" in hero_clean
+        or ".." in hero_clean
+    ):
+        return None
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return None
+
+    extracted = _extract_shop_portrait_crop(frame, cal)
+    if extracted is None:
+        return None
+    crop, cmask = extracted
+    if float(crop[cmask > 0].mean()) < 15.0:
+        return None
+
+    pdir = Path(portraits_dir)
+    hero_dir = pdir / hero_clean
+    existing_learned = sorted(hero_dir.glob("learned_*.png")) if hero_dir.is_dir() else []
+    if len(existing_learned) >= max(1, int(max_learned_per_hero)):
+        return None
+
+    matched_hero: str | None = None
+    best_score = 0.0
+    scored_by_dino = False
+    if dinov2_matcher is not None and hasattr(dinov2_matcher, "match_hero_portrait"):
+        try:
+            matched_hero, best_score, _margin = dinov2_matcher.match_hero_portrait(
+                crop, pdir, mask_u8=cmask
+            )
+            scored_by_dino = True
+        except (RuntimeError, ValueError, OSError, AttributeError, TypeError) as exc:
+            logger.warning("DINOv2 score check during portrait learning failed: %s", exc)
+    if not scored_by_dino and pdir.is_dir():
+        matched_hero, best_score, _margin = _score_shop_portrait_hsv(crop, pdir)
+
+    if matched_hero == hero_clean and best_score >= score_threshold:
+        return None
+
+    ok, buf = cv2.imencode(".png", crop)
+    if not ok:
+        return None
+    png_bytes = buf.tobytes()
+    digest = hashlib.sha1(png_bytes).hexdigest()[:8]
+    target = hero_dir / f"learned_{digest}.png"
+    if target.exists():
+        return None
+
+    hero_dir.mkdir(parents=True, exist_ok=True)
+    tmp_file = hero_dir / f".tmp_learned_{digest}_{os.getpid()}.png"
+    try:
+        tmp_file.write_bytes(png_bytes)
+        os.replace(tmp_file, target)
+    except OSError:
+        try:
+            if tmp_file.exists():
+                tmp_file.unlink()
+        except OSError:
+            pass
+        return None
+    return target
+
+
 def _detect_rolled_shop_hero(
     frame: np.ndarray | None,
     cal: CalibrationConfig,
     catalog: Catalog,
     dinov2_matcher: Any | None = None,
     unlocked_mask: list[list[bool]] | None = None,
+    obb_detector: Any | None = None,
+    portraits_dir: Path | str = Path("data/hero_portraits"),
 ) -> tuple[str | None, str]:
     """Identify which owned hero was rolled after entering SHOP via Random Hero.
 
-    Checks Round-1 DINOv2 board/storage items for a hero-exclusive item first (100% skin-independent),
-    then falls back to multi-scale matching against `data/hero_portraits/*.png`.
+    Priority 1: Skin-independent Round-1 DINOv2 unfiltered board/storage hero-exclusive item vote.
+    Priority 2: Circular-masked SHOP portrait matching via DINOv2 + HSV (or HSV + masked-NCC fallback).
     """
     if frame is None or frame.size == 0:
         return None, "empty_frame"
 
-    # 1. Skin-independent check: hero-exclusive starting item via DINOv2.
-    if dinov2_matcher is not None and unlocked_mask is not None:
+    # 1. Skin-independent check: hero-exclusive starting item via DINOv2 (unfiltered hero=None).
+    if dinov2_matcher is not None and unlocked_mask is not None and obb_detector is not None:
         try:
             vis_placed, vis_storage, _meta = dinov2_matcher.recognize_board_and_storage(
-                frame, cal, unlocked_mask, scan_storage=True
+                frame, cal, unlocked_mask, obb_detector
             )
             votes: dict[str, int] = {}
             for p in vis_placed:
                 idef = catalog.items.get(p.item_id)
-                if idef is not None and idef.hero:
-                    h_key = idef.hero.strip().lower()
+                if idef is not None and idef.hero and str(idef.rarity).strip().lower() != "relic":
+                    h_key = idef.hero.strip().lower().replace(" ", "_").replace("-", "_")
                     if h_key and h_key not in ("shared", "neutral"):
                         votes[h_key] = votes.get(h_key, 0) + 2
             for sid in vis_storage:
                 idef = catalog.items.get(sid)
-                if idef is not None and idef.hero:
-                    h_key = idef.hero.strip().lower()
+                if idef is not None and idef.hero and str(idef.rarity).strip().lower() != "relic":
+                    h_key = idef.hero.strip().lower().replace(" ", "_").replace("-", "_")
                     if h_key and h_key not in ("shared", "neutral"):
                         votes[h_key] = votes.get(h_key, 0) + 1
             if votes:
                 best_h, best_v = max(votes.items(), key=lambda kv: kv[1])
                 return best_h, f"dinov2_hero_item(votes={best_v})"
-        except (RuntimeError, ValueError, TypeError, OSError, AttributeError):
-            pass
+        except TypeError as exc:
+            logger.warning(
+                "DINOv2 hero detection signature mismatch (recognize_board_and_storage): %s", exc
+            )
+        except (RuntimeError, ValueError, OSError, AttributeError) as exc:
+            logger.warning("DINOv2 hero detection failed; falling back to portrait match: %s", exc)
 
-    # 2. Multi-scale portrait template match on top-left circular hero portrait.
-    pdir = Path("data/hero_portraits")
-    if pdir.is_dir():
-        fh, fw = int(frame.shape[0]), int(frame.shape[1])
-        play_x = max(0, int(cal.board_grid.x))
-        play_w = max(200, int(cal.board_grid.width))
-        x0 = max(0, play_x - int(play_w * 0.04))
-        x1 = min(fw, play_x + int(play_w * 0.34))
-        y0 = int(fh * 0.01)
-        y1 = int(fh * 0.17)
-        search = frame[y0:y1, x0:x1]
-        if search.size > 0:
-            best_score = -1.0
-            best_name: str | None = None
-            for p_file in sorted(pdir.glob("*.png")):
-                ref = cv2.imread(str(p_file))
-                if ref is None or ref.size == 0:
-                    continue
-                ref_sq = cv2.resize(ref, (64, 64))
-                for scale in (0.75, 0.90, 1.05, 1.20, 1.35):
-                    sz = max(24, int(play_w * 0.16 * scale))
-                    if sz >= search.shape[0] or sz >= search.shape[1]:
-                        continue
-                    tpl = cv2.resize(ref_sq, (sz, sz))
-                    sc = float(cv2.matchTemplate(search, tpl, cv2.TM_CCOEFF_NORMED).max())
-                    if sc > best_score:
-                        best_score = sc
-                        best_name = p_file.stem.lower()
-            if best_name is not None and best_score >= 0.32:
-                return best_name, f"portrait_match({best_score:.3f})"
-
-    return None, "unmatched"
+    # 2. Circular-masked SHOP portrait match (DINOv2 + HSV preferred, HSV + masked-NCC fallback).
+    return _match_shop_portrait(
+        frame,
+        cal,
+        dinov2_matcher=dinov2_matcher,
+        portraits_dir=portraits_dir,
+    )
 
 
-def _read_shop_trophies(frame: np.ndarray, recognizer: BoardRecognizer) -> int | None:
-    """Read the trophy counter next to the heart on SHOP screens (returns 0..15)."""
+def _read_shop_trophies(
+    frame: np.ndarray,
+    recognizer: BoardRecognizer,
+    cal: CalibrationConfig | None = None,
+) -> int | None:
+    """Read the trophy counter next to the heart on SHOP screens (returns 0..20 including bonus rounds)."""
     if recognizer.ocr_fn is None or frame is None or frame.size == 0:
         return None
-    fh, fw = frame.shape[:2]
-    crop = frame[int(fh * 0.054) : int(fh * 0.092), int(fw * 0.389) : int(fw * 0.477)]
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    active_cal = cal if cal is not None else getattr(recognizer, "cal", None)
+    if active_cal is not None and "trophies" in getattr(active_cal, "hud_rois", {}):
+        scaled = active_cal.scale_to(fh, fw)
+        roi = scaled.hud_rois["trophies"]
+        x0 = max(0, int(roi.x))
+        y0 = max(0, int(roi.y))
+        x1 = min(fw, x0 + int(roi.width))
+        y1 = min(fh, y0 + int(roi.height))
+        crop = frame[y0:y1, x0:x1]
+    else:
+        x0, y0 = _play_area_xy(fw, fh, 0.389, 0.054, active_cal)
+        x1, y1 = _play_area_xy(fw, fh, 0.477, 0.092, active_cal)
+        crop = frame[y0:y1, x0:x1]
     if crop.size == 0:
         return None
     txt = str(recognizer.ocr_fn(crop) or "").strip()
@@ -188,7 +459,7 @@ def _read_shop_trophies(frame: np.ndarray, recognizer: BoardRecognizer) -> int |
     if not m:
         return None
     val = int(m.group(0))
-    return val if 0 <= val <= 15 else None
+    return val if 0 <= val <= 20 else None
 
 
 _GMAIL_ROUND_COOLDOWN_UNTIL: float = 0.0
@@ -267,6 +538,39 @@ def _sleep_until_next_battle_check(battle_started_ts: float | None, poll_delay_s
     time.sleep(max(0.5, min(BATTLE_VICTORY_POLL_S, wait_s)))
 
 
+def _find_battle_speed_box(boxes: list[Any]) -> tuple[Any | None, str | None]:
+    """Return `(ocr_box, normalized_speed)` like `'3.0x'` or `'5.0x'` for a live battle speed toggle."""
+    for b in boxes:
+        txt = b.text.strip().lower().replace(" ", "")
+        m = re.fullmatch(r"([1-5])(?:\.0)?x", txt)
+        if m:
+            return b, f"{m.group(1)}.0x"
+    return None, None
+
+
+def _drag_battle_speed_slider(
+    ctrl: DeviceController,
+    spd_box: Any,
+    cur_spd: str,
+    frame_w: int,
+    frame_h: int,
+    cal: CalibrationConfig | None,
+) -> tuple[int, int, int, int]:
+    """Drag the top-bar battle speed slider handle to the right end of the 5.0x purple zone."""
+    if cal is not None:
+        scaled = cal.scale_to(frame_h, frame_w)
+        play_w = max(1, int(scaled.board_grid.width))
+    else:
+        play_w = min(frame_w, max(1, round(frame_h * 0.45)))
+    # On 1752x2800 (play_w=1288), the purple 5.0x bar ends at x=1059, ~26px left of the speed label.
+    x_end = max(1, int(spd_box.x) - max(10, round(play_w * 0.022)))
+    frac_back = {"1.0x": 0.28, "2.0x": 0.18, "3.0x": 0.08, "4.0x": 0.04}.get(cur_spd, 0.08)
+    x_start = max(1, x_end - round(play_w * frac_back))
+    y = int(spd_box.cy)
+    ctrl.drag(x_start, y, x_end, y, duration_ms=260)
+    return x_start, y, x_end, y
+
+
 def _handle_unknown_screen(
     frame: np.ndarray,
     recognizer: BoardRecognizer,
@@ -277,6 +581,8 @@ def _handle_unknown_screen(
     loading_elapsed_s: float = 0.0,
     optional_update_dismiss_attempts: int = 0,
     precomputed_boxes: list[Any] | None = None,
+    continue_bonus_rounds: bool = True,
+    target_battle_speed: str | None = None,
 ) -> tuple[str, bool, list[str]]:
     """Use OCR on UNKNOWN screens to handle Loading, Cloud Sync, Extra Hearts, Relic picks, and modals.
 
@@ -305,13 +611,14 @@ def _handle_unknown_screen(
     # 0. Safety exit if left on the Fight Statistics screen.
     if "fight statistics" in joined:
         h, w = frame.shape[:2]
-        scaled_cal = recognizer.cal.scale_to(h, w)
-        back_btn = scaled_cal.buttons.get("battle_log_back")
+        rec_cal = getattr(recognizer, "cal", None)
+        scaled_cal = rec_cal.scale_to(h, w) if rec_cal is not None else None
+        back_btn = scaled_cal.buttons.get("battle_log_back") if scaled_cal is not None else None
         if back_btn is not None:
             bx, by = back_btn.center()
             ctrl.click(bx, by)
         else:
-            ctrl.click(int(w * 0.083), int(h * 0.046))
+            ctrl.click(*_play_area_xy(w, h, 0.083, 0.046, scaled_cal))
         return "battle_log_back", False, texts
 
     # 0a. Safety exit if stranded on a Home/Daily-Revenue sub-screen (e.g. Chests, Quests,
@@ -338,12 +645,13 @@ def _handle_unknown_screen(
         for k in ("play", "ranked", "fight!", "next fight", "trophies", "defeat!", "victory!")
     ):
         h, w = frame.shape[:2]
+        rec_cal = getattr(recognizer, "cal", None)
         if idle_polls <= 2:
-            ctrl.click(int(w * 0.082), int(h * 0.960))
+            ctrl.click(*_play_area_xy(w, h, 0.082, 0.960, rec_cal))
         elif idle_polls == 3:
-            ctrl.click(int(w * 0.895), int(h * 0.145))
+            ctrl.click(*_play_area_xy(w, h, 0.895, 0.145, rec_cal))
         else:
-            ctrl.click(int(w * 0.500), int(h * 0.953))
+            ctrl.click(*_play_area_xy(w, h, 0.500, 0.953, rec_cal))
         return "subscreen_back", False, texts
 
     # 0b. Extra Heart ('Get 1 ❤️', Uses: 1/2 or 2/2) on post-battle Victory!/Defeat! screens.
@@ -352,14 +660,29 @@ def _handle_unknown_screen(
     can_use_heart = (
         heart_box is not None
         and heart_uses > 0
-        and any(k in joined for k in ("defeat", "victory", "finish", "next fight"))
+        and any(k in joined for k in ("defeat", "victory", "finish", "next fight", "fight on"))
         and (allow_extra_heart or "finish" in joined)
     )
     if can_use_heart and heart_box is not None:
         ctrl.click(heart_box.cx, heart_box.cy)
         return f"extra_heart:uses_{heart_uses}", False, texts
 
-    is_match_end = "next fight" not in joined and not can_use_heart and any(
+    # 0c. Bonus Rounds ('Victory!' + 'Bonus Rounds' + 'Finish' + 'Fight on!') at 15 trophies:
+    # always continue into bonus rounds when continue_bonus_rounds is enabled.
+    fight_on_box = next(
+        (b for b in boxes if "fight on" in b.text.strip().lower() and len(b.text.strip()) <= 18),
+        None,
+    )
+    is_bonus_rounds_offer = (
+        continue_bonus_rounds
+        and fight_on_box is not None
+        and ("bonus round" in joined or ("victory" in joined and "finish" in joined))
+    )
+    if is_bonus_rounds_offer and fight_on_box is not None:
+        ctrl.click(fight_on_box.cx, fight_on_box.cy)
+        return f"ocr_tap:{fight_on_box.text.strip()}", False, texts
+
+    is_match_end = "next fight" not in joined and not is_bonus_rounds_offer and not can_use_heart and any(
         kw in joined
         for kw in (
             "trophies",
@@ -535,7 +858,7 @@ def _handle_unknown_screen(
 
     # 3b. Active battle vs post-battle Board Review (non-zero timer e.g. "22.4s" + HP/stamina "/"
     # bars, NOT the "0.0s"/"0.0x" pre-battle VS splash, and no Victory/Defeat/Next fight overlay).
-    # Live battles display a speed button (1.0x / 2.0x / 3.0x); do not tap Back mid-fight.
+    # Live battles display a speed button (1.0x / 2.0x / 3.0x / 5.0x); do not tap Back mid-fight.
     timer_m = re.search(r"\b(\d+\.\d+)s\b", joined)
     if (
         timer_m is not None
@@ -546,11 +869,25 @@ def _handle_unknown_screen(
             kw in joined for kw in ("fight!", "gold", "next fight", "finish", "defeat", "victory")
         )
     ):
-        if any(spd in joined for spd in ("1.0x", "2.0x", "3.0x")):
+        spd_box, cur_spd = _find_battle_speed_box(boxes)
+        if cur_spd is not None or any(
+            spd in joined for spd in ("1.0x", "2.0x", "3.0x", "4.0x", "5.0x")
+        ):
+            if (
+                target_battle_speed
+                and spd_box is not None
+                and cur_spd is not None
+                and cur_spd != target_battle_speed
+            ):
+                h, w = frame.shape[:2]
+                rec_cal = getattr(recognizer, "cal", None)
+                _drag_battle_speed_slider(ctrl, spd_box, cur_spd, w, h, rec_cal)
+                return f"battle_speed_tap:{cur_spd}", False, texts
             return "battle_in_progress", False, texts
         if idle_polls >= 2:
             h, w = frame.shape[:2]
-            ctrl.click(int(w * 0.083), int(h * 0.047))
+            rec_cal = getattr(recognizer, "cal", None)
+            ctrl.click(*_play_area_xy(w, h, 0.083, 0.047, rec_cal))
             return "battle_review_back", False, texts
 
     if idle_polls >= 8 and not any(
@@ -558,10 +895,11 @@ def _handle_unknown_screen(
     ) and not ("victory" in joined and "victory chest" not in joined):
         if idle_polls < 11:
             h, w = frame.shape[:2]
+            rec_cal = getattr(recognizer, "cal", None)
             if idle_polls == 9:
-                ctrl.click(int(w * 0.088), int(h * 0.960))
+                ctrl.click(*_play_area_xy(w, h, 0.088, 0.960, rec_cal))
             else:
-                ctrl.click(int(w * 0.083), int(h * 0.047))
+                ctrl.click(*_play_area_xy(w, h, 0.083, 0.047, rec_cal))
             return "unmatched_back_tap", False, texts
         if hasattr(ctrl, "stop_app"):
             ctrl.stop_app("com.rapidfiregames.backpackbrawl")
@@ -719,14 +1057,17 @@ class BotRunner:
         if save_dir is None:
             return None, 0
         try:
+            # Post-loss Eye peek + 2.5s animation settle are disabled by default (~5-6s saved/loss);
+            # set BBB_END_BOARD_EYE=1 to opt back in for offline end-board diagnostics.
+            peek_board = os.environ.get("BBB_END_BOARD_EYE", "0").strip() == "1"
             frame, gestures, saved = capture_settled_end_board(
                 ctrl,
                 self._recognizer,
                 self._calibration,
                 save_dir=save_dir,
                 prefix=prefix,
-                settle_s=2.5,
-                peek_board=os.environ.get("BBB_END_BOARD_EYE", "1") != "0",
+                settle_s=(2.5 if peek_board else 0.0),
+                peek_board=peek_board,
             )
         except (OSError, cv2.error, RuntimeError) as exc:
             self._append_jsonl(log_path, {"event": "fight_end_snapshot_failed", "error": str(exc)})
@@ -845,6 +1186,9 @@ class BotRunner:
         daily_revenue: bool = True,
         rewards_cooldown_s: float = 600.0,
         battle_stats_mode: str = "losses",
+        continue_bonus_rounds: bool = True,
+        target_battle_speed: str | None = "5.0x",
+        allow_trial_hero: bool = False,
         thought_feed: ThoughtFeed | None = None,
         device_supervisor: DeviceHealthAdapter | None = None,
     ) -> RunReport:
@@ -939,6 +1283,8 @@ class BotRunner:
             hero_def=self._get_hero_def(hero),
             thought_feed=feed,
         )
+        if hasattr(shop_action, "set_random_hero_mode"):
+            shop_action.set_random_hero_mode(is_random_hero_mode, locked_by_exclusive=False)
 
         turns = 0
         matches = 0
@@ -951,6 +1297,7 @@ class BotRunner:
         idle_polls = 0
         gestures = 0
         match_end_seen = False
+        fresh_match_started = False
         round_start_ts = time.monotonic()
         relaunch_resets_this_round = 0
         round_durations: list[float] = []
@@ -977,6 +1324,9 @@ class BotRunner:
         healthy_screen_streak = 0
         last_shop_unlocked = 0
         hero_select_attempts = 0
+        hero_select_scrolls = 0
+        battle_speed_verified = target_battle_speed is None or poll_delay_s <= 0
+        battle_speed_tap_attempts = 0
         last_rule_sweep_ts = 0.0
         rule_sweep_attempts: dict[str, int] = {}
         last_recorded_ledger_match_idx = -1
@@ -1278,6 +1628,7 @@ class BotRunner:
                     ScreenState.MATCH_END,
                 ):
                     hero_select_attempts = 0
+                    hero_select_scrolls = 0
                 if screen.value != last_emitted_screen:
                     last_emitted_screen = screen.value
                     feed.emit(
@@ -1358,11 +1709,28 @@ class BotRunner:
                         detect_boxes = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
                         home_boxes = detect_boxes(frame) if detect_boxes is not None else []
                         home_txt = " ".join(b.text.lower() for b in home_boxes)
+                        compact_home_txt = " ".join(home_txt.split())[:160]
                         has_play_btn = any(
                             len(b.text.strip()) <= 12 and re.search(r"\bplay\b", b.text.lower())
                             for b in home_boxes
                         )
-                        if has_play_btn and "continue" not in home_txt:
+                        match_completed_on_home = match_end_seen or (
+                            has_play_btn and "continue" not in home_txt
+                        )
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "home_match_check",
+                                "match_idx": match_idx,
+                                "match_turns": match_turns,
+                                "match_end_seen": match_end_seen,
+                                "has_play_btn": has_play_btn,
+                                "has_continue": "continue" in home_txt,
+                                "completed": match_completed_on_home,
+                                "home_txt": compact_home_txt,
+                            },
+                        )
+                        if match_completed_on_home:
                             matches += 1
                             match_trophies = max(
                                 int(getattr(tracker, "trophies", 0) or 0),
@@ -1397,6 +1765,8 @@ class BotRunner:
                                     "wins": wins,
                                     "consecutive_wins": consecutive_wins,
                                     "max_win_streak": max_win_streak,
+                                    "match_end_seen": match_end_seen,
+                                    "home_txt": compact_home_txt,
                                 },
                             )
                             should_stop_here = (
@@ -1453,6 +1823,7 @@ class BotRunner:
                             match_turns = 0
                             match_outcome = "UNKNOWN"
                             match_end_seen = False
+                            fresh_match_started = False
                             consecutive_shop_turns = 0
                             saw_battle_this_round = False
                             assessed_battle_this_round = False
@@ -1467,6 +1838,10 @@ class BotRunner:
                             tracker = self._new_tracker(active_hero, live_start=True)
                             shop_action.set_hero(active_hero)
                             shop_action.set_tracker(tracker)
+                            if hasattr(shop_action, "set_random_hero_mode"):
+                                shop_action.set_random_hero_mode(
+                                    is_random_hero_mode, locked_by_exclusive=False
+                                )
                     # Sweep due/badged Home revenue surfaces (Chests, Endless Riches, Quests, Yule/Advent,
                     # Store Free Gift + Coin Daily Deals, Wild Garden, Relic Mining, Events, Pass, Guilds)
                     # at session start, between matches, or whenever a bounded trophy/ladder/timer rule triggers.
@@ -1678,10 +2053,31 @@ class BotRunner:
                                 },
                             )
                             if poll_delay_s > 0:
-                                ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                                ctrl.click(*_play_area_xy(fw, fh, 0.09, 0.955, cal))
                                 gestures += 1
                                 time.sleep(0.5)
                             break
+                        # Scroll down once per attempt when the target hero is not yet visible
+                        # and the "Not owned" divider has not appeared (e.g. newly owned Level 1 hero).
+                        if (
+                            ocr_tile is None
+                            and hero_btn is None
+                            and not_owned_box is None
+                            and poll_delay_s > 0
+                            and hero_select_scrolls < 3
+                        ):
+                            sx0, sy0 = _play_area_xy(fw, fh, 0.50, 0.72, cal)
+                            sx1, sy1 = _play_area_xy(fw, fh, 0.50, 0.42, cal)
+                            hero_select_scrolls += 1
+                            hero_select_attempts = max(0, hero_select_attempts - 1)
+                            feed.emit(
+                                "ACTION",
+                                f"HERO_SELECT -> scrolling down for '{hero.title()}' ({hero_select_scrolls}/3)",
+                            )
+                            ctrl.drag(sx0, sy0, sx1, sy1, duration_ms=450)
+                            gestures += 1
+                            time.sleep(0.75)
+                            continue
                         # Prefer OCR tile on attempt 1, then calibrated tile (falling back to OCR tile
                         # on retries for heroes without calibrated hero_<name> coordinates).
                         if ocr_tile is not None and (hero_select_attempts == 1 or hero_btn is None):
@@ -1780,7 +2176,7 @@ class BotRunner:
                             },
                         )
                         if poll_delay_s > 0:
-                            ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                            ctrl.click(*_play_area_xy(fw, fh, 0.09, 0.955, cal))
                             gestures += 1
                             time.sleep(0.5)
                         break
@@ -1810,6 +2206,7 @@ class BotRunner:
                         )
                         ctrl.click(*play_btn)
                         gestures += 1
+                        fresh_match_started = True
                     hero_select_attempts = 0
                     idle_polls = 0
                     round_start_ts = time.monotonic()
@@ -1837,6 +2234,8 @@ class BotRunner:
                         saw_battle_this_round = False
                         assessed_battle_this_round = False
                         extra_heart_taps_this_battle = 0
+                        battle_speed_verified = target_battle_speed is None or poll_delay_s <= 0
+                        battle_speed_tap_attempts = 0
                         if reassess_every_turns > 0 and turns >= reassess_every_turns:
                             stop_reason = (
                                 f"periodic_reassessment_turns({turns}/{reassess_every_turns})"
@@ -1888,7 +2287,7 @@ class BotRunner:
                             "ACTION",
                             "SHOP -> dimmed modal/tooltip open on entry — tapping safe margin to dismiss",
                         )
-                        ctrl.click(int(fw * 0.05), int(fh * 0.22))
+                        ctrl.click(*_play_area_xy(fw, fh, 0.05, 0.22, cal))
                         gestures += 1
                         time.sleep(0.35)
                         cleared_frame = ctrl.screencap()
@@ -1973,7 +2372,9 @@ class BotRunner:
                             if confirm_frame is not None:
                                 confirm_mask = self._recognizer.detect_unlocked_mask(confirm_frame)
                                 confirm_unlocked = sum(sum(r) for r in confirm_mask)
-                                confirm_trophies = _read_shop_trophies(confirm_frame, self._recognizer)
+                                confirm_trophies = _read_shop_trophies(
+                                    confirm_frame, self._recognizer, cal=self._calibration
+                                )
                                 trophies_ok = confirm_trophies is None or confirm_trophies <= 1
                                 if (
                                     8 <= confirm_unlocked <= 20
@@ -1999,7 +2400,7 @@ class BotRunner:
                                     )
                                     cur_shop_unlocked = confirm_unlocked
                         else:
-                            confirm_trophies = _read_shop_trophies(frame, self._recognizer)
+                            confirm_trophies = _read_shop_trophies(frame, self._recognizer, cal=cal)
                             confirmed_reset = confirm_trophies is None or confirm_trophies <= 1
                     if confirmed_reset:
                         matches += 1
@@ -2044,10 +2445,13 @@ class BotRunner:
                         match_turns = 0
                         match_outcome = "UNKNOWN"
                         match_end_seen = False
+                        fresh_match_started = False
                         consecutive_shop_turns = 1
                         saw_battle_this_round = False
                         assessed_battle_this_round = False
                         extra_heart_taps_this_battle = 0
+                        battle_speed_verified = target_battle_speed is None or poll_delay_s <= 0
+                        battle_speed_tap_attempts = 0
                         last_battle_summary = None
                         round_start_ts = time.monotonic()
                         sent_milestones.clear()
@@ -2058,6 +2462,10 @@ class BotRunner:
                         tracker = self._new_tracker(active_hero, live_start=True)
                         shop_action.set_hero(active_hero)
                         shop_action.set_tracker(tracker)
+                        if hasattr(shop_action, "set_random_hero_mode"):
+                            shop_action.set_random_hero_mode(
+                                is_random_hero_mode, locked_by_exclusive=False
+                            )
                     if is_random_hero_mode and not random_hero_resolved:
                         rolled, roll_src = _detect_rolled_shop_hero(
                             frame,
@@ -2065,19 +2473,32 @@ class BotRunner:
                             self._catalog,
                             dinov2_matcher=getattr(shop_action, "_dinov2_matcher", None),
                             unlocked_mask=state.grid.unlocked_mask,
+                            obb_detector=getattr(shop_action, "_obb_detector", None),
+                        )
+                        locked_by_exclusive = roll_src.startswith("dinov2_hero_item")
+                        confirmed_roll = locked_by_exclusive or (
+                            bool(rolled) and "tentative" not in roll_src
                         )
                         if rolled:
                             active_hero = rolled
                             tracker = self._new_tracker(active_hero, live_start=True)
                             shop_action.set_hero(active_hero)
                             shop_action.set_tracker(tracker)
-                            if hasattr(feed, "_hero"):
-                                feed._hero = active_hero
+                            if hasattr(shop_action, "set_random_hero_mode"):
+                                shop_action.set_random_hero_mode(
+                                    True, locked_by_exclusive=locked_by_exclusive
+                                )
+                            if hasattr(feed, "hero"):
+                                feed.hero = active_hero
                             feed.emit(
                                 "SESSION",
                                 f"Random Hero resolved -> {active_hero.title()} ({roll_src})",
-                                level="ok",
-                                meta={"rolled_hero": active_hero, "source": roll_src},
+                                level="ok" if confirmed_roll else "info",
+                                meta={
+                                    "rolled_hero": active_hero,
+                                    "source": roll_src,
+                                    "confirmed": confirmed_roll,
+                                },
                             )
                             self._append_jsonl(
                                 log_path,
@@ -2086,22 +2507,53 @@ class BotRunner:
                                     "match_idx": match_idx,
                                     "rolled_hero": active_hero,
                                     "source": roll_src,
+                                    "confirmed": confirmed_roll,
                                 },
                             )
+                            if (
+                                locked_by_exclusive
+                                and poll_delay_s > 0
+                                and not isinstance(ctrl, DryRunController)
+                            ):
+                                learned_path = _maybe_learn_hero_portrait(
+                                    frame,
+                                    cal,
+                                    active_hero,
+                                    dinov2_matcher=getattr(shop_action, "_dinov2_matcher", None),
+                                    poll_delay_s=poll_delay_s,
+                                )
+                                if learned_path is not None:
+                                    logger.info(
+                                        "Auto-learned alt-skin portrait for %s -> %s",
+                                        active_hero,
+                                        learned_path,
+                                    )
+                                    self._append_jsonl(
+                                        log_path,
+                                        {
+                                            "event": "hero_portrait_learned",
+                                            "match_idx": match_idx,
+                                            "hero": active_hero,
+                                            "path": str(learned_path),
+                                            "source": roll_src,
+                                        },
+                                    )
+                        elif hasattr(shop_action, "set_random_hero_mode"):
+                            shop_action.set_random_hero_mode(True, locked_by_exclusive=False)
                         random_hero_resolved = True
                     turns += 1
                     match_turns += 1
-                    shop_trophies = _read_shop_trophies(frame, self._recognizer)
+                    shop_trophies = _read_shop_trophies(frame, self._recognizer, cal=cal)
                     # When resuming a live match mid-run (e.g. after watchdog/restart), infer
                     # approximate round from trophies/unlocked cells so R12+ boards never run R1 rules.
-                    if match_turns == 1 and poll_delay_s > 0 and (
-                        cur_shop_unlocked >= 28 or (shop_trophies is not None and shop_trophies >= 3)
-                    ):
-                        inferred_r = max(
-                            (shop_trophies or 0) + 1,
-                            max(1, (cur_shop_unlocked - 8) // 3),
-                        )
-                        match_turns = max(match_turns, min(20, inferred_r))
+                    match_turns = _infer_shop_round_num(
+                        match_turns,
+                        cur_shop_unlocked=cur_shop_unlocked,
+                        shop_trophies=shop_trophies,
+                        poll_delay_s=poll_delay_s,
+                        fresh_match_started=fresh_match_started,
+                    )
+                    fresh_match_started = False
                     tracker.round_num = match_turns
                     state.round_num = match_turns
                     idle_polls = 0
@@ -2176,6 +2628,76 @@ class BotRunner:
                     eff_unlocked = max(cur_shop_unlocked, int(summary.get("unlocked_cells") or 0))
                     if eff_unlocked >= 8:
                         last_shop_unlocked = eff_unlocked
+                    # Propagate any in-place live hero self-correction observed during the shop turn.
+                    hero_corrections = (
+                        shop_action.consume_hero_corrections()
+                        if hasattr(shop_action, "consume_hero_corrections")
+                        else []
+                    )
+                    for corr in hero_corrections:
+                        from_h = str(corr.get("from_hero") or active_hero).strip().lower()
+                        to_h = str(corr.get("to_hero") or "").strip().lower()
+                        ev_items = list(corr.get("evidence") or [])
+                        ev_src = str(corr.get("source") or "hero_exclusive_item")
+                        if to_h:
+                            active_hero = to_h
+                            tracker.hero = active_hero
+                            if hasattr(feed, "hero"):
+                                feed.hero = active_hero
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "hero_self_corrected",
+                                    "match_idx": match_idx,
+                                    "round_num": match_turns,
+                                    "from_hero": from_h,
+                                    "to_hero": active_hero,
+                                    "rolled_hero": active_hero,
+                                    "evidence": ev_items,
+                                    "source": ev_src,
+                                },
+                            )
+                            if is_random_hero_mode:
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "random_hero_detected",
+                                        "match_idx": match_idx,
+                                        "rolled_hero": active_hero,
+                                        "source": f"hero_self_corrected({','.join(ev_items[:3])})",
+                                        "confirmed": True,
+                                    },
+                                )
+                            if poll_delay_s > 0 and not isinstance(ctrl, DryRunController):
+                                learned_path = _maybe_learn_hero_portrait(
+                                    frame,
+                                    cal,
+                                    active_hero,
+                                    dinov2_matcher=getattr(shop_action, "_dinov2_matcher", None),
+                                    poll_delay_s=poll_delay_s,
+                                )
+                                if learned_path is not None:
+                                    logger.info(
+                                        "Auto-learned alt-skin portrait for %s -> %s",
+                                        active_hero,
+                                        learned_path,
+                                    )
+                                    self._append_jsonl(
+                                        log_path,
+                                        {
+                                            "event": "hero_portrait_learned",
+                                            "match_idx": match_idx,
+                                            "hero": active_hero,
+                                            "path": str(learned_path),
+                                            "source": f"hero_self_corrected({ev_src})",
+                                        },
+                                    )
+                    cur_sa_hero = str(getattr(shop_action, "_hero", "") or "").strip().lower()
+                    if cur_sa_hero and cur_sa_hero != active_hero:
+                        active_hero = cur_sa_hero
+                        tracker.hero = active_hero
+                        if hasattr(feed, "hero"):
+                            feed.hero = active_hero
                     tracker.save_json(log_path.parent / f"{log_path.stem}_m{match_idx}_state.json")
                     gestures += int(summary.get("ops_count", 0))
                     self._append_jsonl(
@@ -2260,7 +2782,7 @@ class BotRunner:
                             joined_p = " ".join(b.text.lower() for b in boxes)
                             if "play offline" in joined_p:
                                 feed.emit("ACTION", "POPUP -> tapping Play Offline OK")
-                                ctrl.click(int(fw * 0.72), int(fh * 0.58))
+                                ctrl.click(*_play_area_xy(fw, fh, 0.72, 0.58, cal))
                                 gestures += 1
                                 idle_polls = 0
                                 self._append_jsonl(
@@ -2284,6 +2806,48 @@ class BotRunner:
                             pre_p_joined = " ".join(b.text.lower() for b in pre_p_boxes)
                             if "buy hero" in pre_p_joined:
                                 hero_low_p = hero.lower().strip()
+                                buy_box_p = next(
+                                    (b for b in pre_p_boxes if "buy hero" in b.text.strip().lower()),
+                                    None,
+                                )
+                                trial_play_p = (
+                                    next(
+                                        (
+                                            b
+                                            for b in pre_p_boxes
+                                            if b.text.strip().lower() == "play"
+                                            and buy_box_p is not None
+                                            and b.cx > buy_box_p.cx
+                                            and abs(b.cy - buy_box_p.cy) <= int(fh * 0.08)
+                                            and int(fh * 0.45) <= b.cy <= int(fh * 0.78)
+                                        ),
+                                        None,
+                                    )
+                                    if allow_trial_hero
+                                    else None
+                                )
+                                if allow_trial_hero and trial_play_p is not None:
+                                    tx, ty = int(trial_play_p.cx), int(trial_play_p.cy)
+                                    feed.emit(
+                                        "ACTION",
+                                        f"POPUP -> confirming free-rotation trial 'Play' for '{hero.title()}' @({tx},{ty}) (right of Buy hero)",
+                                    )
+                                    ctrl.click(tx, ty)
+                                    gestures += 1
+                                    idle_polls = 0
+                                    fresh_match_started = True
+                                    round_start_ts = time.monotonic()
+                                    self._append_jsonl(
+                                        log_path,
+                                        {
+                                            "event": "trial_hero_play_confirm",
+                                            "hero": hero,
+                                            "x": tx,
+                                            "y": ty,
+                                        },
+                                    )
+                                    time.sleep(1.5)
+                                    continue
                                 stop_reason = f"hero_unowned_trial:{hero_low_p}"
                                 feed.emit(
                                     "ALERT",
@@ -2298,10 +2862,10 @@ class BotRunner:
                                         "reason": stop_reason,
                                     },
                                 )
-                                ctrl.click(int(fw * 0.08), int(fh * 0.08))
+                                ctrl.click(*_play_area_xy(fw, fh, 0.08, 0.08, cal))
                                 gestures += 1
                                 time.sleep(0.4)
-                                ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                                ctrl.click(*_play_area_xy(fw, fh, 0.09, 0.955, cal))
                                 gestures += 1
                                 time.sleep(0.5)
                                 break
@@ -2369,7 +2933,7 @@ class BotRunner:
                                 "don't show" in p_joined or "gold unspent" in p_joined
                             ):
                                 # Permanently suppress "Gold unspent" / confirmation popups (tap once only).
-                                ctrl.click(int(fw * 0.854), int(fh * 0.538))
+                                ctrl.click(*_play_area_xy(fw, fh, 0.854, 0.538, cal))
                                 gestures += 1
                                 time.sleep(0.22)
                             not_now_box = next(
@@ -2422,10 +2986,10 @@ class BotRunner:
                                 )
                                 if poll_delay_s > 0:
                                     # Dismiss modal backdrop, then return Home via bottom-left Back.
-                                    ctrl.click(int(fw * 0.08), int(fh * 0.08))
+                                    ctrl.click(*_play_area_xy(fw, fh, 0.08, 0.08, cal))
                                     gestures += 1
                                     time.sleep(0.4)
-                                    ctrl.click(int(fw * 0.09), int(fh * 0.955))
+                                    ctrl.click(*_play_area_xy(fw, fh, 0.09, 0.955, cal))
                                     gestures += 1
                                     time.sleep(0.5)
                                 break
@@ -2439,7 +3003,9 @@ class BotRunner:
                             elif fight_box is not None:
                                 btn = (int(fight_box.cx), int(fight_box.cy))
                             elif "gold unspent" in p_joined:
-                                btn = (int(fw * 0.67), int(fh * 0.465))
+                                btn = _button_center(cal, "popup_fight") or _play_area_xy(
+                                    fw, fh, 0.67, 0.465, cal
+                                )
                     if btn is not None:
                         feed.emit("ACTION", f"POPUP -> tapping confirm/Fight! @({btn[0]},{btn[1]})")
                         ctrl.click(*btn)
@@ -2462,6 +3028,39 @@ class BotRunner:
                     extra_heart_taps_this_battle = 0
                     consecutive_shop_turns = 0
                     if (
+                        not battle_speed_verified
+                        and target_battle_speed
+                        and poll_delay_s > 0
+                        and not isinstance(ctrl, DryRunController)
+                        and battle_speed_tap_attempts < 4
+                    ):
+                        detect_spd = getattr(self._recognizer.ocr_fn, "detect_boxes", None)
+                        if detect_spd is not None:
+                            spd_boxes = detect_spd(frame)
+                            spd_box, cur_spd = _find_battle_speed_box(spd_boxes)
+                            if cur_spd == target_battle_speed:
+                                battle_speed_verified = True
+                                feed.emit("BATTLE", f"Battle speed confirmed at {cur_spd}")
+                            elif spd_box is not None and cur_spd is not None:
+                                sx0, sy0, sx1, sy1 = _drag_battle_speed_slider(
+                                    ctrl, spd_box, cur_spd, fw, fh, cal
+                                )
+                                gestures += 1
+                                battle_speed_tap_attempts += 1
+                                feed.emit(
+                                    "ACTION",
+                                    f"BATTLE -> sliding speed {cur_spd} -> {target_battle_speed} ({sx0},{sy0})->({sx1},{sy1})",
+                                )
+                                self._append_jsonl(
+                                    log_path,
+                                    {
+                                        "event": "battle_speed_tap",
+                                        "from_speed": cur_spd,
+                                        "target_speed": target_battle_speed,
+                                        "attempt": battle_speed_tap_attempts,
+                                    },
+                                )
+                    if (
                         poll_delay_s > 0
                         and last_battle_frame is not None
                         and getattr(last_battle_frame, "shape", None) == getattr(frame, "shape", None)
@@ -2482,14 +3081,17 @@ class BotRunner:
                                     k in b_joined
                                     for k in ("victory", "defeat", "bonus rounds", "your rewards")
                                 ):
+                                    btn_order = (
+                                        ("fight on", "next fight", "finish", "claim", "tap to continue")
+                                        if continue_bonus_rounds
+                                        else ("next fight", "finish", "claim", "tap to continue")
+                                    )
                                     pb_btn = next(
                                         (
                                             b
+                                            for lbl in btn_order
                                             for b in b_boxes
-                                            if any(
-                                                lbl in b.text.strip().lower()
-                                                for lbl in ("next fight", "finish", "claim", "tap to continue")
-                                            )
+                                            if lbl in b.text.strip().lower()
                                         ),
                                         None,
                                     )
@@ -2569,14 +3171,15 @@ class BotRunner:
                                 f"POST_BATTLE ({pb_out}) -> opening Fight Statistics"
                                 + (" & Items log" if capture_full_diag else " (fast Stats)"),
                             )
+                            capture_opp = os.environ.get("BBB_CAPTURE_OPPONENT", "0").strip() == "1"
                             assessment, log_g = capture_and_assess_battle_log(
                                 ctrl,
                                 self._recognizer,
                                 frame,
                                 self._calibration,
                                 outcome=pb_out,
-                                capture_opponent=True,
-                                save_opponent=capture_full_diag,
+                                capture_opponent=capture_opp,
+                                save_opponent=(capture_opp and capture_full_diag),
                                 capture_items=capture_full_diag,
                                 capture_opponent_items=False,
                                 settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
@@ -2703,14 +3306,15 @@ class BotRunner:
                                 if end_frame is not None:
                                     frame = end_frame
                             feed.emit("INSPECT", f"MATCH_END ({me_out}) -> opening Fight Statistics & Items log")
+                            capture_opp_me = os.environ.get("BBB_CAPTURE_OPPONENT", "0").strip() == "1"
                             assessment, log_g = capture_and_assess_battle_log(
                                 ctrl,
                                 self._recognizer,
                                 frame,
                                 self._calibration,
                                 outcome=me_out,
-                                capture_opponent=True,
-                                save_opponent=True,
+                                capture_opponent=capture_opp_me,
+                                save_opponent=capture_opp_me,
                                 capture_items=True,
                                 capture_opponent_items=False,
                                 settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
@@ -2779,6 +3383,40 @@ class BotRunner:
                         if poll_delay_s > 0:
                             time.sleep(1.0)
                         continue
+                    me_fight_on = next(
+                        (b for b in me_boxes if "fight on" in b.text.strip().lower() and len(b.text.strip()) <= 18),
+                        None,
+                    )
+                    if (
+                        continue_bonus_rounds
+                        and me_fight_on is not None
+                        and ("bonus round" in me_joined or "victory" in me_joined)
+                    ):
+                        ctrl.click(me_fight_on.cx, me_fight_on.cy)
+                        gestures += 1
+                        saw_battle_this_round = True
+                        battle_started_ts = None
+                        idle_polls = 0
+                        tracker.trophies = max(int(getattr(tracker, "trophies", 0) or 0), 15)
+                        match_outcome = "WIN"
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "bonus_rounds_continue",
+                                "screen": "MATCH_END",
+                                "match_idx": match_idx,
+                                "round_num": match_turns,
+                                "button": me_fight_on.text.strip(),
+                            },
+                        )
+                        feed.emit(
+                            "ACTION",
+                            f"MATCH_END (15T Bonus Rounds) -> tapping '{me_fight_on.text.strip()}' @({me_fight_on.cx},{me_fight_on.cy})",
+                            level="ok",
+                        )
+                        if poll_delay_s > 0:
+                            time.sleep(poll_delay_s)
+                        continue
                     matches += 1
                     match_end_seen = True
                     me_trophies = max(
@@ -2807,12 +3445,18 @@ class BotRunner:
                     if matches < max_matches:
                         match_idx += 1
                         match_turns = 0
+                        match_end_seen = False
+                        fresh_match_started = False
                         random_hero_resolved = not is_random_hero_mode
                         if is_random_hero_mode:
                             active_hero = "ronan"
                         tracker = self._new_tracker(active_hero, live_start=True)
                         shop_action.set_hero(active_hero)
                         shop_action.set_tracker(tracker)
+                        if hasattr(shop_action, "set_random_hero_mode"):
+                            shop_action.set_random_hero_mode(
+                                is_random_hero_mode, locked_by_exclusive=False
+                            )
                     if poll_delay_s > 0:
                         time.sleep(poll_delay_s)
 
@@ -2858,14 +3502,15 @@ class BotRunner:
                                     if end_frame is not None:
                                         frame = end_frame
                                         pre_boxes_for_unk = None
+                                capture_opp_unk = os.environ.get("BBB_CAPTURE_OPPONENT", "0").strip() == "1"
                                 assessment, log_g = capture_and_assess_battle_log(
                                     ctrl,
                                     self._recognizer,
                                     frame,
                                     self._calibration,
                                     outcome=pb_out,
-                                    capture_opponent=True,
-                                    save_opponent=capture_full_unk,
+                                    capture_opponent=capture_opp_unk,
+                                    save_opponent=(capture_opp_unk and capture_full_unk),
                                     capture_items=capture_full_unk,
                                     capture_opponent_items=False,
                                     settle_delay_s=(0.55 if poll_delay_s > 0 else 0.0),
@@ -2917,6 +3562,17 @@ class BotRunner:
                         loading_elapsed_s=loading_elapsed,
                         optional_update_dismiss_attempts=optional_update_dismiss_attempts,
                         precomputed_boxes=pre_boxes_for_unk,
+                        continue_bonus_rounds=continue_bonus_rounds,
+                        target_battle_speed=(
+                            target_battle_speed
+                            if (
+                                not battle_speed_verified
+                                and poll_delay_s > 0
+                                and not isinstance(ctrl, DryRunController)
+                                and battle_speed_tap_attempts < 4
+                            )
+                            else None
+                        ),
                     )
                     if act == "cloud_sync_blocked_needs_human":
                         # KI-01: Stop instead of idling, so later fallback taps (neutral-bottom,
@@ -2952,11 +3608,16 @@ class BotRunner:
                             # escape via bottom-left Back -> top-left Back -> Battle tab instead of looping to loop_limit.
                             uh, uw = frame.shape[:2]
                             if same_unknown_act_streak == 3:
-                                ctrl.click(int(uw * 0.082), int(uh * 0.960))
+                                ctrl.click(*_play_area_xy(uw, uh, 0.082, 0.960, cal))
                             elif same_unknown_act_streak == 4:
-                                ctrl.click(int(uw * 0.083), int(uh * 0.047))
+                                ctrl.click(
+                                    *(
+                                        _button_center(cal, "battle_log_back")
+                                        or _play_area_xy(uw, uh, 0.083, 0.047, cal)
+                                    )
+                                )
                             else:
-                                ctrl.click(int(uw * 0.500), int(uh * 0.953))
+                                ctrl.click(*_play_area_xy(uw, uh, 0.500, 0.953, cal))
                             act = f"stuck_ocr_back:{same_unknown_act_streak}"
                             is_end = False
                             gestures += 1
@@ -2982,9 +3643,24 @@ class BotRunner:
                             f"UNKNOWN screen -> {act}" + (f" (saw: {ocr_preview})" if ocr_preview else ""),
                             meta={"action": act, "idle_polls": idle_polls + 1},
                         )
-                    if act.lower().startswith("ocr_tap:next fight"):
+                    if act.lower().startswith(("ocr_tap:next fight", "ocr_tap:fight on")):
                         saw_battle_this_round = True
                         battle_started_ts = None
+                        if act.lower().startswith("ocr_tap:fight on"):
+                            tracker.trophies = max(int(getattr(tracker, "trophies", 0) or 0), 15)
+                            match_outcome = "WIN"
+                            if 15 not in sent_milestones:
+                                sent_milestones.add(15)
+                            self._append_jsonl(
+                                log_path,
+                                {
+                                    "event": "bonus_rounds_continue",
+                                    "screen": "UNKNOWN",
+                                    "match_idx": match_idx,
+                                    "round_num": match_turns,
+                                    "action": act,
+                                },
+                            )
                     if act.startswith("extra_heart:"):
                         gestures += 1
                         idle_polls = 0
@@ -3012,7 +3688,32 @@ class BotRunner:
                         if poll_delay_s > 0:
                             time.sleep(1.0)
                         continue
+                    if act.startswith("battle_speed_tap:"):
+                        gestures += 1
+                        battle_speed_tap_attempts += 1
+                        if battle_started_ts is None:
+                            battle_started_ts = time.monotonic()
+                        saw_battle_this_round = True
+                        idle_polls = 0
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "battle_speed_tap",
+                                "screen": "UNKNOWN",
+                                "action": act,
+                                "target_speed": target_battle_speed,
+                                "attempt": battle_speed_tap_attempts,
+                            },
+                        )
+                        if poll_delay_s > 0:
+                            time.sleep(1.0)
+                        continue
                     if act == "battle_in_progress":
+                        if target_battle_speed and any(
+                            target_battle_speed in str(t).lower().replace(" ", "")
+                            for t in (ocr_texts or [])
+                        ):
+                            battle_speed_verified = True
                         if battle_started_ts is None:
                             battle_started_ts = time.monotonic()
                         saw_battle_this_round = True
@@ -3074,7 +3775,7 @@ class BotRunner:
                             or ("victory" in joined_ocr and "victory bonus" not in joined_ocr)
                             or "survival" in joined_ocr
                         )
-                        if "defeat" in joined_ocr:
+                        if "defeat" in joined_ocr and int(getattr(tracker, "trophies", 0) or 0) < 15 and match_outcome != "WIN":
                             match_outcome = "LOSS"
                         elif has_real_victory and match_turns >= 15 and match_outcome != "LOSS":
                             match_outcome = "WIN"
@@ -3177,20 +3878,73 @@ class BotRunner:
                 meta={"max_trophies": reassess.max_trophies, "fixes": reassess.recommended_fixes},
             )
             print(reassess.format_summary(), flush=True)
-        if poll_delay_s > 0 and matches > 0:
+        if poll_delay_s > 0 and matches > 0 and not isinstance(ctrl, DryRunController):
             try:
-                from backpack_brawl_bot.sim.telemetry import calibrate_from_live_runs
-
-                calibrate_from_live_runs(
-                    runs_dir=self._runs_dir,
-                    hero=hero,
-                    include_active=True,
-                    min_bot_version="0.9.19",
+                from backpack_brawl_bot.sim.telemetry import (
+                    SEASON_8_MIN_RUN_DATE,
+                    calibrate_all_heroes_from_live_runs,
                 )
+
+                _repo_runs = (Path(__file__).resolve().parents[3] / "runs").resolve()
+                _cal_out = (
+                    None
+                    if self._runs_dir.resolve() == _repo_runs
+                    else (self._runs_dir / "live_calibration_feedback.json")
+                )
+                if _cal_out is None:
+                    calibrate_all_heroes_from_live_runs(
+                        runs_dir=self._runs_dir,
+                        include_active=True,
+                        min_bot_version="0.9.19",
+                        min_run_date=SEASON_8_MIN_RUN_DATE,
+                    )
+                else:
+                    calibrate_all_heroes_from_live_runs(
+                        runs_dir=self._runs_dir,
+                        output_path=_cal_out,
+                        include_active=True,
+                        min_bot_version="0.9.19",
+                        min_run_date=SEASON_8_MIN_RUN_DATE,
+                    )
             except Exception as exc:  # noqa: BLE001
                 self._append_jsonl(
                     log_path,
                     {"event": "calibration_refresh_error", "error": str(exc)},
+                )
+        if poll_delay_s > 0 and not isinstance(ctrl, DryRunController):
+            try:
+                from backpack_brawl_bot.models.collection_registry import get_collection_registry
+
+                reg = get_collection_registry()
+                if reg.has_pending_recalculation:
+                    sync_rep = reg.recalculate_if_needed()
+                    if sync_rep is not None:
+                        self._append_jsonl(
+                            log_path,
+                            {
+                                "event": "collection_unlock_sync",
+                                "registered_unlocks": list(sync_rep.registered_unlocks),
+                                "unlocked_relics_count": sync_rep.unlocked_relics_count,
+                                "unlocked_items_count": sync_rep.unlocked_items_count,
+                                "graph_nodes": sync_rep.graph_nodes,
+                                "graph_edges": sync_rep.graph_edges,
+                                "top_pair_changes": {
+                                    k: list(v) for k, v in sync_rep.top_pair_changes.items()
+                                },
+                                "elapsed_ms": sync_rep.elapsed_ms,
+                            },
+                        )
+                        feed.emit(
+                            "DB",
+                            f"Synced {len(sync_rep.registered_unlocks)} new unlock(s) & recalculated synergies "
+                            f"({sync_rep.unlocked_relics_count} relics, {sync_rep.unlocked_items_count} items, "
+                            f"{sync_rep.graph_edges} edges in {sync_rep.elapsed_ms:.0f}ms)",
+                            meta={"unlocks": list(sync_rep.registered_unlocks)},
+                        )
+            except Exception as exc:  # noqa: BLE001
+                self._append_jsonl(
+                    log_path,
+                    {"event": "collection_unlock_sync_error", "error": str(exc)},
                 )
         if audit_every_matches > 0 and matches > 0:
             # Periodic architecture & data-integrity audit every `audit_every_matches` completed runs.

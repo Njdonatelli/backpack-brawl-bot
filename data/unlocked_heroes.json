@@ -2,8 +2,8 @@
   {
     "name": "Enoch",
     "owned": true,
-    "rating": 251,
-    "level": 9,
+    "rating": 23,
+    "level": 13,
     "xp": "1420/1900",
     "title": "The Harvestman",
     "bio": "Enoch reaps the crops of life, collecting your treats and souls alike. The boundary between worlds grows thin, and he is happy to let you in.",
@@ -47,12 +47,15 @@
       "20%",
       "5",
       "+80%"
-    ]
+    ],
+    "rank_tier": "heroic",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Skara",
     "owned": true,
-    "rating": 412,
+    "rating": 355,
     "level": 18,
     "xp": "332/4500",
     "title": "Kobold Pit Fighter",
@@ -98,13 +101,16 @@
       "15%",
       "5",
       "+80%"
-    ]
+    ],
+    "rank_tier": "diamond",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Dorf",
     "owned": true,
-    "rating": 328,
-    "level": 14,
+    "rating": 259,
+    "level": 15,
     "xp": "1928/2850",
     "title": "Ores, Gems, and Minerals",
     "bio": "Dorf digs deep and dreams of gold. Every victory is treasure for the pile. Every defeat goes straight into his book of",
@@ -150,13 +156,16 @@
       "5",
       "+20%",
       "7"
-    ]
+    ],
+    "rank_tier": "sapphire",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Mycella",
     "owned": true,
-    "rating": 287,
-    "level": 13,
+    "rating": 328,
+    "level": 14,
     "xp": "1004/2500",
     "title": "Voice of the Undergrowth",
     "bio": "Mycella wants nothing more than to see her garden flourish. She takes what falls, plants what she takes. Somewhere below, something older is pleased.",
@@ -202,13 +211,16 @@
       "5",
       "F",
       "+20%"
-    ]
+    ],
+    "rank_tier": "sapphire",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Buzz",
     "owned": true,
-    "rating": 328,
-    "level": 10,
+    "rating": 70,
+    "level": 12,
     "xp": "1598/1650",
     "title": "Apiarist Extraordinaire",
     "bio": "Buzz never fights alone. His little helpers handle the stinging while he tends the flowers, and a thousand tiny stings add up",
@@ -254,13 +266,16 @@
       "15%",
       "5",
       "+20%"
-    ]
+    ],
+    "rank_tier": "ruby",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Nymphedora",
     "owned": true,
-    "rating": 134,
-    "level": 6,
+    "rating": 320,
+    "level": 9,
     "xp": "516/800",
     "title": "Critically Swift hits",
     "bio": "Nym strikes swift and silent, like moonlight through leaves. The forest whispers your name. If you hear it, you are already",
@@ -306,13 +321,16 @@
       "10%",
       "5",
       "+10%"
-    ]
+    ],
+    "rank_tier": "emerald",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Chana",
     "owned": true,
-    "rating": 225,
-    "level": 3,
+    "rating": 100,
+    "level": 8,
     "xp": "331/350",
     "title": "Fire and Frost",
     "bio": "Fire or ice? Chana never saw a reason to choose. She burns and freezes in the same breath, and both will leave a mark.",
@@ -354,13 +372,16 @@
       "Lives",
       "10%",
       "4"
-    ]
+    ],
+    "rank_tier": "gold",
+    "emerald_or_higher": false,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Pepper",
     "owned": true,
-    "rating": 138,
-    "level": 3,
+    "rating": 219,
+    "level": 9,
     "xp": "264/350",
     "title": "The Purrisian Chef",
     "bio": "In Pepper's kitchen, everything is an ingredient. Anything. Anyone. Fight well and you might earn a cookie. Fight poorly and you're cooked.",
@@ -403,13 +424,16 @@
       "Lives",
       "10%",
       "4"
-    ]
+    ],
+    "rank_tier": "gold",
+    "emerald_or_higher": false,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Ronan",
     "owned": true,
-    "rating": 82,
-    "level": 3,
+    "rating": 211,
+    "level": 16,
     "xp": "209/350",
     "title": "Sword, Board, and Thorns",
     "bio": "Ronan believes the best offense is a good defense. Well, actually just defense. His wall has never cracked, and his hair has never moved.",
@@ -452,13 +476,16 @@
       "Lives",
       "10%",
       "4"
-    ]
+    ],
+    "rank_tier": "ruby",
+    "emerald_or_higher": true,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   },
   {
     "name": "Zahir",
     "owned": true,
-    "rating": 0,
-    "level": 1,
+    "rating": 234,
+    "level": 7,
     "xp": "0/100",
     "title": "Desert Djinn",
     "bio": "Zahir is a silver-tongued desert djinn who's been making deals since the first dune! Turn the day, work your charms, and twist every bargain in your favour.",
@@ -499,6 +526,9 @@
       "Lives",
       "10%",
       "4"
-    ]
+    ],
+    "rank_tier": "silver",
+    "emerald_or_higher": false,
+    "audited_at": "2026-12-22T23:11:00+00:00"
   }
 ]

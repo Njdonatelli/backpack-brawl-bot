@@ -4,8 +4,9 @@ Scores an entire board (or a marginal buy/sell/swap move) across the five signal
 drive CP-SAT placement and combat win-rate:
   1. Effective base power (matching ``placement._effective_base_power``)
   2. Bidirectional star potential (unifying catalog ``ItemDef.stars`` & wiki star tags)
-  3. Hero Bag distinct-item capacity & hero-specific perks (Enoch Bag of Lost Souls,
-     Ronan Cactus/Shield perimeter rules, generic hero-native affinity)
+  3. Hero Bag distinct-item capacity & hero-specific perks (unified across all 19 heroes
+     via `load_official_bag_specs()`, including Enoch's `pumpkin_patch`, Ronan Cactus/Shield
+     perimeter rules, and all 34 shop/unique bags)
   4. Mechanic & archetype synergy (producer/consumer links, hero core mechanics,
      active build-arc amplification, and on-board craft-pair value)
   5. Dynamic stamina-curve overdraft penalty (matching ``evaluate_stamina_curve``)
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from backpack_brawl_bot.models.ability_parser import BagSpec, load_official_bag_specs
 from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.guide_rules import is_season_2_present
 from backpack_brawl_bot.models.schemas import ItemDef
@@ -131,14 +133,36 @@ class MarginalMoveEval:
 
 
 def _effective_base_power(item_def: ItemDef | None, hero_lower: str) -> float:
-    """Mirror ``placement._effective_base_power`` with a gentle off-hero discount."""
+    """Mirror ``placement._effective_base_power`` with a gentle off-hero discount (never on Relics)."""
     if item_def is None:
         return 1.0
     bp = max(item_def.base_power, 0.5) if item_def.stamina_cost <= 0.0 else item_def.base_power
+    item_rarity = (item_def.rarity or "").strip().lower()
     item_hero = (item_def.hero or "shared").strip().lower()
-    if item_hero not in ("", "shared", "neutral", hero_lower):
+    if item_rarity != "relic" and item_hero not in ("", "shared", "neutral", hero_lower):
         bp *= 0.65
     return bp
+
+
+_HERO_STARTING_BAGS_BY_HERO: dict[str, tuple[BagSpec, ...]] | None = None
+
+
+def _get_hero_starting_bags(hero_lower: str) -> tuple[BagSpec, ...]:
+    """Return all official Starting Hero Bags for `hero_lower` across all 19 heroes."""
+    global _HERO_STARTING_BAGS_BY_HERO
+    if _HERO_STARTING_BAGS_BY_HERO is None:
+        by_hero: dict[str, list[BagSpec]] = defaultdict(list)
+        for spec in load_official_bag_specs().values():
+            if spec.is_starting_hero_bag and spec.hero and spec.hero != "shared":
+                by_hero[spec.hero.strip().lower().replace("_", " ")].append(spec)
+                by_hero[spec.hero.strip().lower()].append(spec)
+        _HERO_STARTING_BAGS_BY_HERO = {
+            k: tuple(dict.fromkeys(v)) for k, v in by_hero.items()
+        }
+    key = hero_lower.strip().lower()
+    return _HERO_STARTING_BAGS_BY_HERO.get(key) or _HERO_STARTING_BAGS_BY_HERO.get(
+        key.replace("_", " "), ()
+    )
 
 
 def _item_cell_count(item_def: ItemDef | None) -> int:
@@ -165,27 +189,46 @@ def _hero_bag_slot_value(
     types_lower: frozenset[str],
     cooldown: float,
 ) -> float:
-    """Compute one item's Hero Bag value if positioned to touch the 2x3 Hero Bag.
+    """Compute one item's Starting Hero Bag value if positioned to touch the Hero Bag(s).
 
-    Mirrors ``placement.py`` L83-121:
+    Unifies all 19 heroes' Starting Hero Bags from ``load_official_bag_specs()`` alongside
+    calibrated hero-specific perimeter priorities:
       - Base Hero Bag touch incentive: +1.5 per distinct touching item.
       - Multi-cell perimeter straddle bonus: +1.5 when room exists around the 2x3 bag.
-      - Ronan: Cactus/Cactrio (+6.0), Shields (+3.0).
-      - Enoch: Bag of Lost Souls (+3 Max Health per activation) strongly rewards fast
-        cooldowns (<= 3.5s) on hero/weapon/pet/mechanic-aligned items.
-      - Other heroes: +1.5 for hero-native items.
+      - Ronan (`warrior_backpack`): Cactus/Cactrio (+6.0), Shields (+3.0).
+      - Enoch (`pumpkin_patch`): Pumpkins (+3.5) and Melee/Ranged/Pet activations inside.
+      - All 19 heroes (including Sage's 2 satchels & Hob Gang's 3 packs): data-driven
+        ``BagSpec`` tag & cooldown matching from ``official_encyclopedia.json``.
     """
     if item_def is not None and item_def.is_bag:
+        return 0.0
+
+    id_low = item_id.lower()
+    tags_low = {t.lower() for t in item_def.tags} if item_def is not None else set()
+    if item_def is not None and item_def.subtypes:
+        tags_low.update(t.lower() for t in item_def.subtypes)
+    tags_low |= set(types_lower)
+    match_tokens = tags_low | {id_low}
+    item_hero = (item_def.hero or "shared").strip().lower() if item_def is not None else "shared"
+
+    # Gate base Hero Bag touch/straddle bonus on eligibility for targeted Hero Bags
+    # (e.g., Enoch's `pumpkin_patch` only buffs melee/ranged/pet/pumpkin, not `rock`).
+    hero_bags = _get_hero_starting_bags(hero_lower)
+    eligible_for_starting_bag = True
+    if hero_bags and not any(b.applies_to_all_items for b in hero_bags):
+        all_elig = {t for b in hero_bags for t in (*b.eligible_tags, *b.shop_condition_tags)}
+        eligible_for_starting_bag = (
+            item_hero == hero_lower
+            or bool(all_elig & match_tokens)
+            or (hero_lower == "dorf" and bool(tags_low & {"gem", "mineral", "ore", "rock", "tool"}))
+        )
+
+    if not eligible_for_starting_bag:
         return 0.0
 
     val = 1.5
     if cells_count >= 2 and effective_unlocked >= 12:
         val += 1.5
-
-    id_low = item_id.lower()
-    tags_low = {t.lower() for t in item_def.tags} if item_def is not None else set()
-    tags_low |= set(types_lower)
-    item_hero = (item_def.hero or "shared").strip().lower() if item_def is not None else "shared"
 
     if hero_lower == "ronan":
         if id_low in ("cactus", "cactrio"):
@@ -195,14 +238,15 @@ def _hero_bag_slot_value(
         elif item_hero == "ronan":
             val += 1.0
     elif hero_lower == "enoch":
-        if item_hero == "enoch":
-            val += 1.0
+        # Enoch's Starting Hero Bag is `pumpkin_patch` (eligible: melee, ranged, pet, pumpkin).
+        if "pumpkin" in tags_low or "pumpkin" in id_low:
+            val += 3.5
+        elif item_hero == "enoch":
+            val += 1.5
         if 0.0 < cooldown <= 3.5 and (
             item_hero == "enoch"
             or mech_fit_score > 0.0
-            or "weapon" in tags_low
-            or "pet" in tags_low
-            or "pumpkin" in tags_low
+            or bool(tags_low & {"weapon", "melee", "ranged", "pet", "pumpkin"})
         ):
             val += round(2.0 * (3.5 / max(1.6, cooldown)), 3)
         elif cooldown > 3.5 and item_hero == "enoch":
@@ -226,7 +270,7 @@ def _hero_bag_slot_value(
                 "warpick",
                 "forge_hammer",
             )
-        ) or bool(tags_low & {"gem", "mineral", "ore", "rock"})
+        ) or bool(tags_low & {"gem", "mineral", "ore", "rock", "tool"})
         is_raw_common_mat = id_low in ("rock", "lumps_of_coal", "iron_ore")
         if is_mineral_gem:
             # Mining Chest econ peaks early/mid; decay raw mats late so combat gems/weapons win.
@@ -261,7 +305,7 @@ def _hero_bag_slot_value(
         # Ranger's Satchel grants Blind at Dawn per Dragonleaf inside + proc on hits.
         if "dragonleaf" in id_low:
             val += 5.0
-        elif bool(tags_low & {"weapon", "ranged", "melee"}):
+        elif bool(tags_low & {"weapon", "ranged", "melee", "pet", "plant"}):
             val += 2.5
         elif item_hero == "nymphedora":
             val += 1.5
@@ -269,7 +313,7 @@ def _hero_bag_slot_value(
         # Cutting Board Bag procs Max HP on Melee/Ranged/Rat hit per Food inside; Potato spawns free food.
         if id_low == "potato":
             val += 4.5
-        elif bool(tags_low & {"food", "weapon", "rat"}):
+        elif bool(tags_low & {"food", "weapon", "melee", "ranged", "rat", "tool"}):
             val += 3.0
         elif item_hero == "pepper":
             val += 1.5
@@ -282,8 +326,8 @@ def _hero_bag_slot_value(
         elif item_hero == "chana":
             val += 1.5
     elif hero_lower == "skara":
-        # Bloody Backpack procs dual Bleed on weapon hits inside to feed Bandage/Wyrmblood scaling.
-        if bool(tags_low & {"weapon", "melee", "ranged"}):
+        # Bloody Backpack procs dual Bleed on weapon/pet hits inside & boosts Bandage/Potion.
+        if id_low == "bandage" or bool(tags_low & {"weapon", "melee", "ranged", "pet", "potion"}):
             val += 3.5
         elif item_hero == "skara":
             val += 1.5
@@ -294,7 +338,26 @@ def _hero_bag_slot_value(
         elif item_hero == "maximus":
             val += 2.0
     else:
-        if item_hero == hero_lower:
+        # Unified data-driven Starting Hero Bag scoring for remaining heroes (Fern, Sage, Tink,
+        # Kragg, Harkon, Morrow, Celeste, Hob Gang) from `load_official_bag_specs()`.
+        best_spec_bonus = 0.0
+        for bspec in _get_hero_starting_bags(hero_lower):
+            if bspec.bonus_value <= 0.0 or not bspec.eligible_tags:
+                continue
+            elig = set(bspec.eligible_tags)
+            shop_tags = set(bspec.shop_condition_tags)
+            if shop_tags & match_tokens:
+                best_spec_bonus = max(best_spec_bonus, min(4.5, bspec.bonus_value + 1.0))
+            elif elig & match_tokens:
+                if bspec.requires_cooldown and cooldown <= 0.0:
+                    continue
+                if not bspec.applies_to_all_items:
+                    best_spec_bonus = max(best_spec_bonus, min(4.0, bspec.bonus_value))
+                elif item_hero == hero_lower or (0.0 < cooldown <= 3.5):
+                    best_spec_bonus = max(best_spec_bonus, min(3.0, bspec.bonus_value * 0.65))
+        if best_spec_bonus > 0.0:
+            val += round(best_spec_bonus, 3)
+        elif item_hero == hero_lower:
             val += 1.5
 
     return val
@@ -504,10 +567,51 @@ def evaluate_board(
             hb_candidates.append((hb_val, i))
 
     hb_candidates.sort(key=lambda pair: (-pair[0], pair[1]))
-    hb_capacity = min(_HERO_BAG_MAX_DISTINCT_ITEMS, max(1, effective_unlocked // 3))
+    hero_bags = _get_hero_starting_bags(hero_lower)
+    hb_cells_total = sum(b.cell_count for b in hero_bags) if hero_bags else _HERO_BAG_MAX_DISTINCT_ITEMS
+    hb_capacity = min(max(_HERO_BAG_MAX_DISTINCT_ITEMS, hb_cells_total), max(1, effective_unlocked // 3))
     inst_hb = [0.0] * n
     for hb_val, i in hb_candidates[:hb_capacity]:
         inst_hb[i] = hb_val * fit_scale * w.hero_bag_weight
+
+    # Placed non-starting shop/unique bags (e.g. `bag_of_lost_souls`, `fanny_pack`, `bottom_trawl`,
+    # `toolbox`, `retiarius_net`) earn bag-synergy EV attributed to the bag itself so non-bag
+    # `per_item_ev` stays invariant while `delta_ev` accurately values shop bags (`medium_bag` -> 0.0).
+    all_bag_specs = load_official_bag_specs()
+    for i in range(n):
+        if not is_bag_flags[i]:
+            continue
+        bid_low = items_list[i].lower()
+        bspec = all_bag_specs.get(bid_low)
+        idef_bag = item_defs[i]
+        if bspec is not None:
+            if bspec.is_starting_hero_bag or bspec.bonus_value <= 0.0 or not bspec.eligible_tags:
+                continue
+            elig_tags = frozenset(bspec.eligible_tags)
+            bag_val = bspec.bonus_value
+            req_cd = bspec.requires_cooldown
+            bag_cap = max(1, bspec.cell_count or cells_counts[i])
+        elif idef_bag is not None and idef_bag.bag_bonus_value > 0.0 and idef_bag.bag_bonus_tags:
+            if idef_bag.is_starting_hero_bag:
+                continue
+            elig_tags = frozenset(t.lower() for t in idef_bag.bag_bonus_tags)
+            bag_val = idef_bag.bag_bonus_value
+            req_cd = "speed" in elig_tags
+            bag_cap = max(1, cells_counts[i])
+        else:
+            continue
+        matched_count = 0
+        for j in range(n):
+            if is_bag_flags[j]:
+                continue
+            if req_cd and cooldowns[j] <= 0.0:
+                continue
+            j_tokens = item_tags[j] | {items_list[j].lower()}
+            if elig_tags & j_tokens:
+                matched_count += 1
+        if matched_count > 0:
+            slots_used = min(bag_cap, matched_count)
+            inst_hb[i] += round(bag_val * 0.5 * slots_used * w.hero_bag_weight, 4)
 
     # 4. Mechanic synergy, build-arc alignment, and on-board craft pairs
     arc_summary = detect_build_arc(
@@ -581,6 +685,25 @@ def evaluate_board(
             rate = _on_shop_econ_per_round.get(items_list[i].lower(), 0.0)
             if rate > 0.0:
                 inst_mech[i] += min(8.0, rate * rem_rounds)
+
+    # Ronan first-shield coverage bonus: going 0 -> 1 shield is mission-critical for Block &
+    # Warrior Backpack triggers, ensuring UpgradeSwap willingly replaces weak clutter for a shield.
+    if hero_lower == "ronan":
+        first_shield_idx = next(
+            (
+                i
+                for i in range(n)
+                if not is_bag_flags[i]
+                and "shield_spikes" not in items_list[i].lower()
+                and (
+                    "shield" in item_tags[i]
+                    or any(k in items_list[i].lower() for k in _SHIELD_KEYWORDS)
+                )
+            ),
+            None,
+        )
+        if first_shield_idx is not None:
+            inst_mech[first_shield_idx] += 12.0
 
     # On-board 2-ingredient craft pairs (each instance can participate in at most one pair).
     used_for_craft: set[int] = set()

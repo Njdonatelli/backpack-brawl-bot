@@ -275,6 +275,9 @@ def run(
     collect_rewards: Annotated[bool, typer.Option("--collect-rewards/--no-collect-rewards", help="Sweep red-badged Home pages for free/earned chests, gems, and coins between matches.")] = True,
     daily_revenue: Annotated[bool, typer.Option("--daily-revenue/--legacy-rewards", help="Use the full Daily Revenue Engine (Chests, Quests, Endless Riches, Yule, Store, Wild Garden, Relics, Events).")] = True,
     battle_stats: Annotated[str, typer.Option("--battle-stats", help="When to open & OCR Fight Statistics: losses (default), match-end-loss (map-farming fast mode), or all.")] = "losses",
+    continue_bonus: Annotated[bool, typer.Option("--continue-bonus/--no-continue-bonus", help="Always tap 'Fight on!' at 15 trophies to play Bonus Rounds for bonus trophies.")] = True,
+    battle_speed: Annotated[str | None, typer.Option("--battle-speed", help="Target battle speed to step up to during live fights (e.g. '5.0x', or 'none' to disable).")] = "5.0x",
+    allow_trial_hero: Annotated[bool, typer.Option("--allow-trial-hero/--no-allow-trial-hero", help="Allow confirming the free-rotation 'Play' button (never 'Buy hero') on trial hero modals.")] = False,
     web_port: Annotated[int, typer.Option("--web-port", help="Optional port to serve the live Web SSE thought feed during the run (0=disabled).")] = 0,
     config: Annotated[Path, typer.Option("--config", help="Calibration YAML path.")] = DEFAULT_CALIBRATION,
 ) -> None:
@@ -326,6 +329,13 @@ def run(
                 collect_rewards=collect_rewards,
                 daily_revenue=daily_revenue,
                 battle_stats_mode=battle_stats,
+                continue_bonus_rounds=continue_bonus,
+                target_battle_speed=(
+                    None
+                    if not battle_speed or battle_speed.strip().lower() in ("none", "off", "0")
+                    else battle_speed.strip().lower()
+                ),
+                allow_trial_hero=allow_trial_hero,
             )
         else:
             frames: list[np.ndarray] = []
@@ -1047,3 +1057,273 @@ def build_catalog(
         f"schema=v{artifact['schema_version']} "
         f"elapsed={elapsed_ms:.1f}ms"
     )
+
+
+def _parse_csv_option(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    return tuple(tok.strip().lower() for tok in raw.split(",") if tok.strip())
+
+
+def _emit_synergy_output(text: str, out: Path | None) -> None:
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        typer.echo(f"Wrote output to {out}")
+    else:
+        typer.echo(text)
+
+
+@app.command("assess-item")
+def assess_item_cmd(
+    item_id: Annotated[str, typer.Argument(help="Item ID slug to assess (e.g. blinding_halo, nutmeg).")],
+    hero: Annotated[str | None, typer.Option("--hero", help="Hero context (e.g. maximus, sage, skara).")] = None,
+    board: Annotated[str | None, typer.Option("--board", help="Comma-separated current board item IDs.")] = None,
+    relic: Annotated[str | None, typer.Option("--relic", help="Locked Round-5 Relic ID.")] = None,
+    unique: Annotated[str | None, typer.Option("--unique", help="Locked Round-8 Unique ID.")] = None,
+    unlocked_relics: Annotated[
+        str | None,
+        typer.Option("--unlocked-relics", help="Optional comma-separated list of unlocked Relic IDs."),
+    ] = None,
+    owned_heroes: Annotated[
+        bool,
+        typer.Option("--owned-heroes", help="Restrict Relics to Nick's 10 owned heroes + baseline Relics."),
+    ] = False,
+    account_relics: Annotated[
+        bool,
+        typer.Option("--account-relics", help="Restrict Relics to the live S8+ audited pool in data/unlocked_relics.json."),
+    ] = False,
+    fmt: Annotated[str, typer.Option("--format", help="Output format: md or json.")] = "md",
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Optional output file path.")] = None,
+) -> None:
+    """Assess an item's Season 8 Strengths, Synergies, Weaknesses, and Counter Exposure."""
+    from backpack_brawl_bot.synergy_engine import (
+        OWNED_HEROES,
+        assess_item,
+        format_item_assessment_md,
+        load_account_unlocked_relics,
+        to_json_str,
+    )
+
+    fmt_low = fmt.strip().lower()
+    if fmt_low not in ("md", "json"):
+        raise typer.BadParameter("--format must be 'md' or 'json'.")
+
+    eff_relics = _parse_csv_option(unlocked_relics) if unlocked_relics else None
+    if account_relics:
+        acct = load_account_unlocked_relics()
+        if acct is None:
+            raise typer.BadParameter("data/unlocked_relics.json not found or empty.")
+        eff_relics = tuple(sorted(acct if eff_relics is None else (set(eff_relics) & set(acct))))
+
+    try:
+        res = assess_item(
+            item_id,
+            hero=hero,
+            board_items=_parse_csv_option(board),
+            locked_relic=relic,
+            locked_unique=unique,
+            unlocked_relics=eff_relics,
+            owned_heroes=OWNED_HEROES if owned_heroes else None,
+        )
+    except (KeyError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    text = to_json_str(res) if fmt_low == "json" else format_item_assessment_md(res)
+    _emit_synergy_output(text, out)
+
+
+@app.command("assess-board")
+def assess_board_cmd(
+    hero: Annotated[str, typer.Option("--hero", help="Hero slug (e.g. ronan, enoch, skara).")],
+    items: Annotated[str, typer.Option("--items", help="Comma-separated item IDs on the board.")],
+    round_num: Annotated[int | None, typer.Option("--round", help="Optional match round number.")] = None,
+    unlocked_relics: Annotated[
+        str | None,
+        typer.Option("--unlocked-relics", help="Optional comma-separated list of unlocked Relic IDs."),
+    ] = None,
+    owned_heroes: Annotated[
+        bool,
+        typer.Option("--owned-heroes", help="Restrict Relics to Nick's 10 owned heroes + baseline Relics."),
+    ] = False,
+    account_relics: Annotated[
+        bool,
+        typer.Option("--account-relics", help="Restrict Relics to the live S8+ audited pool in data/unlocked_relics.json."),
+    ] = False,
+    fmt: Annotated[str, typer.Option("--format", help="Output format: md or json.")] = "md",
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Optional output file path.")] = None,
+) -> None:
+    """Assess a board's Season 8 legality, 10-axis radar, active/missed synergies, and Top-5 upgrades."""
+    from backpack_brawl_bot.synergy_engine import (
+        OWNED_HEROES,
+        assess_board,
+        format_board_assessment_md,
+        load_account_unlocked_relics,
+        to_json_str,
+    )
+
+    fmt_low = fmt.strip().lower()
+    if fmt_low not in ("md", "json"):
+        raise typer.BadParameter("--format must be 'md' or 'json'.")
+
+    parsed_items = _parse_csv_option(items)
+    if not parsed_items:
+        raise typer.BadParameter("--items must contain at least one item ID.")
+
+    eff_relics = _parse_csv_option(unlocked_relics) if unlocked_relics else None
+    if account_relics:
+        acct = load_account_unlocked_relics()
+        if acct is None:
+            raise typer.BadParameter("data/unlocked_relics.json not found or empty.")
+        eff_relics = tuple(sorted(acct if eff_relics is None else (set(eff_relics) & set(acct))))
+
+    res = assess_board(
+        hero,
+        parsed_items,
+        round_num=round_num,
+        unlocked_relics=eff_relics,
+        owned_heroes=OWNED_HEROES if owned_heroes else None,
+    )
+    text = to_json_str(res) if fmt_low == "json" else format_board_assessment_md(res)
+    _emit_synergy_output(text, out)
+
+
+@app.command("synergy-matrix")
+def synergy_matrix_cmd(
+    hero: Annotated[str, typer.Option("--hero", help="Hero slug (or 'all' for all 19 heroes).")],
+    top: Annotated[int, typer.Option("--top", help="Number of top legal (Relic, Round-8 Unique) pairs to show.")] = 20,
+    unlocked_relics: Annotated[
+        str | None,
+        typer.Option("--unlocked-relics", help="Optional comma-separated list of unlocked Relic IDs."),
+    ] = None,
+    owned_heroes: Annotated[
+        bool,
+        typer.Option("--owned-heroes", help="Restrict Relics to Nick's 10 owned heroes + baseline Relics."),
+    ] = False,
+    account_relics: Annotated[
+        bool,
+        typer.Option("--account-relics", help="Restrict Relics to the live S8+ audited pool in data/unlocked_relics.json."),
+    ] = False,
+    fmt: Annotated[str, typer.Option("--format", help="Output format: md or json.")] = "md",
+    out: Annotated[Path | None, typer.Option("--out", "-o", help="Optional output file path.")] = None,
+) -> None:
+    """Export ranked Season 8 legal (Relic, Round-8 Unique) pairings conditioned on Starting Hero Bag(s)."""
+    from backpack_brawl_bot.synergy_engine import (
+        ALL_HEROES,
+        OWNED_HEROES,
+        build_hero_relic_unique_matrix,
+        format_synergy_matrix_md,
+        get_hero_archetypes,
+        load_account_unlocked_relics,
+        to_json_str,
+    )
+
+    fmt_low = fmt.strip().lower()
+    if fmt_low not in ("md", "json"):
+        raise typer.BadParameter("--format must be 'md' or 'json'.")
+    if top < 1:
+        raise typer.BadParameter("--top must be >= 1.")
+
+    unlocked_t = _parse_csv_option(unlocked_relics) if unlocked_relics else None
+    if account_relics:
+        acct = load_account_unlocked_relics()
+        if acct is None:
+            raise typer.BadParameter("data/unlocked_relics.json not found or empty.")
+        unlocked_t = tuple(sorted(acct if unlocked_t is None else (set(unlocked_t) & set(acct))))
+    owned_t = OWNED_HEROES if owned_heroes else None
+    hero_low = hero.strip().lower()
+
+    if hero_low == "all":
+        target_heroes = OWNED_HEROES if owned_heroes else ALL_HEROES
+        if fmt_low == "json":
+            payload = {
+                h: [
+                    p.model_dump()
+                    for p in build_hero_relic_unique_matrix(
+                        h, unlocked_relics=unlocked_t, owned_heroes=owned_t
+                    )[:top]
+                ]
+                for h in target_heroes
+            }
+            _emit_synergy_output(to_json_str(payload), out)
+            return
+        sections = [
+            format_synergy_matrix_md(
+                h,
+                build_hero_relic_unique_matrix(
+                    h, unlocked_relics=unlocked_t, owned_heroes=owned_t
+                ),
+                top=top,
+                archetypes=get_hero_archetypes(h),
+            )
+            for h in target_heroes
+        ]
+        _emit_synergy_output("\n\n---\n\n".join(sections), out)
+        return
+
+    try:
+        pairs = build_hero_relic_unique_matrix(
+            hero, unlocked_relics=unlocked_t, owned_heroes=owned_t
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    if fmt_low == "json":
+        payload_single = {
+            "hero": hero_low,
+            "total_legal_pairs": len(pairs),
+            "archetypes": [a.model_dump() for a in get_hero_archetypes(hero)],
+            "top_pairs": [p.model_dump() for p in pairs[:top]],
+        }
+        text = to_json_str(payload_single)
+    else:
+        text = format_synergy_matrix_md(
+            hero, pairs, top=top, archetypes=get_hero_archetypes(hero)
+        )
+    _emit_synergy_output(text, out)
+
+
+@app.command("register-unlock")
+def register_unlock_cmd(
+    items: Annotated[
+        list[str],
+        typer.Argument(help="One or more newly unlocked item or Relic IDs/names."),
+    ],
+    level: Annotated[int | None, typer.Option("--level", help="Optional item/relic level.")] = None,
+    recalc: Annotated[
+        bool,
+        typer.Option("--recalc/--no-recalc", help="Recompile catalog & recalculate synergies after registration."),
+    ] = True,
+) -> None:
+    """Register newly unlocked item(s)/Relic(s) to the account database and recalculate synergies."""
+    from backpack_brawl_bot.models.collection_registry import get_collection_registry
+
+    reg = get_collection_registry()
+    changed_any = False
+    for raw_name in items:
+        res = reg.register_observed_item(
+            raw_name,
+            level=level,
+            source="cli_register_unlock",
+            recalculate=False,
+        )
+        if res.kind == "ignored":
+            typer.echo(f"[ignored] '{raw_name}' not found in compiled catalog")
+            continue
+        status = "NEW" if res.was_new else ("LEVEL_UP" if res.level_updated else "already_unlocked")
+        typer.echo(f"[{status}] {res.kind}: {res.item_name} ({res.item_id}, level={res.level})")
+        if res.changed:
+            changed_any = True
+
+    if recalc and (changed_any or reg.has_pending_recalculation):
+        rep = reg.recalculate_if_needed(force=True)
+        if rep is not None:
+            typer.echo(
+                f"Recalculated DB & synergies in {rep.elapsed_ms:.0f}ms | "
+                f"items={rep.catalog_items} recipes={rep.catalog_recipes}+{rep.catalog_multi_recipes} | "
+                f"account={rep.unlocked_relics_count} relics, {rep.unlocked_items_count} items | "
+                f"graph={rep.graph_nodes} nodes, {rep.graph_edges} edges"
+            )
+            if rep.top_pair_changes:
+                for h, (rid, uid) in sorted(rep.top_pair_changes.items()):
+                    typer.echo(f"  #1 pair changed [{h}]: {rid} + {uid}")

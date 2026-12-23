@@ -184,13 +184,23 @@ def test_mixin_sells_victim_on_device_and_updates_tracker(
             self._settle_delay_s = 0.5
             self._controller = _Ctrl()
             self._recognizer = _Rec()
+            self._last_visual_placed = [ti.to_placed_item() for ti in tracker.placed_items]
             self.thoughts: list[str] = []
 
         def _think(self, _tag: str, msg: str, **_kw: object) -> None:
             self.thoughts.append(msg)
 
     host = _Host()
-    state = GameState(screen=ScreenState.SHOP, grid=GridState(rows=6, cols=9, unlocked_mask=[[True] * 9 for _ in range(6)]), gold=10)
+    state = GameState(
+        screen=ScreenState.SHOP,
+        grid=GridState(
+            rows=6,
+            cols=9,
+            unlocked_mask=[[True] * 9 for _ in range(6)],
+            placed_items=[ti.to_placed_item() for ti in tracker.placed_items],
+        ),
+        gold=10,
+    )
     ops: list[dict[str, object]] = []
     ok, _frame, gold = host._try_upgrade_swap(
         last_frame=np.zeros((1600, 720, 3), dtype=np.uint8),
@@ -211,8 +221,113 @@ def test_mixin_sells_victim_on_device_and_updates_tracker(
     assert ok and gold == 11
     assert host._controller.drags[-1][2:] == _sell_drop_xy(cal)
     assert all(ti.item_id != "wooden_sword" for ti in tracker.placed_items)
+    assert all(vp.item_id != "wooden_sword" for vp in host._last_visual_placed)
     assert ops[-1]["kind"] == "upgrade_swap_out" and ops[-1]["to"] == "sell"
     assert any("subpar" in t for t in host.thoughts)
+
+
+def test_mixin_fails_closed_without_visual_confirmation(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stale tracker coordinates without positive visual confirmation must NEVER drag."""
+    import numpy as np
+
+    from backpack_brawl_bot.automation import upgrade_swap as us
+    from backpack_brawl_bot.models import GameState, GridState, PlacedItem, ScreenState
+    from backpack_brawl_bot.state import PersistentBoardTracker
+    from backpack_brawl_bot.vision import load_calibration
+
+    monkeypatch.setattr(us, "_find_storage_item_blobs", lambda _f, _c: [])
+    monkeypatch.setattr(us.time, "sleep", lambda _s: None)
+    cal = load_calibration().scale_to(1600, 720)
+    tracker = PersistentBoardTracker(hero="enoch", rows=6, cols=9, gold=10, round_num=8)
+    stale_succulent = TrackedItem(
+        instance_id="succulent#stale",
+        item_id="succulent",
+        origin=Coord(row=2, col=4),
+        acquired_round=3,
+        source="shop",
+    )
+    soulharvester = TrackedItem(
+        instance_id="soulharvester#1",
+        item_id="soulharvester",
+        origin=Coord(row=2, col=3),
+        acquired_round=7,
+        source="vision",
+    )
+    tracker.placed_items = [stale_succulent, soulharvester]
+    occupied = {Coord(row=2, col=4), *soulharvester.occupied_cells(catalog)}
+
+    class _Ctrl:
+        def __init__(self) -> None:
+            self.drags: list[tuple[int, int, int, int]] = []
+
+        def drag(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 0) -> bool:
+            del duration_ms
+            self.drags.append((x1, y1, x2, y2))
+            return True
+
+        def screencap(self) -> np.ndarray:
+            return np.zeros((1600, 720, 3), dtype=np.uint8)
+
+    class _Rec:
+        def detect_occupied_cells(self, _f: object, _m: object) -> set[Coord]:
+            return occupied
+
+    class _Host(us.UpgradeSwapMixin):
+        def __init__(self) -> None:
+            self._tracker = tracker
+            self._catalog = catalog
+            self._hero = "enoch"
+            self._settle_delay_s = 0.5
+            self._controller = _Ctrl()
+            self._recognizer = _Rec()
+            # Visual sync confirms Soulharvester at (2,3), NOT Succulent at (2,4)!
+            self._last_visual_placed = [
+                PlacedItem(
+                    instance_id="dino_soulharvester_0",
+                    item_id="soulharvester",
+                    origin=Coord(row=2, col=3),
+                    rotation=0,
+                )
+            ]
+            self.thoughts: list[str] = []
+
+        def _think(self, _tag: str, msg: str, **_kw: object) -> None:
+            self.thoughts.append(msg)
+
+    host = _Host()
+    state = GameState(
+        screen=ScreenState.SHOP,
+        grid=GridState(
+            rows=6,
+            cols=9,
+            unlocked_mask=[[True] * 9 for _ in range(6)],
+            placed_items=[ti.to_placed_item() for ti in tracker.placed_items],
+        ),
+        gold=10,
+    )
+    ops: list[dict[str, object]] = []
+    ok, _frame, gold = host._try_upgrade_swap(
+        last_frame=np.zeros((1600, 720, 3), dtype=np.uint8),
+        cal=cal,
+        current_state=state,
+        offer_id="carp",
+        offer_label="Carp",
+        offer_cost=2,
+        offer_score=28.9,
+        gold=10,
+        round_num=8,
+        occupied=occupied,
+        empty_cells=[],
+        fits_after_removal=lambda _e, _o, _p: True,
+        executed_ops=ops,
+        deadline_ts=us.time.monotonic() + 300.0,
+    )
+    assert not ok
+    assert gold == 10
+    assert host._controller.drags == []
+    assert ops == []
 
 
 def test_placement_room_counts_empty_cells_and_bag_floor_only() -> None:

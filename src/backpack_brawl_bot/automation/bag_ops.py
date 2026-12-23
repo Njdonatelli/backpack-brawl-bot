@@ -28,10 +28,153 @@ from backpack_brawl_bot.automation.storage_vision import _find_storage_item_blob
 from backpack_brawl_bot.models import Coord, GameState, ItemDef, MoveOp, PlacedItem, Rotation
 from backpack_brawl_bot.solver import (
     BagReconfigMove,
+    StarOptimizationMove,
     assess_board_configuration,
     rank_star_optimal_targets,
 )
 from backpack_brawl_bot.vision import CalibrationConfig
+
+LIVE_STAR_ROTATION_MAX_MOVES = 2
+LIVE_STAR_ROTATION_MIN_GAIN = 2
+
+
+def _extract_confirmed_visual_items(owner: Any) -> list[tuple[str, Coord, Rotation]]:
+    """Return DINOv2-confirmed `(item_id, origin, rotation)` board placements from `owner`."""
+    vis_placed = getattr(owner, "_last_visual_placed", None)
+    if isinstance(vis_placed, list) and vis_placed:
+        out: list[tuple[str, Coord, Rotation]] = []
+        for vp in vis_placed:
+            if hasattr(vp, "item_id") and hasattr(vp, "origin"):
+                out.append((str(vp.item_id), vp.origin, getattr(vp, "rotation", 0)))
+        return out
+    vis_sync = getattr(owner, "_last_visual_sync", None)
+    if isinstance(vis_sync, dict) and isinstance(vis_sync.get("board_placements"), list):
+        out_sync: list[tuple[str, Coord, Rotation]] = []
+        for entry in vis_sync["board_placements"]:
+            if not isinstance(entry, dict):
+                continue
+            iid = entry.get("item_id")
+            orig = entry.get("origin")
+            rot = int(entry.get("rotation", 0) or 0)
+            if isinstance(iid, str) and isinstance(orig, (list, tuple)) and len(orig) == 2:
+                out_sync.append((iid, Coord(row=int(orig[0]), col=int(orig[1])), rot))  # type: ignore[arg-type]
+        return out_sync
+    return []
+
+
+def _select_safe_live_in_place_star_rotations(
+    grid: Any,
+    catalog: Any,
+    *,
+    live_occ: set[Coord] | None,
+    visual_items: list[tuple[str, Coord, Rotation]],
+    max_moves: int = LIVE_STAR_ROTATION_MAX_MOVES,
+    min_star_gain: int = LIVE_STAR_ROTATION_MIN_GAIN,
+) -> tuple[list[StarOptimizationMove], set[Coord]]:
+    """Return strictly bounded, visually verified 1-item in-place rotations for live runs.
+
+    Every returned move:
+    - Targets a DINOv2-confirmed item on the current frame (`visual_items`) at exact origin & footprint.
+    - Rotates strictly in place (`dst_origin == src_origin`, `dst_rotation != src_rotation`).
+    - Keeps its rotated footprint strictly inside unlocked bag cells and disjoint from `unknown_occ`.
+    - Does not collide with any other occupied cell on `live_occ`.
+    - Yields `star_gain >= min_star_gain` (default `+2` stars).
+    """
+    if live_occ is None or not visual_items:
+        return [], set()
+    unlocked_mask = grid.unlocked_mask
+    rows = len(unlocked_mask)
+    cols = len(unlocked_mask[0]) if rows else 0
+
+    known_occ: set[Coord] = set()
+    for p in grid.placed_items:
+        pdef = catalog.items.get(p.item_id)
+        if pdef is not None:
+            known_occ.update(p.occupied_cells(pdef))
+    unknown_occ = set(live_occ) - known_occ
+
+    confirmed_footprints: dict[tuple[str, Coord], list[set[Coord]]] = {}
+    for iid, orig, rot in visual_items:
+        idef = catalog.items.get(iid)
+        if idef is None:
+            continue
+        fp = set(
+            PlacedItem(instance_id="_v", item_id=iid, origin=orig, rotation=rot).occupied_cells(idef)
+        )
+        confirmed_footprints.setdefault((iid, orig), []).append(fp)
+
+    empty_set = {
+        Coord(row=r, col=c)
+        for r in range(rows)
+        for c in range(cols)
+        if unlocked_mask[r][c] and Coord(row=r, col=c) not in live_occ
+    }
+
+    candidates: list[StarOptimizationMove] = []
+    for pi in grid.placed_items:
+        item_def = catalog.items.get(pi.item_id)
+        if item_def is None or not item_def.stars:
+            continue
+        src_fp = set(pi.occupied_cells(item_def))
+        if src_fp not in confirmed_footprints.get((pi.item_id, pi.origin), ()):
+            continue
+        if (src_fp & unknown_occ) or not (src_fp <= live_occ):
+            continue
+
+        pool_empty = list(empty_set | src_fp)
+        pool_occ = live_occ - src_fp
+        ranked = rank_star_optimal_targets(
+            unlocked_mask,
+            pool_empty,
+            item_def,
+            catalog=catalog,
+            placed_items=grid.placed_items,
+            occupied_cells=pool_occ,
+            bag_bonuses=grid.bag_bonuses,
+            ignore_instance_id=pi.instance_id,
+            limit=128,
+        )
+        in_place = [cand for cand in ranked if cand.origin == pi.origin]
+        cur_match = next((cand for cand in in_place if cand.rotation == pi.rotation), None)
+        cur_hits = (
+            cur_match.outgoing_star_hits + cur_match.incoming_star_hits
+            if cur_match is not None
+            else 0
+        )
+
+        best_rot_move: StarOptimizationMove | None = None
+        for cand in in_place:
+            if cand.rotation == pi.rotation:
+                continue
+            cand_hits = cand.outgoing_star_hits + cand.incoming_star_hits
+            gain = cand_hits - cur_hits
+            if gain < min_star_gain:
+                continue
+            dst_fp = set(cand.cells)
+            if not all(
+                0 <= c.row < rows and 0 <= c.col < cols and unlocked_mask[c.row][c.col]
+                for c in dst_fp
+            ):
+                continue
+            if (dst_fp & unknown_occ) or ((dst_fp - src_fp) & live_occ):
+                continue
+            if best_rot_move is None or gain > best_rot_move.star_gain:
+                best_rot_move = StarOptimizationMove(
+                    instance_id=pi.instance_id,
+                    item_id=pi.item_id,
+                    src_origin=pi.origin,
+                    src_rotation=pi.rotation,
+                    dst_origin=pi.origin,
+                    dst_rotation=cand.rotation,
+                    current_star_hits=cur_hits,
+                    target_star_hits=cand_hits,
+                    star_gain=gain,
+                )
+        if best_rot_move is not None:
+            candidates.append(best_rot_move)
+
+    candidates.sort(key=lambda m: (-m.star_gain, m.instance_id))
+    return candidates[: max(0, int(max_moves))], unknown_occ
 
 
 def _say(
@@ -589,9 +732,29 @@ class BagOpsMixin:
         )
 
         star_opts_applied = 0
-        # 1. Reposition / rotate up to 2 sub-optimally placed star items in offline/dry-run tests only.
-        # Disabled on live runs because stale tracker coordinates can drag an empty bag cell and unseat bags.
-        for sm in (assessment.star_moves[:2] if self._settle_delay_s <= 0 else ()):
+        # 1. Offline/dry-run tests allow up to 2 general star moves. On live runs, allow ONLY
+        # strictly bounded (<=2/turn), visually verified 1-item in-place rotations for DINOv2-
+        # confirmed items whose rotated footprint stays in unlocked bag cells, disjoint from
+        # unknown_occ, and yields >= +2 star hits, with post-gesture verification.
+        if self._settle_delay_s <= 0:
+            candidate_star_moves: list[StarOptimizationMove] = list(assessment.star_moves[:2])
+            live_unknown_occ: set[Coord] = set()
+        else:
+            visual_items = _extract_confirmed_visual_items(self)
+            candidate_star_moves, live_unknown_occ = _select_safe_live_in_place_star_rotations(
+                current_state.grid,
+                self._catalog,
+                live_occ=live_occ,
+                visual_items=visual_items,
+                max_moves=LIVE_STAR_ROTATION_MAX_MOVES,
+                min_star_gain=LIVE_STAR_ROTATION_MIN_GAIN,
+            )
+
+        u_rows = len(current_state.grid.unlocked_mask)
+        u_cols = len(current_state.grid.unlocked_mask[0]) if u_rows else 0
+        pre_unlocked_cnt = sum(sum(r) for r in current_state.grid.unlocked_mask)
+
+        for sm in candidate_star_moves:
             if deadline_ts is not None and time.monotonic() >= deadline_ts:
                 break
             item_def = self._catalog.items.get(sm.item_id)
@@ -612,8 +775,26 @@ class BagOpsMixin:
                     instance_id="_d", item_id=sm.item_id, origin=sm.dst_origin, rotation=sm.dst_rotation
                 ).occupied_cells(item_def)
             )
-            if not (src_fp & occ_now) or ((dst_fp - src_fp) & occ_now):
-                continue
+            if self._settle_delay_s > 0:
+                if sm.dst_origin != sm.src_origin or sm.dst_rotation == sm.src_rotation:
+                    continue
+                if sm.star_gain < LIVE_STAR_ROTATION_MIN_GAIN:
+                    continue
+                if not all(
+                    0 <= c.row < u_rows
+                    and 0 <= c.col < u_cols
+                    and current_state.grid.unlocked_mask[c.row][c.col]
+                    for c in dst_fp
+                ):
+                    continue
+                if (src_fp & live_unknown_occ) or (dst_fp & live_unknown_occ):
+                    continue
+                if not (src_fp <= occ_now) or ((dst_fp - src_fp) & occ_now):
+                    continue
+            else:
+                if not (src_fp & occ_now) or ((dst_fp - src_fp) & occ_now):
+                    continue
+
             rot_steps = ((sm.dst_rotation - sm.src_rotation) % 360) // 90
             mv_op = MoveOp(
                 kind="move_on_board",
@@ -624,32 +805,83 @@ class BagOpsMixin:
             )
             pre_cnt = len(occ_now)
             self._execute_move_op(mv_op, cal, src_rotation=sm.src_rotation)
+            if self._settle_delay_s > 0:
+                time.sleep(0.22)
+            post_f = self._controller.screencap()
+            post_occ = (
+                self._recognizer.detect_occupied_cells(post_f, current_state.grid.unlocked_mask)
+                if hasattr(self._recognizer, "detect_occupied_cells")
+                else set(occ_now)
+            )
+            post_cnt = len(post_occ)
+            last_frame = post_f
+
+            verified_ok = post_cnt >= pre_cnt
+            if verified_ok and self._settle_delay_s > 0:
+                unintended_displaced = (occ_now - src_fp) - post_occ
+                dst_landed = dst_fp <= post_occ
+                bag_intact = True
+                if hasattr(self._recognizer, "detect_unlocked_mask"):
+                    post_mask = self._recognizer.detect_unlocked_mask(post_f)
+                    if isinstance(post_mask, list) and post_mask:
+                        post_unlocked_cnt = sum(sum(r) for r in post_mask)
+                        bag_intact = post_unlocked_cnt >= pre_unlocked_cnt - 1
+                verified_ok = dst_landed and len(unintended_displaced) < 2 and bag_intact
+
             executed_ops.append(
                 {
                     "kind": "optimize_star_item",
                     "item_id": sm.item_id,
                     "star_gain": sm.star_gain,
                     "rotation_steps": rot_steps,
+                    "in_place": sm.dst_origin == sm.src_origin,
+                    "ok": verified_ok,
                 }
             )
-            if self._settle_delay_s > 0:
-                time.sleep(0.22)
-            post_f = self._controller.screencap()
-            post_cnt = (
-                len(self._recognizer.detect_occupied_cells(post_f, current_state.grid.unlocked_mask))
-                if hasattr(self._recognizer, "detect_occupied_cells")
-                else pre_cnt
-            )
-            last_frame = post_f
-            if post_cnt < pre_cnt:
+            if not verified_ok:
+                if self._settle_delay_s > 0:
+                    _say(
+                        self,
+                        "REPACK",
+                        f"Aborted star rotation of {sm.item_id} @({sm.src_origin.row},{sm.src_origin.col}): "
+                        f"post-gesture verification failed (occ {pre_cnt}->{post_cnt})",
+                        level="warn",
+                    )
                 break
             star_opts_applied += 1
+            if self._settle_delay_s > 0:
+                _say(
+                    self,
+                    "REPACK",
+                    f"Rotated {sm.item_id} in place @({sm.src_origin.row},{sm.src_origin.col}) "
+                    f"rot {sm.src_rotation}->{sm.dst_rotation} (+{sm.star_gain} stars)",
+                    level="ok",
+                )
             if self._tracker is not None:
                 self._tracker.record_move(sm.instance_id, sm.dst_origin, dst_rotation=sm.dst_rotation)
                 current_state = self._tracker.to_game_state(
                     screen=current_state.screen,
                     shop_offers=current_state.shop_offers,
                 )
+            vis_placed = getattr(self, "_last_visual_placed", None)
+            if isinstance(vis_placed, list):
+                for idx_v, vp in enumerate(vis_placed):
+                    if vp.item_id == sm.item_id and vp.origin == sm.src_origin:
+                        vis_placed[idx_v] = vp.model_copy(
+                            update={"origin": sm.dst_origin, "rotation": sm.dst_rotation}
+                        )
+                        break
+            vis_sync = getattr(self, "_last_visual_sync", None)
+            if isinstance(vis_sync, dict) and isinstance(vis_sync.get("board_placements"), list):
+                for entry in vis_sync["board_placements"]:
+                    if (
+                        isinstance(entry, dict)
+                        and entry.get("item_id") == sm.item_id
+                        and entry.get("origin") == [sm.src_origin.row, sm.src_origin.col]
+                    ):
+                        entry["origin"] = [sm.dst_origin.row, sm.dst_origin.col]
+                        entry["rotation"] = int(sm.dst_rotation)
+                        break
 
         # 2. If items are still stranded in Storage and moving an empty bag opens a larger pocket,
         # use the Storage ▲ Backpack Layer toggle in dry-run/offline tests only (disabled on live

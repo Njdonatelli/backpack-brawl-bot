@@ -430,13 +430,15 @@ def assess_battle_log(
 
 
 def _button_xy(cal: CalibrationConfig, name: str, fallback_frac: tuple[float, float]) -> tuple[int, int]:
-    """Return calibrated button center or proportional fallback."""
+    """Return calibrated button center or height-locked play-area proportional fallback."""
     roi = cal.buttons.get(name)
     if roi is not None:
         return roi.x + roi.width // 2, roi.y + roi.height // 2
+    play_x = int(cal.board_grid.x)
+    play_w = max(1, int(cal.board_grid.width))
     return (
-        int(cal.resolution.width * fallback_frac[0]),
-        int(cal.resolution.height * fallback_frac[1]),
+        max(0, min(cal.resolution.width - 1, play_x + round(play_w * fallback_frac[0]))),
+        max(0, min(cal.resolution.height - 1, round(cal.resolution.height * fallback_frac[1]))),
     )
 
 
@@ -656,21 +658,78 @@ def _find_dropdown_option(
     )
 
 
-def _is_right_tab_active(frame: np.ndarray) -> bool:
+def _tab_x_bands(
+    fw: int,
+    fh: int,
+    cal: CalibrationConfig | None = None,
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Return horizontal pixel bands `(left_tab, right_tab)` inside the calibrated play area.
+
+    Excludes outer wood borders on wider portrait tablets (e.g. 1752x2800 16:10) while preserving
+    exact 9:20 bands (`0.05..0.45` / `0.55..0.95`) on 1080x2400 and 720x1600 screens.
+    """
+    if cal is not None:
+        scaled = cal.scale_to(fh, fw)
+        player_tab = scaled.buttons.get("battle_log_player_tab")
+        opp_tab = scaled.buttons.get("battle_log_opp_tab")
+        if player_tab is not None and opp_tab is not None:
+            lx0 = max(0, player_tab.x + int(player_tab.width * 0.05))
+            lx1 = min(fw, player_tab.x + int(player_tab.width * 0.95))
+            rx0 = max(0, opp_tab.x + int(opp_tab.width * 0.05))
+            rx1 = min(fw, opp_tab.x + int(opp_tab.width * 0.95))
+            return (lx0, lx1), (rx0, rx1)
+        play_x = int(scaled.board_grid.x)
+        play_w = max(1, int(scaled.board_grid.width))
+    else:
+        play_w = min(fw, max(1, round(fh * 0.45)))
+        play_x = max(0, (fw - play_w) // 2)
+    left = (max(0, play_x + int(play_w * 0.05)), min(fw, play_x + int(play_w * 0.45)))
+    right = (max(0, play_x + int(play_w * 0.55)), min(fw, play_x + int(play_w * 0.95)))
+    return left, right
+
+
+def _chevron_x_for_frame(
+    fw: int,
+    fh: int,
+    cal: CalibrationConfig | None = None,
+) -> int:
+    """Return the Fight Statistics -> Items row-expand chevron X coordinate inside the play area.
+
+    On 9:20 (`1080x2400`), `battle_log_opp_tab` spans `x=560..1040` (`w=480`) and the chevron sits
+    at `x=945` (`0.875 * 1080` = `560 + 0.802 * 480`). On 16:10 (`1752x2800`), raw `fw * 0.875`
+    lands on the right wood border (`x=1533`), whereas anchoring to `battle_log_opp_tab` (`x=899..1459`)
+    or `board_grid` lands squarely on the chevron (`x=1348`).
+    """
+    if cal is not None:
+        scaled = cal.scale_to(fh, fw)
+        opp_tab = scaled.buttons.get("battle_log_opp_tab")
+        if opp_tab is not None:
+            return max(0, min(fw - 1, opp_tab.x + round(opp_tab.width * 0.802)))
+        play_x = int(scaled.board_grid.x)
+        play_w = max(1, int(scaled.board_grid.width))
+    else:
+        play_w = min(fw, max(1, round(fh * 0.45)))
+        play_x = max(0, (fw - play_w) // 2)
+    return max(0, min(fw - 1, play_x + round(play_w * _CHEVRON_X_FRAC)))
+
+
+def _is_right_tab_active(frame: np.ndarray, cal: CalibrationConfig | None = None) -> bool:
     """Return True when the Right (Opponent) header tab is brighter than the Left (Player) tab."""
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
     y0, y1 = int(fh * _TAB_PATCH_Y_BAND[0]), int(fh * _TAB_PATCH_Y_BAND[1])
-    lp = frame[y0:y1, int(fw * 0.05) : int(fw * 0.45)]
-    rp = frame[y0:y1, int(fw * 0.55) : int(fw * 0.95)]
+    (lx0, lx1), (rx0, rx1) = _tab_x_bands(fw, fh, cal)
+    lp = frame[y0:y1, lx0:lx1]
+    rp = frame[y0:y1, rx0:rx1]
     return lp.size > 0 and rp.size > 0 and float(rp.mean()) > float(lp.mean()) + 6.0
 
 
-def _is_left_tab_confirmed(frame: np.ndarray) -> bool:
+def _is_left_tab_confirmed(frame: np.ndarray, cal: CalibrationConfig | None = None) -> bool:
     """Return True when Left (Player) tab is positively brighter (or synthetic uniform test frame)."""
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
     y0, y1 = int(fh * _TAB_PATCH_Y_BAND[0]), int(fh * _TAB_PATCH_Y_BAND[1])
-    lp = frame[y0:y1, int(fw * 0.05) : int(fw * 0.45)]
-    rp = frame[y0:y1, int(fw * 0.55) : int(fw * 0.95)]
+    (lx0, lx1), (rx0, rx1) = _tab_x_bands(fw, fh, cal)
+    lp = frame[y0:y1, lx0:lx1]
+    rp = frame[y0:y1, rx0:rx1]
     if lp.size == 0 or rp.size == 0:
         return False
     l_mean, r_mean = float(lp.mean()), float(rp.mean())
@@ -855,6 +914,7 @@ def _expand_collapsed_items_if_needed(
     parsed: list[ItemCombatStat],
     *,
     settle_delay_s: float,
+    cal: CalibrationConfig | None = None,
 ) -> tuple[list[ItemCombatStat], np.ndarray, int]:
     """Expand collapsed item rows on 'Fight statistics -> ★ Items' when all parsed items are empty."""
     if not parsed or _items_have_metrics(parsed) or settle_delay_s <= 0:
@@ -862,7 +922,7 @@ def _expand_collapsed_items_if_needed(
 
     fh, fw = int(items_frame.shape[0]), int(items_frame.shape[1])
     gestures = 0
-    chevron_x = int(fw * _CHEVRON_X_FRAC)
+    chevron_x = _chevron_x_for_frame(fw, fh, cal)
     header_cy = _table_header_cy(items_boxes, fh)
 
     # Master header chevron ('Type | Amount | ▼') toggles expand-all in one tap when supported.
@@ -987,6 +1047,7 @@ def _capture_items_view_for_active_tab(
     tab_boxes: list[OcrBox],
     *,
     settle_delay_s: float,
+    cal: CalibrationConfig | None = None,
 ) -> tuple[list[ItemCombatStat], np.ndarray | None, int, bool]:
     """Switch dropdown to '★ Items', expand rows, and parse per-item telemetry."""
     items_frame, items_boxes, gestures, confirmed = _switch_dropdown_to(
@@ -1000,7 +1061,13 @@ def _capture_items_view_for_active_tab(
         frame_width=int(items_frame.shape[1]),
     )
     parsed, items_frame, exp_g = _expand_collapsed_items_if_needed(
-        ctrl, detect_boxes, items_frame, items_boxes, parsed, settle_delay_s=settle_delay_s
+        ctrl,
+        detect_boxes,
+        items_frame,
+        items_boxes,
+        parsed,
+        settle_delay_s=settle_delay_s,
+        cal=cal,
     )
     gestures += exp_g
     return parsed, items_frame, gestures, True
@@ -1053,7 +1120,7 @@ def capture_and_assess_battle_log(
         return None, gestures
 
     # Ensure Left (Player) tab is active: Fight Statistics remembers the last selected tab.
-    if _is_right_tab_active(player_frame):
+    if _is_right_tab_active(player_frame, cal=scaled_cal):
         pl_x, pl_y = _button_xy(scaled_cal, "battle_log_player_tab", (0.25, 0.119))
         ctrl.click(pl_x, pl_y)
         gestures += 1
@@ -1122,6 +1189,7 @@ def capture_and_assess_battle_log(
                         opp_frame,
                         o_boxes,
                         settle_delay_s=settle_delay_s,
+                        cal=scaled_cal,
                     )
                 )
                 gestures += o_item_g
@@ -1142,7 +1210,7 @@ def capture_and_assess_battle_log(
                 time.sleep(max(0.45, settle_delay_s * (0.9 if tab_try == 0 else 1.0)))
                 p_items_frame = ctrl.screencap()
                 p_items_boxes = detect_boxes(p_items_frame)
-                if _is_left_tab_confirmed(p_items_frame):
+                if _is_left_tab_confirmed(p_items_frame, cal=scaled_cal):
                     tab_confirmed = True
                     break
             if tab_confirmed and p_items_frame is not None:
@@ -1163,6 +1231,7 @@ def capture_and_assess_battle_log(
                         p_items_boxes,
                         p_items,
                         settle_delay_s=settle_delay_s,
+                        cal=scaled_cal,
                     )
                     gestures += p_exp_g
                     p_ok = True
@@ -1173,6 +1242,7 @@ def capture_and_assess_battle_log(
                         p_items_frame,
                         p_items_boxes,
                         settle_delay_s=settle_delay_s,
+                        cal=scaled_cal,
                     )
                     gestures += p_item_g
                 if p_ok:
@@ -1189,6 +1259,7 @@ def capture_and_assess_battle_log(
                 player_frame,
                 p_boxes,
                 settle_delay_s=settle_delay_s,
+                cal=scaled_cal,
             )
             gestures += p_item_g
             if p_ok:

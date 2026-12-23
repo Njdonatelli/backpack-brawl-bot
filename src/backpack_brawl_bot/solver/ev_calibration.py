@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -27,8 +28,32 @@ from backpack_brawl_bot.solver.synergy import load_wiki_synergy_index
 
 _DEFAULT_GHOSTS_PATH = Path("data/mined_ghosts.json")
 DEFAULT_EV_WEIGHTS_PATH = Path("data/ev_weights_calibrated.json")
+SEASON_8_MIN_RUN_DATE: str = "2026-12-19"
+SEASON_8_MIN_RUN_PREFIX: str = "run_20261219_"
+MIN_VALID_ROUND: int = 1
+MAX_VALID_ROUND: int = 25
+_RUN_DATE_RE = re.compile(r"^run_(\d{8})_")
 _HIGH_TROPHY_RANKS: frozenset[str] = frozenset({"diamond", "heroic", "legendary"})
 _LOW_TROPHY_RANKS: frozenset[str] = frozenset({"bronze", "silver"})
+
+
+def _normalize_min_run_date(min_run_date: str | None) -> str | None:
+    if not min_run_date:
+        return None
+    cleaned = min_run_date.strip().lower()
+    if not cleaned or cleaned in ("all", "none"):
+        return None
+    digits = re.sub(r"[^0-9]", "", cleaned)
+    return digits[:8] if len(digits) >= 8 else None
+
+
+def _run_meets_min_date(path: Path, min_date_digits: str | None) -> bool:
+    if min_date_digits is None:
+        return True
+    m = _RUN_DATE_RE.match(path.name)
+    if not m:
+        return False
+    return m.group(1) >= min_date_digits
 
 
 @dataclass(frozen=True)
@@ -128,7 +153,10 @@ def _extract_explicit_cohorts(
             row_hero = str(row.get("hero") or row.get("hero_name") or "").strip().lower()
             if filter_hero and row_hero and row_hero != hero_lower:
                 continue
-            round_num = int(row.get("round_num", row.get("round", 1)))
+            raw_round = int(row.get("round_num", row.get("round", 1)))
+            if not (MIN_VALID_ROUND <= raw_round <= MAX_VALID_ROUND):
+                continue
+            round_num = raw_round
             rank = str(row.get("rank") or "").strip().lower()
             trophies = int(row.get("trophies", 0))
             unlocked = int(row.get("unlocked_cells", max(14, min(50, 14 + round_num * 2))))
@@ -186,20 +214,25 @@ def extract_combat_cohorts_from_runs(
     *,
     hero: str = "enoch",
     max_files: int = 80,
+    min_run_date: str | None = None,
 ) -> tuple[list[_GhostSample], list[_GhostSample]]:
     """Extract empirical WIN (positive) and LOSS (negative) board cohorts from ``runs/*.jsonl``.
 
-    Reconstructs per-round acquired item boards from ``live_start`` + ``SHOP`` ``bought_names`` /
-    ``board_items`` paired with ``battle_log_assessment`` outcomes. Pure and read-only.
+    Reconstructs per-round acquired item boards from ``live_start`` + ``random_hero_detected`` +
+    ``SHOP`` ``bought_names`` / ``board_items`` paired with ``battle_log_assessment`` outcomes.
+    Clamps/filters rounds to ``1..25`` and supports Season 8 ``min_run_date`` filtering.
     """
     if not runs_dir.is_dir():
         return [], []
     hero_lower = hero.strip().lower() or "enoch"
+    if hero_lower == "random":
+        return [], []
+    min_date_digits = _normalize_min_run_date(min_run_date)
     win_samples: list[_GhostSample] = []
     loss_samples: list[_GhostSample] = []
 
     run_files = sorted(
-        runs_dir.glob("run_*.jsonl"),
+        (p for p in runs_dir.glob("run_*.jsonl") if _run_meets_min_date(p, min_date_digits)),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )[:max_files]
@@ -227,12 +260,20 @@ def extract_combat_cohorts_from_runs(
                 run_hero = str(rec.get("hero") or "").strip().lower()
                 acquired = []
                 last_unlocked = 16
+                last_round = 1
+                continue
+            if ev_name == "random_hero_detected":
+                rolled = str(rec.get("rolled_hero") or "").strip().lower()
+                if rolled and rolled != "random":
+                    run_hero = rolled
                 continue
             if run_hero and run_hero != hero_lower:
                 continue
             if rec.get("screen") == "SHOP":
                 if rec.get("round_num") is not None:
-                    last_round = max(1, int(rec["round_num"]))
+                    raw_r = int(rec["round_num"])
+                    if MIN_VALID_ROUND <= raw_r <= MAX_VALID_ROUND:
+                        last_round = raw_r
                 if rec.get("unlocked_cells") is not None:
                     last_unlocked = max(12, min(54, int(rec["unlocked_cells"])))
                 raw_board = rec.get("board_items")
@@ -253,10 +294,12 @@ def extract_combat_cohorts_from_runs(
                 outcome = str(rec.get("outcome") or "").strip().upper()
                 if outcome not in ("WIN", "LOSS") or not acquired:
                     continue
-                r_num = int(rec.get("round_num") or last_round)
+                raw_r = int(rec.get("round_num") or last_round)
+                if not (MIN_VALID_ROUND <= raw_r <= MAX_VALID_ROUND):
+                    continue
                 sample = _GhostSample(
                     item_ids=tuple(acquired),
-                    round_num=max(1, r_num),
+                    round_num=raw_r,
                     unlocked_cells=last_unlocked,
                     stamina_regen=1.15 if hero_lower == "enoch" else 1.05,
                 )
@@ -267,6 +310,7 @@ def extract_combat_cohorts_from_runs(
             elif ev_name == "match_summary":
                 acquired = []
                 last_unlocked = 16
+                last_round = 1
     return win_samples, loss_samples
 
 
@@ -278,6 +322,7 @@ def calibrate_ev_weights_from_ghosts(
     samples_per_cohort: int = 12,
     seed: int = 42,
     runs_dir: Path | None = None,
+    min_run_date: str | None = None,
 ) -> EvCalibrationReport:
     """Calibrate ``EvWeights`` for ``hero`` from empirical runs or mined ghost profiles.
 
@@ -316,10 +361,51 @@ def calibrate_ev_weights_from_ghosts(
     late_samples: list[_GhostSample] = []
     early_samples: list[_GhostSample] = []
     if runs_dir is not None:
-        win_c, loss_c = extract_combat_cohorts_from_runs(runs_dir, catalog, hero=hero_lower)
+        win_c, loss_c = extract_combat_cohorts_from_runs(
+            runs_dir,
+            catalog,
+            hero=hero_lower,
+            min_run_date=min_run_date,
+        )
         if len(win_c) >= 2 and len(loss_c) >= 2:
-            late_samples, early_samples = win_c, loss_c
-            notes.append(f"empirical_runs_jsonl(wins={len(win_c)},losses={len(loss_c)})")
+            # Verify positive EV separation before adopting empirical WIN vs LOSS cohorts;
+            # round-confounded cohorts (late losses larger than early wins) invert EV weights.
+            probe_w = EvWeights()
+            win_ev = _mean(
+                [
+                    evaluate_board(
+                        s.item_ids,
+                        catalog,
+                        hero=hero_lower,
+                        round_num=s.round_num,
+                        unlocked_cells=s.unlocked_cells,
+                        hero_stamina_regen=s.stamina_regen,
+                        weights=probe_w,
+                    ).total_ev
+                    for s in win_c
+                ]
+            )
+            loss_ev = _mean(
+                [
+                    evaluate_board(
+                        s.item_ids,
+                        catalog,
+                        hero=hero_lower,
+                        round_num=s.round_num,
+                        unlocked_cells=s.unlocked_cells,
+                        hero_stamina_regen=s.stamina_regen,
+                        weights=probe_w,
+                    ).total_ev
+                    for s in loss_c
+                ]
+            )
+            if win_ev - loss_ev >= 0.0:
+                late_samples, early_samples = win_c, loss_c
+                notes.append(f"empirical_runs_jsonl(wins={len(win_c)},losses={len(loss_c)})")
+            else:
+                notes.append(
+                    f"rejected_negative_ev_separation_empirical(sep={win_ev - loss_ev:.2f})"
+                )
     if not late_samples or not early_samples:
         late_samples, early_samples = _extract_explicit_cohorts(payload, hero_lower)
 
@@ -541,8 +627,14 @@ def calibrate_ev_weights_from_ghosts(
 def save_calibrated_ev_weights(
     reports: dict[str, EvCalibrationReport],
     output_path: Path = DEFAULT_EV_WEIGHTS_PATH,
+    *,
+    min_run_date: str | None = SEASON_8_MIN_RUN_DATE,
 ) -> Path:
-    """Atomically merge per-hero ``EvCalibrationReport`` weights into ``output_path``."""
+    """Atomically merge per-hero ``EvCalibrationReport`` weights into ``output_path``.
+
+    Rejects any cohort with negative ``ev_separation < 0`` (and strips stale inverted or
+    ``random`` entries already on disk) so inverted weights never pollute ``board_ev``.
+    """
     existing: dict[str, Any] = {}
     if output_path.is_file():
         try:
@@ -551,10 +643,21 @@ def save_calibrated_ev_weights(
                 existing = loaded
         except (OSError, json.JSONDecodeError):
             existing = {}
-    by_hero = existing.get("by_hero") if isinstance(existing.get("by_hero"), dict) else {}
+    raw_by_hero = existing.get("by_hero") if isinstance(existing.get("by_hero"), dict) else {}
+    by_hero: dict[str, Any] = {
+        k: v
+        for k, v in raw_by_hero.items()
+        if isinstance(k, str)
+        and k.strip().lower() not in ("", "random")
+        and isinstance(v, dict)
+        and float(v.get("ev_separation", 0.0)) >= 0.0
+    }
     for hero_key, rep in reports.items():
         key = hero_key.strip().lower()
-        if not key:
+        if not key or key == "random":
+            continue
+        if rep.ev_separation < 0.0:
+            by_hero.pop(key, None)
             continue
         by_hero[key] = {
             "weights": asdict(rep.recommended_weights),
@@ -566,8 +669,11 @@ def save_calibrated_ev_weights(
             "calibrated_synergy_bias": rep.calibrated_synergy_bias,
             "notes": list(rep.notes),
         }
+    min_date_digits = _normalize_min_run_date(min_run_date)
     payload = {
         "generated_at": datetime.now(UTC).isoformat(),
+        "season": "8.1.1" if (min_date_digits and min_date_digits >= "20261219") else None,
+        "min_run_date": min_run_date,
         "by_hero": dict(sorted(by_hero.items())),
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)

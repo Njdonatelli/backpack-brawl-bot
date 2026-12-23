@@ -5,9 +5,17 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import networkx as nx
+
+from backpack_brawl_bot.models.ability_parser import (
+    ParsedItemAbilities,
+    derive_star_tag_filter_and_bonus,
+    parse_encyclopedia_item,
+)
 from backpack_brawl_bot.models.catalog import Catalog
 from backpack_brawl_bot.models.schemas import (
     Coord,
@@ -66,16 +74,13 @@ _KNOWN_RECIPES: tuple[tuple[str, str, str, float], ...] = (
     ("harvest_pumpkin", "lantern", "jack_o_lantern", 14.0),
     ("jack_o_lantern", "black_cat", "cat_o_lantern", 16.0),
     ("jack_o_lantern", "broom", "scarecrow", 16.0),
-    ("harvest_pumpkin", "graveyard_soil", "pumpkin_patch", 14.0),
     ("eyeball", "water_potion", "eyeball_vessel", 12.0),
     ("cemetery_sweeper", "hag_s_hat", "flying_broomstick", 16.0),
     ("broom", "graveyard_soil", "cemetery_sweeper", 14.0),
     ("candy_corn", "boo_bar", "trick_or_treat_bucket", 13.0),
     ("candy_corn", "harvest_skull", "cursed_candy", 14.0),
-    ("harvest_skull", "spiderweb", "rebirth_mask", 15.0),
     ("cave_bat", "eyeball", "all_seeing_bat", 14.0),
     ("cave_bat", "ancient_soul", "haunted_bat", 14.0),
-    ("bat_visor", "vampire_worm", "bloodsucker_s_visage", 15.0),
     # Ronan
     ("wooden_buckler", "tusk", "spiked_shield", 14.0),
     ("training_blade", "whetstone", "hooked_blade", 12.0),
@@ -1246,6 +1251,345 @@ def _is_ocr_junk_unlocked_entry(entry: dict[str, Any]) -> bool:
     return slug.startswith(("locked", "undiscovered", "ndiscovered"))
 
 
+_STRIPPED_TYPO_ITEM_IDS: frozenset[str] = frozenset({"twilight_scarb"})
+
+
+def _ensure_4_connected_coords(cells: Sequence[Coord]) -> tuple[Coord, ...]:
+    """Deduplicate `cells` and retain only the largest 4-connected component."""
+    unique = sorted({(c.row, c.col) for c in cells})
+    if len(unique) <= 1:
+        return tuple(Coord(row=r, col=c) for r, c in unique)
+    remaining = set(unique)
+    components: list[list[tuple[int, int]]] = []
+    while remaining:
+        start = min(remaining)
+        comp: list[tuple[int, int]] = []
+        stack = [start]
+        remaining.remove(start)
+        while stack:
+            r, c = stack.pop()
+            comp.append((r, c))
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nb = (r + dr, c + dc)
+                if nb in remaining:
+                    remaining.remove(nb)
+                    stack.append(nb)
+        components.append(sorted(comp))
+    if len(components) == 1:
+        return tuple(Coord(row=r, col=c) for r, c in components[0])
+    components.sort(key=lambda comp: (-len(comp), comp[0]))
+    return tuple(Coord(row=r, col=c) for r, c in components[0])
+
+
+# Season 6-8 Emerald-rank Hero Relics missing from legacy wiki.gg dumps (verified live v8.1.2 S8+).
+_SEASON8_RELIC_UNLOCK_OVERRIDES: dict[str, str] = {
+    "dormant_dragon_egg": "skara",
+    "phylactery_truffle": "mycella",
+    "templar_s_signet_ring": "maximus",
+}
+
+
+def _load_relic_unlock_heroes(
+    wikigg_items: dict[str, WikiItem],
+    wikigg_heroes_path: Path | None,
+) -> dict[str, str]:
+    """Build `relic_id -> unlock_hero_slug` from wiki.gg item & hero rank-unlock metadata."""
+    unlocks: dict[str, str] = dict(_SEASON8_RELIC_UNLOCK_OVERRIDES)
+    for wiki_id, wiki_item in wikigg_items.items():
+        if (wiki_item.rarity or "").strip().lower() != "relic":
+            continue
+        raw_hero = (wiki_item.hero or "").strip()
+        if raw_hero and raw_hero.lower() != "shared":
+            unlocks[wiki_id] = slugify_name(raw_hero)
+
+    if wikigg_heroes_path is not None and wikigg_heroes_path.is_file():
+        try:
+            raw_heroes = json.loads(wikigg_heroes_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw_heroes = {}
+        heroes_block = raw_heroes.get("heroes") if isinstance(raw_heroes, dict) else None
+        if isinstance(heroes_block, dict):
+            for hk, hd in heroes_block.items():
+                if not isinstance(hd, dict):
+                    continue
+                rank_unlocks = hd.get("rank_unlocks")
+                if not isinstance(rank_unlocks, dict):
+                    continue
+                emerald_name = str(rank_unlocks.get("emerald") or "").strip()
+                if emerald_name:
+                    relic_slug = slugify_name(emerald_name)
+                    if relic_slug and relic_slug not in unlocks:
+                        unlocks[relic_slug] = slugify_name(str(hk))
+    return unlocks
+
+
+def _build_official_starting_hero_bags(official_payload: dict[str, Any]) -> dict[str, str]:
+    """Map every `rarity == 'Unique'` item in `heroes[h]['starting_backpack']` to its hero key."""
+    heroes_block = official_payload.get("heroes")
+    items_block = official_payload.get("items")
+    if not isinstance(heroes_block, dict) or not isinstance(items_block, dict):
+        return {}
+    starting_bags: dict[str, str] = {}
+    for hk, hd in heroes_block.items():
+        if not isinstance(hd, dict):
+            continue
+        for raw_id in hd.get("starting_backpack") or ():
+            iid = str(raw_id).strip()
+            rec = items_block.get(iid)
+            if (
+                isinstance(rec, dict)
+                and rec.get("cells")
+                and str(rec.get("rarity") or "").strip().lower() == "unique"
+            ):
+                starting_bags[iid] = str(hk).strip().lower()
+    return starting_bags
+
+
+def _build_item_from_official(
+    item_id: str,
+    rec: dict[str, Any],
+    *,
+    parsed: ParsedItemAbilities,
+    starting_hero_bags: dict[str, str],
+    relic_unlock_heroes: dict[str, str],
+    hero_override: str | None = None,
+    apply_geometry: bool = True,
+    wiki_fallback: WikiItem | None = None,
+) -> ItemDef:
+    """Build a canonical Season 8 `ItemDef` directly from `official_encyclopedia.json` + `ability_parser`."""
+    name = str(rec.get("name") or item_id.replace("_", " ").title())
+    rarity = str(rec.get("rarity") or "common").strip().lower()
+    raw_types = tuple(str(t).strip() for t in (rec.get("types") or ()) if str(t).strip())
+    is_bag = any(t.lower() == "bag" for t in raw_types)
+
+    raw_hero = str(rec.get("hero") or "").strip()
+    if rarity == "relic":
+        hero = "Shared"
+        unlock_hero = relic_unlock_heroes.get(item_id, "")
+    else:
+        if raw_hero.lower() in ("", "shared", "none", "debuff mechanics", "unique selection"):
+            hero = hero_override or "Shared"
+        else:
+            hero = raw_hero
+        unlock_hero = ""
+
+    is_starting_hero_bag = rarity == "unique" and item_id in starting_hero_bags
+    is_round8_unique = rarity == "unique" and item_id not in starting_hero_bags
+
+    raw_cost = int(rec.get("cost") or 0)
+    cost = raw_cost if raw_cost > 0 else _RARITY_BASE_COST.get(rarity, 4)
+    sell_value = max(1, (cost + 1) // 2)
+
+    dmg_min = max(0.0, float(rec["damage_min"])) if rec.get("damage_min") is not None else 0.0
+    dmg_max = max(0.0, float(rec["damage_max"])) if rec.get("damage_max") is not None else 0.0
+    accuracy = (
+        min(max(float(rec["accuracy"]) / 100.0, 0.0), 1.5)
+        if rec.get("accuracy") is not None
+        else 1.0
+    )
+    stamina_cost = (
+        max(0.0, float(rec["stamina_cost"])) if rec.get("stamina_cost") is not None else 0.0
+    )
+    if rec.get("cooldown") is not None:
+        cooldown = max(0.0, float(rec["cooldown"]))
+    else:
+        periodic_cd = next(
+            (cl.cadence_s for cl in parsed.clauses if cl.trigger_kind == "periodic" and cl.cadence_s > 0.0),
+            0.0,
+        )
+        if periodic_cd > 0.0:
+            cooldown = periodic_cd
+        elif wiki_fallback is not None and wiki_fallback.cooldown is not None:
+            cooldown = max(0.0, float(wiki_fallback.cooldown))
+        else:
+            cooldown = 0.0
+    crit_chance = (
+        min(max(float(rec["crit_chance"]) / 100.0, 0.0), 1.0)
+        if rec.get("crit_chance") is not None
+        else 0.05
+    )
+    crit_damage = (
+        max(float(rec["crit_damage"]) / 100.0, 0.0)
+        if rec.get("crit_damage") is not None
+        else 0.5
+    )
+    combat = {
+        "damage_min": dmg_min,
+        "damage_max": dmg_max,
+        "accuracy": accuracy,
+        "stamina_cost": stamina_cost,
+        "cooldown": cooldown,
+        "crit_chance": crit_chance,
+        "crit_damage": crit_damage,
+    }
+
+    tag_list: list[str] = []
+    seen_tags: set[str] = set()
+
+    def _add_tag(raw: str) -> None:
+        norm = slugify_name(raw)
+        if not norm or len(norm) < 2 or norm in seen_tags:
+            return
+        if norm == "bag" and not is_bag:
+            return
+        seen_tags.add(norm)
+        tag_list.append(norm)
+
+    if is_bag:
+        _add_tag("bag")
+    for raw_t in raw_types:
+        _add_tag(raw_t)
+        for part in raw_t.split():
+            _add_tag(part)
+    for exp_t in sorted(parsed.expanded_types):
+        _add_tag(exp_t)
+    if dmg_max > 0.0:
+        _add_tag("weapon")
+    if hero.strip().lower() not in ("", "shared"):
+        _add_tag(hero)
+    if not tag_list:
+        _add_tag("accessory")
+    tags = tuple(tag_list)
+
+    ability_lines = [
+        f"{ab.get('trigger')}: {' '.join(ab.get('effects') or ())}"
+        if ab.get("trigger")
+        else " ".join(ab.get("effects") or ())
+        for ab in (rec.get("abilities") or ())
+        if isinstance(ab, dict)
+    ]
+    synthetic_entry: dict[str, Any] = {
+        "name": name,
+        "hero": hero,
+        "is_bag": is_bag,
+        "effects": ability_lines,
+    }
+    effects = _extract_effects(synthetic_entry, tags)
+
+    raw_cells = rec.get("cells") or []
+    if apply_geometry and raw_cells:
+        cells = _ensure_4_connected_coords(
+            tuple(Coord(row=int(r), col=int(c)) for r, c in raw_cells)
+        )
+    else:
+        cells = _infer_cells(synthetic_entry, tags)
+
+    star_tf, star_bonus = derive_star_tag_filter_and_bonus(parsed)
+    raw_stars = rec.get("stars") or []
+    if apply_geometry and raw_stars:
+        stars = tuple(
+            StarOffset(row=int(r), col=int(c), tag_filter=star_tf, bonus=star_bonus)
+            for r, c in raw_stars
+        )
+    else:
+        stars = ()
+
+    bag_bonus_tags: tuple[str, ...] = ()
+    bag_bonus_value = 0.0
+    if is_bag and parsed.bag_spec is not None:
+        bag_bonus_tags = tuple(parsed.bag_spec.eligible_tags)
+        bag_bonus_value = float(parsed.bag_spec.bonus_value)
+
+    base_power = _infer_base_power(rarity, cost, combat, effects, is_bag)
+
+    return ItemDef(
+        id=item_id,
+        name=name,
+        cost=cost,
+        sell_value=sell_value,
+        rarity=rarity,
+        tags=tags,
+        cells=cells,
+        stars=stars,
+        base_power=base_power,
+        is_bag=is_bag,
+        bag_bonus_tags=bag_bonus_tags,
+        bag_bonus_value=bag_bonus_value,
+        hero=hero,
+        stamina_cost=stamina_cost,
+        cooldown=cooldown,
+        damage_min=dmg_min,
+        damage_max=dmg_max,
+        accuracy=accuracy,
+        crit_chance=crit_chance,
+        crit_damage=crit_damage,
+        armor_gain=effects["armor_gain"],
+        thorns_gain=effects["thorns_gain"],
+        heal_amount=effects["heal_amount"],
+        poison_apply=effects["poison_apply"],
+        burn_apply=effects["burn_apply"],
+        curse_apply=effects["curse_apply"],
+        bleed_apply=effects["bleed_apply"],
+        lifesteal_gain=effects["lifesteal_gain"],
+        unlock_hero=unlock_hero,
+        is_starting_hero_bag=is_starting_hero_bag,
+        is_round8_unique=is_round8_unique,
+        subtypes=tuple(sorted(parsed.subtypes)),
+        star_target_tags=tuple(sorted(parsed.star_target_tags)),
+        mechanics_produced=tuple(sorted(parsed.mechanics_produced)),
+        mechanics_consumed=tuple(sorted(parsed.mechanics_consumed)),
+        requires_distinct_star_types=bool(parsed.requires_distinct_star_types),
+        requires_empty_star=bool(parsed.requires_empty_star),
+    )
+
+
+def _wiki_item_to_raw_entry(wiki_item: WikiItem) -> dict[str, Any]:
+    """Convert a `WikiItem` into the raw dict shape expected by `parse_encyclopedia_item`."""
+    return {
+        "name": wiki_item.name,
+        "hero": wiki_item.hero,
+        "rarity": wiki_item.rarity,
+        "types": list(wiki_item.types),
+        "cost": wiki_item.cost,
+        "cooldown": wiki_item.cooldown,
+        "stamina_cost": wiki_item.stamina_cost,
+        "cells": [[r, c] for r, c in wiki_item.cells],
+        "stars": [[r, c] for r, c in wiki_item.stars],
+        "abilities": [
+            {"trigger": ab.trigger or "", "effects": list(ab.effects)}
+            for ab in wiki_item.abilities
+        ],
+    }
+
+
+def _enrich_item_with_parsed(
+    item: ItemDef,
+    parsed: ParsedItemAbilities,
+    *,
+    update_stars: bool = True,
+    update_bag: bool = True,
+) -> ItemDef:
+    """Attach parsed subtypes, star metadata, bag bonuses, and mechanics to a fallback `ItemDef`."""
+    star_tf, star_bonus = derive_star_tag_filter_and_bonus(parsed)
+    updates: dict[str, Any] = {
+        "subtypes": tuple(sorted(parsed.subtypes)),
+        "star_target_tags": tuple(sorted(parsed.star_target_tags)),
+        "mechanics_produced": tuple(sorted(parsed.mechanics_produced)),
+        "mechanics_consumed": tuple(sorted(parsed.mechanics_consumed)),
+        "requires_distinct_star_types": bool(parsed.requires_distinct_star_types),
+        "requires_empty_star": bool(parsed.requires_empty_star),
+    }
+    if update_stars and item.stars:
+        updates["stars"] = tuple(
+            StarOffset(row=s.row, col=s.col, tag_filter=star_tf, bonus=star_bonus)
+            for s in item.stars
+        )
+    if update_bag and item.is_bag and parsed.bag_spec is not None:
+        updates["bag_bonus_tags"] = tuple(parsed.bag_spec.eligible_tags)
+        updates["bag_bonus_value"] = float(parsed.bag_spec.bonus_value)
+    return item.model_copy(update=updates)
+
+
+def _would_create_cycle(dag: nx.DiGraph, ingredients: Sequence[str], result_id: str) -> bool:
+    """Return True if adding edges `ing -> result_id` introduces a self-loop or cycle."""
+    if result_id in ingredients:
+        return True
+    if result_id not in dag:
+        return False
+    descendants = nx.descendants(dag, result_id)
+    return any(ing in descendants for ing in ingredients)
+
+
 def load_full_catalog(
     items_path: Path | None = None,
     recipes_path: Path | None = None,
@@ -1258,15 +1602,21 @@ def load_full_catalog(
     *,
     use_compiled: bool = True,
 ) -> Catalog:
-    """Build canonical catalog from wiki.gg, official encyclopedia, enrichment, in-game shapes, and clean unlocked OCR.
+    """Build canonical Season 8 catalog with `official_encyclopedia.json` as primary source of truth.
+
+    Precedence:
+      1. `data/official_encyclopedia.json` (primary stats, abilities, 4-connected cells, stars,
+         recipes, hero ownership, Starting Hero Bag vs Round-8 Unique partitioning, and all 34 Bags
+         parsed via `models/ability_parser.py`).
+      2. `data/wikigg_items.json` / `data/wikigg_recipes.json` (fallback for items absent from the
+         official encyclopedia, plus `unlock_hero` metadata for Relics).
+      3. `data/unlocked_catalog.json` and `data/wiki_catalog_enrichment.json` (legacy fallbacks
+         for items absent from both primary sources).
+      4. `data/ingame_catalog_shapes.json` (verified live screenshot geometry overrides, retaining
+         parsed `StarOffset.tag_filter` and data-driven `StarOffset.bonus`).
 
     Synthetic starter seeds (`items_starter.json` / `recipes_starter.json`) are excluded by
-    default so placeholder crafts (`honed_sword`, etc.) cannot pollute live gameplay; pass
-    explicit `items_path` / `recipes_path` only for isolated unit fixtures.
-
-    When called with all default paths and `use_compiled=True`, loads the pre-compiled
-    `data/catalog_compiled.json` artifact if present and fresh, falling back transparently
-    to a live multi-source merge when missing or stale.
+    default; pass explicit `items_path` / `recipes_path` only for isolated unit fixtures.
     """
     if (
         use_compiled
@@ -1292,6 +1642,7 @@ def load_full_catalog(
     resolved_wikigg_recipes = wikigg_recipes_path or (repo_root / "data" / "wikigg_recipes.json")
     resolved_ingame_shapes = ingame_shapes_path or (repo_root / "data" / "ingame_catalog_shapes.json")
     resolved_official = official_encyclopedia_path or (repo_root / "data" / "official_encyclopedia.json")
+    resolved_wikigg_heroes = resolved_wikigg_items.parent / "wikigg_heroes.json"
 
     starter_items: dict[str, ItemDef] = {}
     if items_path is not None and items_path.exists():
@@ -1299,27 +1650,179 @@ def load_full_catalog(
         starter_items = {
             entry["id"]: ItemDef.model_validate(entry)
             for entry in items_raw.get("items", [])
+            if entry.get("id") not in _STRIPPED_TYPO_ITEM_IDS
         }
     items: dict[str, ItemDef] = dict(starter_items)
     verified_geometry_ids: set[str] = set()
     verified_star_ids: set[str] = set()
+    official_built_ids: set[str] = set()
+    parsed_official_map: dict[str, ParsedItemAbilities] = {}
 
+    # Keep placeholder baseline comparisons working when caller disables enrichment_path
+    # without overriding wikigg_items_path or official_encyclopedia_path.
+    apply_verified_geometry = (
+        resolved_enrichment.exists()
+        or wikigg_items_path is not None
+        or official_encyclopedia_path is not None
+    )
+
+    wikigg_items: dict[str, WikiItem] = {}
+    if resolved_wikigg_items.exists():
+        wikigg_items = {
+            wid: witem
+            for wid, witem in load_wikigg_items(resolved_wikigg_items).items()
+            if wid not in _STRIPPED_TYPO_ITEM_IDS
+        }
+    relic_unlock_heroes = _load_relic_unlock_heroes(wikigg_items, resolved_wikigg_heroes)
+
+    # 1. PRIMARY: official_encyclopedia.json
+    official_items_raw: dict[str, dict[str, Any]] = {}
+    official_starting_bags: dict[str, str] = {}
+    if resolved_official.exists():
+        official_payload = json.loads(resolved_official.read_text(encoding="utf-8"))
+        official_items_raw = official_payload.get("items") or {}
+        official_hero_map = _build_official_hero_map(official_payload)
+        official_starting_bags = _build_official_starting_hero_bags(official_payload)
+        for off_id, off_rec in official_items_raw.items():
+            if (
+                off_id in _STRIPPED_TYPO_ITEM_IDS
+                or not isinstance(off_rec, dict)
+                or not off_rec.get("cells")
+            ):
+                continue
+            off_hero_override = official_hero_map.get(off_id)
+            parsed = parse_encyclopedia_item(
+                off_id,
+                off_rec,
+                starting_hero_bags=official_starting_bags,
+                hero_override=off_hero_override,
+            )
+            parsed_official_map[off_id] = parsed
+            built = _build_item_from_official(
+                off_id,
+                off_rec,
+                parsed=parsed,
+                starting_hero_bags=official_starting_bags,
+                relic_unlock_heroes=relic_unlock_heroes,
+                hero_override=off_hero_override,
+                apply_geometry=apply_verified_geometry,
+                wiki_fallback=wikigg_items.get(off_id),
+            )
+            if off_id in starter_items:
+                merged_tags = tuple(dict.fromkeys((*built.tags, *starter_items[off_id].tags)))
+                if not built.is_bag:
+                    merged_tags = tuple(t for t in merged_tags if t != "bag")
+                built = built.model_copy(update={"tags": merged_tags})
+            items[off_id] = built
+            official_built_ids.add(off_id)
+            if apply_verified_geometry and off_rec.get("cells"):
+                verified_geometry_ids.add(off_id)
+            if apply_verified_geometry:
+                # Official encyclopedia is authoritative even when an item legitimately has 0 stars.
+                verified_star_ids.add(off_id)
+
+    # 2. FALLBACK 1: wikigg_items.json (only for items absent from official_encyclopedia.json)
+    for wiki_id, wiki_item in wikigg_items.items():
+        if wiki_id in official_built_ids:
+            continue
+        raw_entry = _wiki_item_to_raw_entry(wiki_item)
+        parsed_wiki = parse_encyclopedia_item(wiki_id, raw_entry)
+        if wiki_id not in items:
+            built_wiki = _build_item_from_wikigg(
+                wiki_item, apply_wiki_geometry=apply_verified_geometry
+            )
+            built_wiki = _enrich_item_with_parsed(built_wiki, parsed_wiki)
+            if built_wiki.rarity.strip().lower() == "relic":
+                built_wiki = built_wiki.model_copy(
+                    update={
+                        "hero": "Shared",
+                        "unlock_hero": relic_unlock_heroes.get(wiki_id, ""),
+                    }
+                )
+            items[wiki_id] = built_wiki
+            if apply_verified_geometry and wiki_item.cells:
+                verified_geometry_ids.add(wiki_id)
+            if apply_verified_geometry and wiki_item.stars:
+                verified_star_ids.add(wiki_id)
+            continue
+
+        # Merge into explicit starter item fixture when official_encyclopedia is absent.
+        existing_item = items[wiki_id]
+        wiki_update: dict[str, Any] = {}
+        if apply_verified_geometry:
+            if wiki_item.cells:
+                wiki_update["cells"] = _ensure_4_connected_coords(
+                    tuple(Coord(row=r, col=c) for r, c in wiki_item.cells)
+                )
+                verified_geometry_ids.add(wiki_id)
+            if wiki_item.stars:
+                star_tf, star_bonus = derive_star_tag_filter_and_bonus(parsed_wiki)
+                wiki_update["stars"] = tuple(
+                    StarOffset(row=r, col=c, tag_filter=star_tf, bonus=star_bonus)
+                    for r, c in wiki_item.stars
+                )
+                verified_star_ids.add(wiki_id)
+        if wiki_item.cooldown is not None and existing_item.cooldown == 0.0:
+            wiki_update["cooldown"] = float(wiki_item.cooldown)
+        if wiki_item.damage_max is not None and existing_item.damage_max == 0.0:
+            wiki_update["damage_min"] = float(wiki_item.damage_min or 0.0)
+            wiki_update["damage_max"] = float(wiki_item.damage_max)
+        if (
+            wiki_item.stamina_cost is not None
+            and existing_item.stamina_cost == 0.0
+            and existing_item.damage_max == 0.0
+        ):
+            wiki_update["stamina_cost"] = float(wiki_item.stamina_cost)
+        wiki_tags = _extract_wikigg_tags(wiki_item)
+        base_tags = existing_item.tags
+        if wiki_item.types:
+            wiki_is_bag = any(t.strip().lower() == "bag" for t in wiki_item.types)
+            if existing_item.is_bag != wiki_is_bag:
+                logging.getLogger(__name__).warning(
+                    "wiki.gg overrides is_bag for '%s': %s -> %s",
+                    wiki_id,
+                    existing_item.is_bag,
+                    wiki_is_bag,
+                )
+                wiki_update["is_bag"] = wiki_is_bag
+                if not wiki_is_bag:
+                    wiki_update["bag_bonus_tags"] = ()
+                    wiki_update["bag_bonus_value"] = 0.0
+            if not wiki_is_bag:
+                base_tags = tuple(t for t in base_tags if t != "bag")
+        merged_tags = tuple(dict.fromkeys((*base_tags, *wiki_tags)))
+        if merged_tags != existing_item.tags:
+            wiki_update["tags"] = merged_tags
+        if wiki_item.rarity:
+            wiki_rar = wiki_item.rarity.strip().lower()
+            if existing_item.rarity.strip().lower() == "common" and wiki_rar in (
+                "unique",
+                "relic",
+                "mythic",
+                "legendary",
+                "epic",
+            ):
+                wiki_update["rarity"] = wiki_rar
+        if (wiki_update.get("rarity") or existing_item.rarity).strip().lower() == "relic":
+            wiki_update["hero"] = "Shared"
+            wiki_update["unlock_hero"] = relic_unlock_heroes.get(wiki_id, "")
+        updated = existing_item.model_copy(update=wiki_update) if wiki_update else existing_item
+        items[wiki_id] = _enrich_item_with_parsed(updated, parsed_wiki, update_stars=False)
+
+    # 3. FALLBACK 2: unlocked_catalog.json (only for items missing from official + wiki.gg)
     unlocked_raw: list[dict[str, Any]] = (
         json.loads(resolved_unlocked.read_text(encoding="utf-8"))
         if resolved_unlocked.exists()
         else []
     )
-
-    # Track slugs added from unlocked_catalog.json so real duplicates get unique IDs,
-    # while purging OCR noise rows ("Locked!", "Leve", hero headers, etc.).
     seen_unlocked_ids: set[str] = set()
     for entry in unlocked_raw:
         if not isinstance(entry, dict) or _is_ocr_junk_unlocked_entry(entry):
             continue
         base_slug = slugify_name(str(entry["name"])) or "unknown_item"
-        hero_slug = slugify_name(str(entry.get("hero") or "shared"))
-
-        if base_slug in starter_items and base_slug not in seen_unlocked_ids:
+        if base_slug in _STRIPPED_TYPO_ITEM_IDS or base_slug in official_built_ids:
+            continue
+        if base_slug in starter_items and base_slug not in seen_unlocked_ids and base_slug not in wikigg_items:
             built = _build_item_from_unlocked(entry, base_slug)
             starter = starter_items[base_slug]
             merged_tags = tuple(dict.fromkeys((*starter.tags, *built.tags)))
@@ -1346,197 +1849,32 @@ def load_full_catalog(
             )
             seen_unlocked_ids.add(base_slug)
             continue
+        if base_slug in items:
+            continue
+        items[base_slug] = _build_item_from_unlocked(entry, base_slug)
+        seen_unlocked_ids.add(base_slug)
 
-        item_id = base_slug
-        if item_id in items:
-            item_id = f"{base_slug}_{hero_slug}"
-            counter = 2
-            while item_id in items:
-                item_id = f"{base_slug}_{hero_slug}_{counter}"
-                counter += 1
-
-        items[item_id] = _build_item_from_unlocked(entry, item_id)
-        seen_unlocked_ids.add(item_id)
-
-    # When caller explicitly disables enrichment_path without overriding wikigg_items_path,
-    # still register missing wiki.gg items but defer exact wiki cell/star geometry so baseline
-    # vs. enriched placeholder comparisons remain valid.
-    apply_wiki_geometry = resolved_enrichment.exists() or wikigg_items_path is not None
-
-    if resolved_wikigg_items.exists():
-        wikigg_items = load_wikigg_items(resolved_wikigg_items)
-        for wiki_id, wiki_item in wikigg_items.items():
-            if wiki_id not in items:
-                items[wiki_id] = _build_item_from_wikigg(
-                    wiki_item, apply_wiki_geometry=apply_wiki_geometry
-                )
-                if apply_wiki_geometry and wiki_item.cells:
-                    verified_geometry_ids.add(wiki_id)
-                if apply_wiki_geometry and wiki_item.stars:
-                    verified_star_ids.add(wiki_id)
-                continue
-
-            existing_item = items[wiki_id]
-            wiki_update: dict[str, Any] = {}
-            if apply_wiki_geometry:
-                # Always prefer verified wiki.gg grid cells/stars over guessed unlocked defaults.
-                if wiki_item.cells:
-                    wiki_update["cells"] = tuple(Coord(row=r, col=c) for r, c in wiki_item.cells)
-                    verified_geometry_ids.add(wiki_id)
-                if wiki_item.stars:
-                    wiki_update["stars"] = tuple(
-                        StarOffset(row=r, col=c, tag_filter=(), bonus=2.0)
-                        for r, c in wiki_item.stars
-                    )
-                    verified_star_ids.add(wiki_id)
-            if wiki_item.cooldown is not None and existing_item.cooldown == 0.0:
-                wiki_update["cooldown"] = float(wiki_item.cooldown)
-            if wiki_item.damage_max is not None and existing_item.damage_max == 0.0:
-                wiki_update["damage_min"] = float(wiki_item.damage_min or 0.0)
-                wiki_update["damage_max"] = float(wiki_item.damage_max)
-            if (
-                wiki_item.stamina_cost is not None
-                and existing_item.stamina_cost == 0.0
-                and existing_item.damage_max == 0.0
-            ):
-                wiki_update["stamina_cost"] = float(wiki_item.stamina_cost)
-            wiki_tags = _extract_wikigg_tags(wiki_item)
-            base_tags = existing_item.tags
-            if wiki_item.types:
-                # Opus R8c C3: Require exact type token "bag" (never substring match) and log flips.
-                wiki_is_bag = any(t.strip().lower() == "bag" for t in wiki_item.types)
-                if existing_item.is_bag != wiki_is_bag:
-                    logging.getLogger(__name__).warning(
-                        "wiki.gg overrides is_bag for '%s': %s -> %s",
-                        wiki_id,
-                        existing_item.is_bag,
-                        wiki_is_bag,
-                    )
-                    wiki_update["is_bag"] = wiki_is_bag
-                    if not wiki_is_bag:
-                        wiki_update["bag_bonus_tags"] = ()
-                        wiki_update["bag_bonus_value"] = 0.0
-                if not wiki_is_bag:
-                    base_tags = tuple(t for t in base_tags if t != "bag")
-            merged_tags = tuple(dict.fromkeys((*base_tags, *wiki_tags)))
-            if merged_tags != existing_item.tags:
-                wiki_update["tags"] = merged_tags
-            if wiki_item.rarity:
-                wiki_rar = wiki_item.rarity.strip().lower()
-                if (
-                    existing_item.rarity.strip().lower() == "common"
-                    and wiki_rar in ("unique", "relic", "mythic", "legendary", "epic")
-                ):
-                    wiki_update["rarity"] = wiki_rar
-                    eff_is_bag = wiki_update.get("is_bag", existing_item.is_bag)
-                    if wiki_rar == "unique":
-                        if existing_item.cost < 10:
-                            wiki_update["cost"] = 10
-                        if not eff_is_bag and existing_item.base_power < 11.0:
-                            wiki_update["base_power"] = 11.5
-                    elif wiki_rar in ("mythic", "legendary") and not eff_is_bag and existing_item.base_power < 12.0:
-                        wiki_update["base_power"] = 14.0
-            if wiki_update:
-                items[wiki_id] = existing_item.model_copy(update=wiki_update)
-
-    official_items_raw: dict[str, dict[str, Any]] = {}
-    if resolved_official.exists():
-        official_payload = json.loads(resolved_official.read_text(encoding="utf-8"))
-        official_items_raw = official_payload.get("items") or {}
-        official_hero_map = _build_official_hero_map(official_payload)
-        for off_id, off_rec in official_items_raw.items():
-            if not isinstance(off_rec, dict) or not off_rec.get("cells"):
-                continue
-            off_hero = official_hero_map.get(off_id)
-            off_wiki = _official_entry_to_wiki_item(off_id, off_rec, hero_override=off_hero)
-            if off_id not in items:
-                items[off_id] = _build_item_from_wikigg(
-                    off_wiki, apply_wiki_geometry=apply_wiki_geometry
-                )
-                if apply_wiki_geometry and off_wiki.cells:
-                    verified_geometry_ids.add(off_id)
-                if apply_wiki_geometry and off_wiki.stars:
-                    verified_star_ids.add(off_id)
-                continue
-            existing_item = items[off_id]
-            off_update: dict[str, Any] = {}
-            if off_hero and (not existing_item.hero or existing_item.hero.strip().lower() in ("shared", "neutral")):
-                off_update["hero"] = off_hero
-            if apply_wiki_geometry and off_id not in verified_geometry_ids and off_wiki.cells:
-                off_update["cells"] = tuple(Coord(row=r, col=c) for r, c in off_wiki.cells)
-                verified_geometry_ids.add(off_id)
-            if apply_wiki_geometry and off_id not in verified_star_ids and off_wiki.stars:
-                off_update["stars"] = tuple(
-                    StarOffset(row=r, col=c, tag_filter=(), bonus=2.0)
-                    for r, c in off_wiki.stars
-                )
-                verified_star_ids.add(off_id)
-            if off_wiki.types:
-                # Opus R8c C3: Exact type equality "bag" + warning log on cross-source flip.
-                off_is_bag = any(t.strip().lower() == "bag" for t in off_wiki.types)
-                if existing_item.is_bag != off_is_bag:
-                    logging.getLogger(__name__).warning(
-                        "official_encyclopedia overrides is_bag for '%s': %s -> %s",
-                        off_id,
-                        existing_item.is_bag,
-                        off_is_bag,
-                    )
-                    off_update["is_bag"] = off_is_bag
-                    if not off_is_bag:
-                        off_update["bag_bonus_tags"] = ()
-                        off_update["bag_bonus_value"] = 0.0
-                if not off_is_bag and "bag" in existing_item.tags:
-                    off_tags = _extract_wikigg_tags(off_wiki)
-                    off_update["tags"] = tuple(
-                        dict.fromkeys(
-                            (*(t for t in existing_item.tags if t != "bag"), *off_tags)
-                        )
-                    )
-                elif off_is_bag and "bag" not in existing_item.tags:
-                    off_tags = _extract_wikigg_tags(off_wiki)
-                    off_update["tags"] = tuple(
-                        dict.fromkeys(("bag", *existing_item.tags, *off_tags))
-                    )
-            if off_wiki.rarity:
-                off_rar = off_wiki.rarity.strip().lower()
-                cur_rar = existing_item.rarity.strip().lower()
-                if (
-                    (cur_rar == "common" and off_rar in ("unique", "relic", "mythic", "legendary", "epic", "special"))
-                    or (cur_rar == "legendary" and off_rar == "unique")
-                    or (off_id == "reinforced_shield" and off_rar == "legendary")
-                    or (off_id == "toolbox" and off_rar == "rare")
-                ):
-                    off_update["rarity"] = off_rar
-                    eff_is_bag = off_update.get("is_bag", existing_item.is_bag)
-                    if off_rar == "unique":
-                        if existing_item.cost < 10:
-                            off_update["cost"] = 10
-                        if not eff_is_bag and existing_item.base_power < 11.0:
-                            off_update["base_power"] = 11.5
-                    elif off_rar == "legendary":
-                        if off_wiki.cost and off_wiki.cost > existing_item.cost:
-                            off_update["cost"] = int(off_wiki.cost)
-                        if not eff_is_bag and existing_item.base_power < 12.0:
-                            off_update["base_power"] = 14.0
-                    elif off_rar == "rare" and off_id == "toolbox" and off_wiki.cost:
-                        off_update["cost"] = int(off_wiki.cost)
-            if off_update:
-                items[off_id] = existing_item.model_copy(update=off_update)
-
+    # 4. FALLBACK 3: wiki_catalog_enrichment.json (only missing items or unverified shapes)
     enrichment_recipes: list[dict[str, Any]] = []
     if resolved_enrichment.exists():
         enrichment_raw = json.loads(resolved_enrichment.read_text(encoding="utf-8"))
         enrichment_items: dict[str, dict[str, Any]] = enrichment_raw.get("items") or {}
         enrichment_recipes = enrichment_raw.get("recipes") or []
-        # Register enrichment-only canonical items missing from wiki.gg/unlocked (e.g., Platemail).
         for e_id, e_rec in enrichment_items.items():
-            if e_id in items or not isinstance(e_rec, dict) or not e_rec.get("cells"):
+            if (
+                e_id in _STRIPPED_TYPO_ITEM_IDS
+                or e_id in items
+                or not isinstance(e_rec, dict)
+                or not e_rec.get("cells")
+            ):
                 continue
             e_name = str(e_rec.get("name") or e_id.replace("_", " ").title())
             e_rarity = str(e_rec.get("rarity") or "rare").lower()
             e_cost = int(e_rec.get("cost") or _RARITY_BASE_COST.get(e_rarity, 5))
             e_is_bag = bool(e_rec.get("is_bag", False))
-            e_cells = tuple(Coord(row=int(r), col=int(c)) for r, c in e_rec["cells"])
+            e_cells = _ensure_4_connected_coords(
+                tuple(Coord(row=int(r), col=int(c)) for r, c in e_rec["cells"])
+            )
             e_star_tags = tuple(e_rec.get("star_tags") or ())
             e_star_bonus = float(e_rec.get("star_bonus", 2.0))
             e_stars = tuple(
@@ -1566,14 +1904,17 @@ def load_full_catalog(
                 stars=e_stars,
                 base_power=float(_RARITY_POWER_BONUS.get(e_rarity, 3.0) + e_cost * 0.5),
                 is_bag=e_is_bag,
-                hero=str(e_rec.get("hero") or "Shared"),
+                hero="Shared" if e_rarity == "relic" else str(e_rec.get("hero") or "Shared"),
                 cooldown=float(e_rec.get("cooldown") or 0.0),
+                unlock_hero=relic_unlock_heroes.get(e_id, "") if e_rarity == "relic" else "",
             )
             verified_geometry_ids.add(e_id)
             if e_stars:
                 verified_star_ids.add(e_id)
 
         for item_id, existing_item in list(items.items()):
+            if item_id in official_built_ids:
+                continue
             wiki = enrichment_items.get(item_id) or enrichment_items.get(
                 slugify_name(existing_item.name)
             )
@@ -1582,7 +1923,9 @@ def load_full_catalog(
             wiki_update = {}
             wiki_cells = wiki.get("cells") or []
             if wiki_cells and item_id not in verified_geometry_ids:
-                wiki_update["cells"] = tuple(Coord(row=r, col=c) for r, c in wiki_cells)
+                wiki_update["cells"] = _ensure_4_connected_coords(
+                    tuple(Coord(row=r, col=c) for r, c in wiki_cells)
+                )
                 verified_geometry_ids.add(item_id)
             wiki_stars = wiki.get("stars") or []
             if wiki_stars and item_id not in verified_star_ids:
@@ -1594,7 +1937,6 @@ def load_full_catalog(
                 )
                 verified_star_ids.add(item_id)
             elif wiki_stars and item_id in verified_star_ids:
-                # Enrich existing wiki.gg stars with inferred tag_filter when available.
                 star_tags = tuple(wiki.get("star_tags") or ())
                 if star_tags and existing_item.stars and all(not s.tag_filter for s in existing_item.stars):
                     wiki_update["stars"] = tuple(
@@ -1606,6 +1948,7 @@ def load_full_catalog(
             if wiki_update:
                 items[item_id] = existing_item.model_copy(update=wiki_update)
 
+    # 5. Verified live-screenshot geometry overrides (preserving parsed star tag_filter & bonus).
     if resolved_ingame_shapes.exists():
         ingame_raw = json.loads(resolved_ingame_shapes.read_text(encoding="utf-8"))
         ingame_items: dict[str, dict[str, Any]] = ingame_raw.get("items") or {}
@@ -1616,12 +1959,18 @@ def load_full_catalog(
             ig_update: dict[str, Any] = {}
             ig_cells = shape_rec.get("cells") or []
             if ig_cells:
-                ig_update["cells"] = tuple(Coord(row=int(r), col=int(c)) for r, c in ig_cells)
+                ig_update["cells"] = _ensure_4_connected_coords(
+                    tuple(Coord(row=int(r), col=int(c)) for r, c in ig_cells)
+                )
                 verified_geometry_ids.add(item_id)
             ig_stars = shape_rec.get("stars") or []
             if ig_stars:
-                star_tags = tuple(shape_rec.get("star_tags") or ())
-                star_bonus = float(shape_rec.get("star_bonus", 2.0))
+                parsed_off = parsed_official_map.get(item_id)
+                if parsed_off is not None:
+                    star_tags, star_bonus = derive_star_tag_filter_and_bonus(parsed_off)
+                else:
+                    star_tags = tuple(shape_rec.get("star_tags") or ())
+                    star_bonus = float(shape_rec.get("star_bonus", 2.0))
                 ig_update["stars"] = tuple(
                     StarOffset(row=int(r), col=int(c), tag_filter=star_tags, bonus=star_bonus)
                     for r, c in ig_stars
@@ -1630,92 +1979,61 @@ def load_full_catalog(
             if ig_update:
                 items[item_id] = existing_item.model_copy(update=ig_update)
 
+    # 6. Curated tag enrichment only (never clobber verified geometry, stars, or parsed bag specs).
     for override_id, override_fields in _CURATED_ITEM_OVERRIDES.items():
         if override_id not in items:
             continue
         existing_item = items[override_id]
         update_payload: dict[str, Any] = dict(override_fields)
-        # Never clobber verified wiki.gg or in-game scraped geometry/stars with legacy hand guesses.
         if override_id in verified_geometry_ids:
             update_payload.pop("cells", None)
-        if override_id in verified_star_ids:
+        if override_id in verified_star_ids or override_id in official_built_ids:
             update_payload.pop("stars", None)
+        if override_id in official_built_ids:
+            update_payload.pop("is_bag", None)
+            update_payload.pop("bag_bonus_tags", None)
+            update_payload.pop("bag_bonus_value", None)
         if "tags" in update_payload:
             curated_tags = tuple(update_payload["tags"])
-            update_payload["tags"] = tuple(dict.fromkeys((*curated_tags, *existing_item.tags)))
+            merged = tuple(dict.fromkeys((*curated_tags, *existing_item.tags)))
+            if not existing_item.is_bag:
+                merged = tuple(t for t in merged if t != "bag")
+            update_payload["tags"] = merged
         if update_payload:
             items[override_id] = existing_item.model_copy(update=update_payload)
 
+    # 7. Recipes (official_encyclopedia.json PRIMARY; wikigg / _KNOWN_RECIPES fallback only).
     recipes: dict[str, RecipeDef] = {}
+    multi_recipes_list: list[tuple[tuple[str, ...], str]] = []
+    seen_multi: set[tuple[tuple[str, ...], str]] = set()
+    craft_dag: nx.DiGraph = nx.DiGraph()
+
+    def _can_register_recipe(ings: Sequence[str], result_id: str) -> bool:
+        if result_id not in items or result_id in _STRIPPED_TYPO_ITEM_IDS:
+            return False
+        if any(ing not in items or ing in _STRIPPED_TYPO_ITEM_IDS for ing in ings):
+            return False
+        if items[result_id].rarity.strip().lower() in ("relic", "unique"):
+            return False
+        return not _would_create_cycle(craft_dag, ings, result_id)
+
+    def _record_dag_edges(ings: Sequence[str], result_id: str) -> None:
+        for ing in ings:
+            craft_dag.add_edge(ing, result_id)
+
     if recipes_path is not None and recipes_path.exists():
         recipes_raw = json.loads(recipes_path.read_text(encoding="utf-8"))
-        recipes = {
-            entry["id"]: RecipeDef.model_validate(entry)
-            for entry in recipes_raw.get("recipes", [])
-        }
+        for entry in recipes_raw.get("recipes", []):
+            rec_obj = RecipeDef.model_validate(entry)
+            recipes[rec_obj.id] = rec_obj
+            _record_dag_edges(rec_obj.ingredients, rec_obj.result_id)
+
     existing_pairs: set[tuple[str, str]] = {
         tuple(sorted(r.ingredients))  # type: ignore[misc]
         for r in recipes.values()
     }
 
-    for ing_a, ing_b, result_id, bonus in _KNOWN_RECIPES:
-        if ing_a in items and ing_b in items and result_id in items:
-            pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
-            if pair not in existing_pairs and result_id not in recipes:
-                recipes[result_id] = RecipeDef(
-                    id=result_id,
-                    ingredients=(ing_a, ing_b),
-                    result_id=result_id,
-                    craft_bonus=bonus,
-                    requires_adjacency=True,
-                )
-                existing_pairs.add(pair)
-
-    multi_recipes_list: list[tuple[tuple[str, ...], str]] = []
-    seen_multi: set[tuple[tuple[str, ...], str]] = set()
-    if resolved_wikigg_recipes.exists():
-        for wiki_rec in load_wikigg_recipes(resolved_wikigg_recipes):
-            if len(wiki_rec.ingredients) > 2:
-                if wiki_rec.result_id in items and all(ing in items for ing in wiki_rec.ingredients):
-                    key = (tuple(sorted(wiki_rec.ingredients)), wiki_rec.result_id)
-                    if key not in seen_multi:
-                        seen_multi.add(key)
-                        multi_recipes_list.append((tuple(wiki_rec.ingredients), wiki_rec.result_id))
-                continue
-            if len(wiki_rec.ingredients) != 2:
-                continue
-            ing_a, ing_b = wiki_rec.ingredients
-            if ing_a in items and ing_b in items and wiki_rec.result_id in items:
-                pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
-                if pair not in existing_pairs and wiki_rec.id not in recipes:
-                    recipes[wiki_rec.id] = RecipeDef(
-                        id=wiki_rec.id,
-                        ingredients=(ing_a, ing_b),
-                        result_id=wiki_rec.result_id,
-                        craft_bonus=12.0,
-                        requires_adjacency=True,
-                    )
-                    existing_pairs.add(pair)
-
-    for rec in enrichment_recipes:
-        ings = rec.get("ingredients") or []
-        result_id = str(rec.get("result_id") or "")
-        if len(ings) != 2:
-            continue
-        ing_a, ing_b = str(ings[0]), str(ings[1])
-        if ing_a in items and ing_b in items and result_id in items:
-            pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
-            if pair not in existing_pairs and result_id not in recipes:
-                recipes[result_id] = RecipeDef(
-                    id=result_id,
-                    ingredients=(ing_a, ing_b),
-                    result_id=result_id,
-                    craft_bonus=float(rec.get("craft_bonus", 12.0)),
-                    requires_adjacency=bool(rec.get("requires_adjacency", True)),
-                )
-                existing_pairs.add(pair)
-
-    # Register official_encyclopedia.json craft trees (Maximus, Skara, Mycella, Zahir, etc.).
+    # 7a. PRIMARY: official_encyclopedia.json craft trees
     name_to_id: dict[str, str] = {slugify_name(it.name): iid for iid, it in items.items()}
     for off_id, off_rec in official_items_raw.items():
         if off_id not in items or not isinstance(off_rec, dict):
@@ -1729,7 +2047,7 @@ def load_full_catalog(
             else name_to_id.get(slugify_name(str(raw_ing)), "")
             for raw_ing in raw_ings
         ]
-        if not all(ing in items for ing in ing_ids):
+        if not _can_register_recipe(ing_ids, off_id):
             continue
         if len(ing_ids) == 2:
             ing_a, ing_b = ing_ids[0], ing_ids[1]
@@ -1743,56 +2061,100 @@ def load_full_catalog(
                     requires_adjacency=True,
                 )
                 existing_pairs.add(pair)
+                _record_dag_edges((ing_a, ing_b), off_id)
         elif len(ing_ids) >= 3:
             key = (tuple(sorted(ing_ids)), off_id)
             if key not in seen_multi:
                 seen_multi.add(key)
                 multi_recipes_list.append((tuple(ing_ids), off_id))
+                _record_dag_edges(ing_ids, off_id)
 
-    # Patch 8.1+ Hero Uniques/Specials missing or mis-tagged in older snapshots.
-    _explicit_rarity_fixes: dict[str, tuple[str, int, float]] = {
-        "fungalmancer_focus": ("unique", 10, 11.5),
-        "fleshfeeder_slug": ("unique", 10, 11.5),
-        "inkblood_croaker": ("unique", 10, 11.5),
-        "mindcap_crown": ("unique", 10, 11.5),
-        "veiled_sporecap_cape": ("unique", 10, 11.5),
-        "gladiatrix_girdle": ("unique", 10, 11.5),
-        "spellcap_colony": ("unique", 10, 15.1),
-        "rudis": ("unique", 10, 11.5),
-        "sponsor_s_banner": ("unique", 10, 11.5),
-        "retiarius_net": ("unique", 10, 11.5),
-        "bloody_backpack": ("unique", 10, 1.0),
-        "axolotl_familiar": ("unique", 10, 11.5),
-        "sporestalker": ("unique", 10, 11.5),
-        "sporeweaver_s_sac": ("unique", 10, 1.75),
-        "black_dragon_whelpling": ("special", 16, 12.0),
-        "blue_dragon_whelpling": ("special", 16, 12.0),
-        "green_dragon_whelpling": ("special", 16, 12.0),
-        "red_dragon_whelpling": ("special", 16, 12.0),
-    }
-    for fix_id, (fix_rar, fix_cost, fix_bp) in _explicit_rarity_fixes.items():
-        if fix_id in items and items[fix_id].rarity.strip().lower() in ("common", "legendary"):
-            if fix_id != "spellcap_colony" and items[fix_id].rarity.strip().lower() != "common":
+    # 7b. FALLBACK: wikigg_recipes.json (only for items absent from official_encyclopedia.json)
+    if resolved_wikigg_recipes.exists():
+        for wiki_rec in load_wikigg_recipes(resolved_wikigg_recipes):
+            if wiki_rec.result_id in official_items_raw:
                 continue
-            cur_it = items[fix_id]
-            items[fix_id] = cur_it.model_copy(
-                update={
-                    "rarity": fix_rar,
-                    "cost": max(cur_it.cost, fix_cost),
-                    "base_power": max(cur_it.base_power, fix_bp) if not cur_it.is_bag else cur_it.base_power,
-                }
-            )
+            if not _can_register_recipe(wiki_rec.ingredients, wiki_rec.result_id):
+                continue
+            if len(wiki_rec.ingredients) > 2:
+                key = (tuple(sorted(wiki_rec.ingredients)), wiki_rec.result_id)
+                if key not in seen_multi:
+                    seen_multi.add(key)
+                    multi_recipes_list.append((tuple(wiki_rec.ingredients), wiki_rec.result_id))
+                    _record_dag_edges(wiki_rec.ingredients, wiki_rec.result_id)
+                continue
+            if len(wiki_rec.ingredients) != 2:
+                continue
+            ing_a, ing_b = wiki_rec.ingredients
+            pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
+            if pair not in existing_pairs and wiki_rec.id not in recipes:
+                recipes[wiki_rec.id] = RecipeDef(
+                    id=wiki_rec.id,
+                    ingredients=(ing_a, ing_b),
+                    result_id=wiki_rec.result_id,
+                    craft_bonus=12.0,
+                    requires_adjacency=True,
+                )
+                existing_pairs.add(pair)
+                _record_dag_edges((ing_a, ing_b), wiki_rec.result_id)
 
-    # PM-047 & PM-048 invariants: guarantee unique cell coordinates and exact is_bag <-> "bag" tag parity.
+    # 7c. FALLBACK: _KNOWN_RECIPES (only for items absent from official_encyclopedia.json)
+    for ing_a, ing_b, result_id, bonus in _KNOWN_RECIPES:
+        if result_id in official_items_raw:
+            continue
+        if not _can_register_recipe((ing_a, ing_b), result_id):
+            continue
+        pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
+        if pair not in existing_pairs and result_id not in recipes:
+            recipes[result_id] = RecipeDef(
+                id=result_id,
+                ingredients=(ing_a, ing_b),
+                result_id=result_id,
+                craft_bonus=bonus,
+                requires_adjacency=True,
+            )
+            existing_pairs.add(pair)
+            _record_dag_edges((ing_a, ing_b), result_id)
+
+    # 7d. FALLBACK: enrichment_recipes (only for items absent from official_encyclopedia.json)
+    for rec in enrichment_recipes:
+        ings = rec.get("ingredients") or []
+        result_id = str(rec.get("result_id") or "")
+        if result_id in official_items_raw or len(ings) != 2:
+            continue
+        ing_a, ing_b = str(ings[0]), str(ings[1])
+        if not _can_register_recipe((ing_a, ing_b), result_id):
+            continue
+        pair = (ing_a, ing_b) if ing_a <= ing_b else (ing_b, ing_a)
+        if pair not in existing_pairs and result_id not in recipes:
+            recipes[result_id] = RecipeDef(
+                id=result_id,
+                ingredients=(ing_a, ing_b),
+                result_id=result_id,
+                craft_bonus=float(rec.get("craft_bonus", 12.0)),
+                requires_adjacency=bool(rec.get("requires_adjacency", True)),
+            )
+            existing_pairs.add(pair)
+            _record_dag_edges((ing_a, ing_b), result_id)
+
+    # 8. Final hard invariants: 4-connected unique cells, is_bag <-> "bag" parity, Relic hero="Shared",
+    #    and strict Starting Hero Bag vs Round-8 Unique separation.
+    for strip_id in _STRIPPED_TYPO_ITEM_IDS:
+        items.pop(strip_id, None)
+
     for iid, item in list(items.items()):
         inv_update: dict[str, Any] = {}
-        uniq_cells = tuple(dict.fromkeys(item.cells))
-        if len(uniq_cells) != len(item.cells):
-            inv_update["cells"] = uniq_cells
+        clean_cells = _ensure_4_connected_coords(item.cells)
+        if clean_cells != item.cells:
+            inv_update["cells"] = clean_cells
         if item.is_bag and "bag" not in item.tags:
             inv_update["tags"] = tuple(dict.fromkeys(("bag", *item.tags)))
         elif not item.is_bag and "bag" in item.tags:
             inv_update["tags"] = tuple(t for t in item.tags if t != "bag")
+        if item.rarity.strip().lower() == "relic" and item.hero != "Shared":
+            inv_update["hero"] = "Shared"
+        if item.is_starting_hero_bag and item.is_round8_unique:
+            inv_update["is_round8_unique"] = False
         if inv_update:
             items[iid] = item.model_copy(update=inv_update)
 

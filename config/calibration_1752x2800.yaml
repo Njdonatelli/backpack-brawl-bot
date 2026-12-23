@@ -39,7 +39,7 @@ hud_rois:
   gold: {x: 910, y: 1275, width: 120, height: 115}
   round: {x: 560, y: 135, width: 90, height: 95}
   lives: {x: 655, y: 135, width: 90, height: 95}
-  trophies: {x: 750, y: 135, width: 90, height: 95}
+  trophies: {x: 730, y: 130, width: 125, height: 105}
 
 buttons:
   play_ranked: {x: 555, y: 1686, width: 642, height: 233}

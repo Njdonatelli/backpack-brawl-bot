@@ -134,7 +134,7 @@ def test_board_ev_food_diversity_and_econ_decay() -> None:
 
 
 def test_upgrade_swap_liquidates_tempo_relic_at_r13_and_allows_0_weapon_pivot() -> None:
-    """Tempo Relics unlock for R13+ swap, and R12+ full boards allow 0-weapon pivots."""
+    """Tempo Relics unlock for R13+ swap, and verified R14+ high-tier boards allow 0-weapon pivots."""
     catalog = load_full_catalog()
     placed = [
         TrackedItem(instance_id="w1", item_id="wooden_sword", origin=Coord(row=0, col=0), acquired_round=1, source="starter"),
@@ -150,7 +150,11 @@ def test_upgrade_swap_liquidates_tempo_relic_at_r13_and_allows_0_weapon_pivot() 
 
     prot_r13 = _protected_instances(placed, catalog, round_num=13)
     assert "r1" not in prot_r13
-    assert "w1" not in prot_r13
+    assert "w1" in prot_r13
+
+    prot_r14 = _protected_instances(placed, catalog, round_num=14)
+    assert "r1" not in prot_r14
+    assert "w1" not in prot_r14
 
 
 def test_shop_planner_banishes_obsolete_leather_bag_and_respects_lock_reroll_floor() -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 
 TRYCF_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 DEFAULT_CF_CANDIDATES = (
-    Path(r"C:\Users\nicol\GitHub\KLR_HTML\klr-voice-receptionist\cloudflared.exe"),
+    Path(r"C:\Users\nicol\cloudflared\cloudflared.exe"),
     Path(r"C:\Program Files (x86)\cloudflared\cloudflared.exe"),
     Path(r"C:\Program Files\cloudflared\cloudflared.exe"),
 )

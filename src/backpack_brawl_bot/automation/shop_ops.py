@@ -20,11 +20,19 @@ from backpack_brawl_bot.automation.board_geometry import (
     _item_row_span,
     _sell_drop_xy,
 )
-from backpack_brawl_bot.automation.storage_vision import is_crafting_hammer_ready
-from backpack_brawl_bot.models import Coord, GameState, ScreenState
+from backpack_brawl_bot.automation.storage_vision import (
+    _is_dimmed_modal_open,
+    is_crafting_hammer_ready,
+)
+from backpack_brawl_bot.models import Coord, GameState, PlacedItem, ScreenState
 from backpack_brawl_bot.solver.board_ev import best_swap_for_offer
 from backpack_brawl_bot.solver.hero_policy import get_hero_policy
-from backpack_brawl_bot.solver.hero_strategy import score_hero_boon, score_hero_relic_or_unique
+from backpack_brawl_bot.solver.hero_strategy import (
+    build_relic_unique_score_text,
+    relic_reroll_ev,
+    score_hero_boon,
+    score_hero_relic_or_unique,
+)
 from backpack_brawl_bot.solver.macro_director import MacroCandidate
 from backpack_brawl_bot.state import TrackedItem
 from backpack_brawl_bot.vision import CalibrationConfig
@@ -65,6 +73,132 @@ def banish_rarity_rank(rarity: str | None) -> int:
 def banish_max_cost_for_rarity(rarity: str | None) -> int:
     """Return the maximum Banishing Stone cost justified for thinning `rarity`'s pool."""
     return _BANISH_MAX_COST_BY_RARITY.get((rarity or "").strip().lower(), 0)
+
+
+_BANISH_OVERLAY_OCR_RX = re.compile(
+    r"\b(?:banish\w*|vortex|drag|destroy|remove|pool)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_banish_overlay_open(
+    before_frame: Any,
+    cand_frame: Any,
+    cal: CalibrationConfig,
+    *,
+    ocr_fn: Any = None,
+    recognizer: Any = None,
+) -> bool:
+    """Fail-closed detector for whether the Banishing Stone vortex overlay is open.
+
+    Returns True only on positive evidence over the board/overlay region:
+    1. Significant board dimming relative to `before_frame`, or clean->dimmed scrim transition.
+    2. Prominent purple/violet vortex pixels appearing in the board center vs `before_frame`.
+    3. Screen classification leaving clean `SHOP` into a darkened overlay.
+    4. OCR inside the overlay/board region matching Banish keywords.
+    """
+    if (
+        cand_frame is None
+        or getattr(cand_frame, "ndim", 0) != 3
+        or getattr(cand_frame, "size", 0) == 0
+    ):
+        return False
+    fh, fw = int(cand_frame.shape[0]), int(cand_frame.shape[1])
+    if fh < 200 or fw < 100:
+        return False
+
+    import cv2
+    import numpy as np
+
+    scaled = cal.scale_to(fh, fw)
+    bx0 = max(0, scaled.board_grid.x)
+    by0 = max(0, scaled.board_grid.y)
+    bx1 = min(fw, scaled.board_grid.x + scaled.board_grid.width)
+    by1 = min(fh, scaled.board_grid.y + scaled.board_grid.height)
+    if bx1 - bx0 < 20 or by1 - by0 < 20:
+        return False
+
+    cand_board = cand_frame[by0:by1, bx0:bx1]
+    cand_mean = float(cand_board.mean())
+
+    def _purple_frac(patch: Any) -> float:
+        if patch is None or getattr(patch, "size", 0) == 0:
+            return 0.0
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        mask = (
+            (hsv[:, :, 0] >= 120)
+            & (hsv[:, :, 0] <= 165)
+            & (hsv[:, :, 1] >= 65)
+            & (hsv[:, :, 2] >= 45)
+        )
+        return float(np.mean(mask))
+
+    bw = bx1 - bx0
+    bh = by1 - by0
+    vx0 = bx0 + int(bw * 0.18)
+    vx1 = bx1 - int(bw * 0.18)
+    vy0 = by0 + int(bh * 0.12)
+    vy1 = by1 - int(bh * 0.12)
+    cand_purple = _purple_frac(cand_frame[vy0:vy1, vx0:vx1])
+
+    has_before = (
+        before_frame is not None
+        and getattr(before_frame, "ndim", 0) == 3
+        and getattr(before_frame, "shape", None) == cand_frame.shape
+    )
+    if has_before:
+        before_board = before_frame[by0:by1, bx0:bx1]
+        before_mean = float(before_board.mean())
+        if (
+            before_mean >= 35.0
+            and (before_mean - cand_mean) >= 16.0
+            and cand_mean <= before_mean * 0.85
+        ):
+            return True
+        if _is_dimmed_modal_open(cand_frame) and not _is_dimmed_modal_open(before_frame):
+            return True
+        before_purple = _purple_frac(before_frame[vy0:vy1, vx0:vx1])
+        if cand_purple >= 0.12 and (cand_purple - before_purple) >= 0.08:
+            return True
+        classify_fn = getattr(recognizer, "classify_screen", None)
+        if callable(classify_fn):
+            try:
+                before_scr, _ = classify_fn(before_frame)
+                cand_scr, _ = classify_fn(cand_frame)
+                if (
+                    before_scr == ScreenState.SHOP
+                    and cand_scr != ScreenState.SHOP
+                    and (cand_mean <= before_mean - 10.0 or _is_dimmed_modal_open(cand_frame))
+                ):
+                    return True
+            except (ValueError, TypeError, RuntimeError):
+                pass
+    else:
+        if cand_purple >= 0.22:
+            return True
+
+    if ocr_fn is not None:
+        oy0 = max(0, by0 - int(fh * 0.05))
+        oy1 = min(fh, by1 + int(fh * 0.04))
+        overlay_roi = cand_frame[oy0:oy1, bx0:bx1]
+        if overlay_roi.size > 0:
+            text = ""
+            detect_boxes = getattr(ocr_fn, "detect_boxes", None)
+            if callable(detect_boxes):
+                try:
+                    boxes = detect_boxes(overlay_roi)
+                    text = " ".join(str(getattr(b, "text", "")) for b in boxes)
+                except (ValueError, TypeError, RuntimeError):
+                    text = ""
+            elif callable(ocr_fn):
+                try:
+                    text = str(ocr_fn(overlay_roi) or "")
+                except (ValueError, TypeError, RuntimeError):
+                    text = ""
+            if text and _BANISH_OVERLAY_OCR_RX.search(text):
+                return True
+
+    return False
 
 
 def _say(
@@ -146,6 +280,387 @@ def _detect_reward_modal_slots_x(
     return tuple(xs)
 
 
+_FORBIDDEN_RELIC_REROLL_RX = re.compile(
+    r"[$€£]|\b(?:gem|gems|buy|unlock|watch|ad|ads|usd)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _verify_relic_reroll_button(
+    frame: Any,
+    top_boxes: list[Any],
+    reroll_btn: Any,
+) -> tuple[bool, int, str]:
+    """Fail-closed zero-gem check for a Relic modal Reroll button (explicit Free or verified 6g coin).
+
+    Returns `(is_safe, cost_gold, reason)`:
+    - Rejects any real-money / gem / ad text on the button or sibling boxes.
+    - Accepts explicit word-boundary `free` (`cost_gold=0`) unless gem pixels are visible.
+    - Accepts `6` gold coin reroll (`cost_gold=6`) ONLY on a live non-blank 3-channel frame with
+      exact integer `6` (no other numbers), active saturated button pixels, zero blue/purple gem
+      icon pixels, and positive warm gold-yellow coin badge pixels (`H in [16,36], S>=125, V>=155`).
+    """
+    if reroll_btn is None:
+        return False, 0, "no_reroll_btn"
+
+    btn_txt = str(getattr(reroll_btn, "text", "")).strip()
+    if not btn_txt or "reroll" not in btn_txt.lower():
+        return False, 0, "not_reroll_text"
+
+    has_live_frame = (
+        frame is not None
+        and getattr(frame, "ndim", 0) == 3
+        and getattr(frame, "size", 0) > 0
+        and int(frame.shape[0]) >= 200
+        and int(frame.shape[1]) >= 100
+    )
+    fh = int(frame.shape[0]) if has_live_frame else 2400
+    fw = int(frame.shape[1]) if has_live_frame else 1080
+    u = fh / 2400.0
+
+    bx = int(getattr(reroll_btn, "x", 0))
+    by = int(getattr(reroll_btn, "y", 0))
+    bw = max(1, int(getattr(reroll_btn, "w", 1)))
+    bh = max(1, int(getattr(reroll_btn, "h", 1)))
+    bcx = float(getattr(reroll_btn, "cx", bx + bw / 2.0))
+    bcy = float(getattr(reroll_btn, "cy", by + bh / 2.0))
+
+    dx_lim = max(120.0, fw * 0.18)
+    dy_lim = max(45.0, fh * 0.045)
+    nearby = [
+        b
+        for b in top_boxes
+        if abs(float(getattr(b, "cx", -1e9)) - bcx) <= dx_lim
+        and abs(float(getattr(b, "cy", -1e9)) - bcy) <= dy_lim
+    ]
+
+    for nb in nearby:
+        if _FORBIDDEN_RELIC_REROLL_RX.search(str(getattr(nb, "text", ""))):
+            return False, 0, "forbidden_currency_text"
+
+    coin_ref_area = max(256.0, (36.0 * u) ** 2)
+    min_gem_px = max(10, int(0.05 * coin_ref_area))
+
+    def _has_gem_pixels(patch: Any) -> bool:
+        import cv2
+
+        if patch.size == 0 or float(patch.std()) < 5.0:
+            return False
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        gem_mask = (
+            (hsv[:, :, 0] >= 95)
+            & (hsv[:, :, 0] <= 155)
+            & (hsv[:, :, 1] >= 85)
+            & (hsv[:, :, 2] >= 85)
+        )
+        return int(gem_mask.sum()) >= min_gem_px or float(gem_mask.mean()) >= 0.025
+
+    # 1. Explicit word-boundary "free" token on the button or a same-row sibling box (Opus R5 C1 + R9b W1).
+    # Reject if any numeric price box also sits on the same row (e.g. a paid button near "Free" text).
+    row_dy = max(36.0, fh * 0.035)
+    same_row = [
+        nb
+        for nb in nearby
+        if nb is reroll_btn or abs(float(getattr(nb, "cy", -1e9)) - bcy) <= row_dy
+    ]
+    row_nums: list[str] = []
+    for nb in same_row:
+        row_nums.extend(re.findall(r"\d+", str(getattr(nb, "text", ""))))
+    has_free_token = any(
+        re.search(r"(?:^|\b)free\b", str(getattr(nb, "text", "")).lower()) is not None
+        for nb in same_row
+    )
+    if has_free_token and not row_nums:
+        if has_live_frame:
+            pad_x = max(20, int(48 * u))
+            pad_y = max(12, int(24 * u))
+            ux0_f = max(0, min(int(getattr(nb, "x", bx)) for nb in same_row) - pad_x)
+            ux1_f = min(
+                fw,
+                max(
+                    int(getattr(nb, "x", bx)) + max(1, int(getattr(nb, "w", bw)))
+                    for nb in same_row
+                )
+                + pad_x,
+            )
+            uy0_f = max(0, min(int(getattr(nb, "y", by)) for nb in same_row) - pad_y)
+            uy1_f = min(
+                fh,
+                max(
+                    int(getattr(nb, "y", by)) + max(1, int(getattr(nb, "h", bh)))
+                    for nb in same_row
+                )
+                + pad_y,
+            )
+            patch = frame[uy0_f:uy1_f, ux0_f:ux1_f]
+            if _has_gem_pixels(patch):
+                return False, 0, "gem_icon_on_free_button"
+        return True, 0, "free"
+
+    # 2. Paid 6-gold Relic reroll: require exact token "6" with no competing price digits.
+    price_box = None
+    all_nums: list[str] = re.findall(r"\d+", btn_txt)
+    if all_nums == ["6"]:
+        price_box = reroll_btn
+    else:
+        for nb in same_row:
+            if nb is reroll_btn:
+                continue
+            nb_nums = re.findall(r"\d+", str(getattr(nb, "text", "")))
+            if not nb_nums:
+                continue
+            all_nums.extend(nb_nums)
+            if nb_nums == ["6"] and price_box is None:
+                price_box = nb
+
+    if price_box is None or not all_nums or any(tok != "6" for tok in all_nums):
+        return False, 0, "no_exact_6g_price"
+
+    # Visual HSV verification is mandatory for any paid reroll (fail closed on missing/blank frames).
+    if not has_live_frame:
+        return False, 0, "no_frame_for_coin_check"
+
+    import cv2
+
+    px = int(getattr(price_box, "x", bx))
+    py = int(getattr(price_box, "y", by))
+    pw = max(1, int(getattr(price_box, "w", bw)))
+    ph = max(1, int(getattr(price_box, "h", bh)))
+
+    # Button-wide patch (covers both "Reroll" and "6" + icon) for saturation & gem veto.
+    btn_pad_x = max(24, int(52 * u))
+    btn_pad_y = max(12, int(24 * u))
+    ux0 = max(0, min(bx, px) - btn_pad_x)
+    ux1 = min(fw, max(bx + bw, px + pw) + btn_pad_x)
+    uy0 = max(0, min(by, py) - btn_pad_y)
+    uy1 = min(fh, max(by + bh, py + ph) + btn_pad_y)
+    btn_patch = frame[uy0:uy1, ux0:ux1]
+    if btn_patch.size == 0 or float(btn_patch.std()) < 5.0:
+        return False, 0, "blank_patch_fail_closed"
+
+    btn_hsv = cv2.cvtColor(btn_patch, cv2.COLOR_BGR2HSV)
+    if _has_gem_pixels(btn_patch):
+        return False, 0, "gem_icon_detected"
+    if float(btn_hsv[:, :, 1].mean()) < 35.0:
+        return False, 0, "button_disabled_grey"
+
+    # Coin-badge patch centered on the "6" price box (extended left/right for the gold coin sprite).
+    coin_x0 = max(0, px - max(28, int(68 * u)))
+    coin_x1 = min(fw, px + pw + max(16, int(36 * u)))
+    coin_y0 = max(0, py - max(14, int(28 * u)))
+    coin_y1 = min(fh, py + ph + max(14, int(28 * u)))
+    coin_patch = frame[coin_y0:coin_y1, coin_x0:coin_x1]
+    if coin_patch.size == 0 or float(coin_patch.std()) < 5.0:
+        return False, 0, "blank_coin_patch_fail_closed"
+    if _has_gem_pixels(coin_patch):
+        return False, 0, "gem_icon_on_price_badge"
+
+    coin_hsv = cv2.cvtColor(coin_patch, cv2.COLOR_BGR2HSV)
+    gold_mask = (
+        (coin_hsv[:, :, 0] >= 16)
+        & (coin_hsv[:, :, 0] <= 36)
+        & (coin_hsv[:, :, 1] >= 125)
+        & (coin_hsv[:, :, 2] >= 155)
+    )
+    gold_px = int(gold_mask.sum())
+    min_gold_px = max(15, int(0.14 * coin_ref_area))
+    if gold_px < min_gold_px:
+        return False, 0, "missing_gold_coin_badge"
+
+    # Require a coherent gold coin cluster (rejects scattered yellow noise across a wide box).
+    num_cc, _labels, stats, _ = cv2.connectedComponentsWithStats(
+        gold_mask.astype("uint8"), connectivity=8
+    )
+    largest_blob = max((int(stats[i, cv2.CC_STAT_AREA]) for i in range(1, num_cc)), default=0)
+    if largest_blob < max(12, int(0.08 * coin_ref_area)):
+        return False, 0, "fragmented_gold_noise"
+
+    return True, 6, "verified_6g_coin_badge"
+
+
+def _detect_and_verify_relic_reroll_button(
+    frame: Any,
+    top_boxes: list[Any],
+    detect_boxes: Any,
+    *,
+    cal: CalibrationConfig | None = None,
+) -> tuple[bool, int, str, tuple[int, int] | None]:
+    """Detect and fail-closed verify the Relic modal Reroll button (text OR live golden 6g icon).
+
+    In live Backpack Brawl, the Relic modal Reroll control is a textless golden square button
+    with white recycle arrows and a small gold coin badge `"6"` anchored at the top-right corner
+    of the `"Choose a Relic"` card (around `play_x + 0.86..0.99*play_w`, aligned with header `cy`).
+    Full-frame OCR omits the small `"6"`, so we verify pixels in that height-locked ROI first
+    (zero extra OCR on non-matching/blank frames) and run cropped ROI OCR only when a golden
+    recycle-arrow button with zero gem pixels is present.
+    """
+    # Path A: Text-labeled Reroll button (e.g. "Free Reroll" or "Reroll 6"); iterate all candidates
+    # so a subtitle or description containing "reroll" above the real button never hides it.
+    last_reason = "no_reroll_btn"
+    for cand in top_boxes:
+        cand_txt = str(getattr(cand, "text", "")).strip()
+        if not cand_txt or len(cand_txt) > 32 or "reroll" not in cand_txt.lower():
+            continue
+        ok, cost, reason = _verify_relic_reroll_button(frame, top_boxes, cand)
+        if ok:
+            return True, cost, reason, (int(getattr(cand, "cx", 0)), int(getattr(cand, "cy", 0)))
+        last_reason = reason
+
+    # Path B: Real live icon-only golden 6g Relic Reroll button at top-right of the Relic card.
+    if (
+        frame is None
+        or detect_boxes is None
+        or getattr(frame, "ndim", 0) != 3
+        or getattr(frame, "size", 0) == 0
+    ):
+        return False, 0, last_reason, None
+
+    fh, fw = int(frame.shape[0]), int(frame.shape[1])
+    if fh < 200 or fw < 100:
+        return False, 0, last_reason, None
+
+    import cv2
+    import numpy as np
+
+    if cal is not None:
+        scaled = cal.scale_to(fh, fw)
+        play_x = int(scaled.board_grid.x)
+        play_w = max(1, int(scaled.board_grid.width))
+    else:
+        play_x, play_w = 0, fw
+
+    header_box = next(
+        (b for b in top_boxes if "relic" in str(getattr(b, "text", "")).lower()),
+        None,
+    )
+    header_cy = float(getattr(header_box, "cy", fh * 0.191)) if header_box is not None else fh * 0.191
+
+    rx0 = max(0, play_x + int(play_w * 0.84))
+    rx1 = min(fw, play_x + int(play_w * 1.00))
+    ry0 = max(0, int(header_cy - fh * 0.025))
+    ry1 = min(fh, int(header_cy + fh * 0.068))
+    if rx1 - rx0 < 16 or ry1 - ry0 < 16:
+        return False, 0, last_reason, None
+
+    roi = frame[ry0:ry1, rx0:rx1]
+    if roi.size == 0 or float(roi.std()) < 8.0:
+        return False, 0, last_reason, None
+
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    gem_mask = (
+        (hsv[:, :, 0] >= 95)
+        & (hsv[:, :, 0] <= 155)
+        & (hsv[:, :, 1] >= 85)
+        & (hsv[:, :, 2] >= 85)
+    )
+    u = fh / 2400.0
+    min_gem_px = max(8, int(0.04 * max(256.0, (36.0 * u) ** 2)))
+    if int(gem_mask.sum()) >= min_gem_px or float(gem_mask.mean()) >= 0.015:
+        return False, 0, "gem_icon_detected", None
+
+    if float(hsv[:, :, 1].mean()) < 45.0:
+        return False, 0, "icon_button_disabled_grey", None
+
+    # Measured across 33/33 real live Relic modals: gold_frac=0.279..0.291, white_frac=0.028..0.029.
+    gold_mask = (
+        (hsv[:, :, 0] >= 14)
+        & (hsv[:, :, 0] <= 36)
+        & (hsv[:, :, 1] >= 120)
+        & (hsv[:, :, 2] >= 150)
+    )
+    gold_frac = float(gold_mask.mean())
+    if gold_frac < 0.16:
+        return False, 0, last_reason, None
+
+    white_mask = (hsv[:, :, 1] <= 65) & (hsv[:, :, 2] >= 205)
+    if float(white_mask.mean()) < 0.012:
+        return False, 0, "missing_reroll_arrows_icon", None
+
+    num_cc, _labels, stats, _ = cv2.connectedComponentsWithStats(
+        gold_mask.astype("uint8"), connectivity=8
+    )
+    largest_blob = max((int(stats[i, cv2.CC_STAT_AREA]) for i in range(1, num_cc)), default=0)
+    if largest_blob < max(40, int(0.10 * roi.shape[0] * roi.shape[1])):
+        return False, 0, "fragmented_gold_icon", None
+
+    try:
+        roi_boxes = detect_boxes(roi, offset_xy=(rx0, ry0))
+    except TypeError:
+        roi_boxes = detect_boxes(roi)
+
+    roi_nums: list[str] = []
+    six_box = None
+    for rb in roi_boxes or ():
+        rtxt = str(getattr(rb, "text", "")).strip()
+        if not rtxt:
+            continue
+        if _FORBIDDEN_RELIC_REROLL_RX.search(rtxt):
+            return False, 0, "forbidden_currency_text", None
+        nums = re.findall(r"\d+", rtxt)
+        if nums:
+            roi_nums.extend(nums)
+            if nums == ["6"] and six_box is None:
+                six_box = rb
+
+    if six_box is None or roi_nums != ["6"]:
+        return False, 0, "no_exact_6g_icon_price", None
+
+    # Confirm the gold coin badge around the "6" digit itself has gold pixels and zero gem pixels.
+    sx = int(getattr(six_box, "x", rx0))
+    sy = int(getattr(six_box, "y", ry0))
+    sw = max(1, int(getattr(six_box, "w", 1)))
+    sh = max(1, int(getattr(six_box, "h", 1)))
+    # If a stub OCR ignored offset_xy, shift local ROI coordinates into full-frame coordinates.
+    if sx < rx0 and sy < ry0:
+        sx += rx0
+        sy += ry0
+    pad_c = max(6, int(14 * u))
+    coin_sub = frame[
+        max(0, sy - pad_c) : min(fh, sy + sh + pad_c),
+        max(0, sx - pad_c) : min(fw, sx + sw + pad_c),
+    ]
+    if coin_sub.size == 0 or float(coin_sub.std()) < 5.0:
+        return False, 0, "blank_icon_coin_badge", None
+    coin_hsv = cv2.cvtColor(coin_sub, cv2.COLOR_BGR2HSV)
+    coin_gem = (
+        (coin_hsv[:, :, 0] >= 95)
+        & (coin_hsv[:, :, 0] <= 155)
+        & (coin_hsv[:, :, 1] >= 85)
+        & (coin_hsv[:, :, 2] >= 85)
+    )
+    if float(coin_gem.mean()) >= 0.015:
+        return False, 0, "gem_icon_on_price_badge", None
+    coin_gold = (
+        (coin_hsv[:, :, 0] >= 14)
+        & (coin_hsv[:, :, 0] <= 36)
+        & (coin_hsv[:, :, 1] >= 100)
+        & (coin_hsv[:, :, 2] >= 130)
+    )
+    if float(coin_gold.mean()) < 0.12:
+        return False, 0, "missing_gold_coin_badge", None
+
+    ys_g, xs_g = np.nonzero(gold_mask)
+    btn_cx = rx0 + round(float(xs_g.mean()))
+    btn_cy = ry0 + round(float(ys_g.mean()))
+    return True, 6, "verified_6g_icon_badge", (btn_cx, btn_cy)
+
+
+# Raw base minerals/ores Dorf mines/spawns in surplus. Kept strictly separate from forged/smelted
+# gear (bars, pickaxes, forge hammers, armor, gems/crystals) which must remain protected.
+_DORF_RAW_MINERALS = frozenset(
+    {
+        "iron_ore",
+        "adamantite_ore",
+        "gold_ore",
+        "lumps_of_coal",
+        "lava_rock",
+        "rock",
+        "pebble",
+        "coal",
+    }
+)
+
+
 class ShopOpsMixin:
     """Mixin supplying weak-cell selling, Banishing Stone, offer locking, and Crafting Hammer."""
 
@@ -167,6 +682,11 @@ class ShopOpsMixin:
         fw_f, fh_f = int(last_frame.shape[1]), int(last_frame.shape[0])
         top_boxes = detect_boxes(last_frame[:fh_top, :])
         top_joined = " ".join(b.text.lower() for b in top_boxes)
+
+        # Positive evidence that the Relic modal is no longer on screen (e.g. normal shop turn
+        # after a late drag dismiss) clears the open-modal reroll guard; blank OCR frames do not.
+        if top_boxes and "relic" not in top_joined:
+            self._relic_modal_rerolled_open = None
 
         if "relic" in top_joined or "unique" in top_joined:
             is_unique_modal = "unique" in top_joined
@@ -197,12 +717,64 @@ class ShopOpsMixin:
             text_by_x: dict[float, str] = {}
 
             def _inspect_modal_choices() -> list[tuple[float, float, str]]:
-                """Tap each unlabeled Relic/Unique icon to read its tooltip & rank for our hero."""
+                """Identify each Relic/Unique icon via DINOv2 first, tapping only uncertain slots."""
                 scored_choices: list[tuple[float, float, str]] = []
                 text_by_x.clear()
                 if self._settle_delay_s <= 0:
                     return scored_choices
+
+                dinov2_modal_hits: dict[float, tuple[str, float]] = {}
+                dino_matcher = getattr(self, "_dinov2_matcher", None)
+                if (
+                    dino_matcher is not None
+                    and last_frame is not None
+                    and hasattr(dino_matcher, "identify_reward_modal_slots")
+                ):
+                    try:
+                        dinov2_modal_hits = dino_matcher.identify_reward_modal_slots(
+                            last_frame,
+                            inspect_slots,
+                            is_unique_modal=is_unique_modal,
+                            hero=self._hero,
+                            icon_y_frac=(0.325 if is_unique_modal else 0.323),
+                            cal=scaled_modal_cal,
+                        )
+                    except (OSError, RuntimeError, ValueError, IndexError, TypeError, AttributeError):
+                        dinov2_modal_hits = {}
+
                 for slot_i, xf in enumerate(inspect_slots, start=1):
+                    dino_hit = dinov2_modal_hits.get(float(xf))
+                    if dino_hit is not None:
+                        hit_id, hit_conf = dino_hit
+                        cat_item = self._catalog.items.get(hit_id)
+                        name_clean = (
+                            cat_item.name.strip()
+                            if cat_item is not None and cat_item.name
+                            else hit_id.replace("_s_", "'s ").replace("_", " ").title()
+                        )
+                        full_txt = build_relic_unique_score_text(hit_id, display_name=name_clean)
+                        boon_sc = score_hero_relic_or_unique(self._hero, full_txt)
+                        _say(
+                            self,
+                            "INSPECT",
+                            (
+                                f"DINOv2 matched {modal_kind} #{slot_i}: {name_clean} "
+                                f"({hit_conf:.2f}) -> hero score {boon_sc:+.1f} (0 taps)"
+                            ),
+                            meta={
+                                "modal": modal_kind.lower(),
+                                "slot": slot_i,
+                                "name": name_clean,
+                                "item_id": hit_id,
+                                "score": round(boon_sc, 2),
+                                "conf": round(hit_conf, 3),
+                                "source": "dinov2",
+                            },
+                        )
+                        scored_choices.append((round(boon_sc, 2), xf, name_clean))
+                        text_by_x[xf] = full_txt
+                        continue
+
                     tx = int(fw_f * xf)
                     _say(
                         self,
@@ -254,6 +826,33 @@ class ShopOpsMixin:
                     if modal_visible and (name_clean or full_txt):
                         scored_choices.append((round(boon_sc, 2), xf, name_clean))
                         text_by_x[xf] = full_txt or name_clean
+                        if (
+                            name_clean
+                            and self._settle_delay_s > 0
+                            and type(self._controller).__name__ != "DryRunController"
+                        ):
+                            try:
+                                from backpack_brawl_bot.models.collection_registry import (
+                                    extract_level_from_texts,
+                                    get_collection_registry,
+                                )
+
+                                reg_res = get_collection_registry().register_observed_item(
+                                    name_clean,
+                                    catalog=self._catalog,
+                                    level=extract_level_from_texts(full_txt),
+                                    hero_hint=self._hero,
+                                    source=f"{modal_kind.lower()}_modal",
+                                )
+                                if reg_res.was_new:
+                                    _say(
+                                        self,
+                                        "DB",
+                                        f"Registered newly unlocked {reg_res.kind}: {reg_res.item_name} ({reg_res.item_id})",
+                                        meta={"item_id": reg_res.item_id, "kind": reg_res.kind},
+                                    )
+                            except Exception as exc:  # noqa: BLE001
+                                _say(self, "DB", f"Unlock registration skipped: {exc}", level="muted")
                 scored_choices.sort(key=lambda item: item[0], reverse=True)
                 return scored_choices
 
@@ -261,60 +860,132 @@ class ShopOpsMixin:
 
             # Evaluate inspected Relic offerings BEFORE deciding whether to reroll once (never blind-reroll
             # on blank "Choose a Relic" header text, and never click gem-priced buttons).
-            # Opus R9b W1: re-scan top_boxes fresh right before checking reroll_btn, require
-            # word-boundary `free` token (never match "freeze"/"freed"), and hard-cap to 1 reroll.
-            rerolled_this_modal = False
-            if self._settle_delay_s > 0 and not is_unique_modal and not rerolled_this_modal:
+            # Opus R9b W1 + hypergeometric EV: re-scan top_boxes fresh right before checking the Reroll
+            # button (supporting both text-labeled Free/6g buttons AND the live golden 6g icon button),
+            # and enforce a match+round-scoped 1-reroll cap across re-entries in the same turn.
+            rerolled_keys: set[tuple[int, int]] = getattr(self, "_relic_rerolled_keys", set())
+            if not hasattr(self, "_relic_rerolled_keys"):
+                self._relic_rerolled_keys = rerolled_keys
+            tracker_id = id(self._tracker)
+            tracker_round = (
+                getattr(self._tracker, "round_num", None)
+                if self._tracker is not None
+                else None
+            )
+            raw_round = (
+                current_state.round_num
+                if current_state.round_num is not None
+                else tracker_round
+            )
+            rr_round = int(raw_round) if raw_round is not None else -1
+            rr_key: tuple[int, int] = (tracker_id, rr_round)
+            open_reroll: int | None = getattr(self, "_relic_modal_rerolled_open", None)
+            already_rerolled = rr_key in rerolled_keys or open_reroll == tracker_id
+            if self._settle_delay_s > 0 and not is_unique_modal and not already_rerolled:
                 fresh_rr_frame = (
                     self._controller.screencap()
                     if type(self._controller).__name__ != "DryRunController"
                     else last_frame
                 )
+                rr_scan_h = min(fh_f, int(fh_f * 0.55))
                 if fresh_rr_frame is not None and hasattr(fresh_rr_frame, "shape"):
                     last_frame = fresh_rr_frame
-                    top_boxes = detect_boxes(last_frame[:fh_top, :])
+                    top_boxes = detect_boxes(last_frame[:rr_scan_h, :])
                     top_joined = " ".join(b.text.lower() for b in top_boxes)
-                reroll_btn = next(
-                    (
-                        b
-                        for b in top_boxes
-                        if "reroll" in b.text.strip().lower()
-                        and "$" not in b.text
-                        and "gem" not in b.text.lower()
-                    ),
-                    None,
-                )
                 best_inspected_score = (
                     inspected[0][0] if inspected else score_hero_relic_or_unique(self._hero, top_joined)
                 )
-                # Opus R5 C1 + R9b W1 (zero-gem guard): require an EXPLICIT word-boundary "free" token
-                # on the freshly scanned Relic reroll button; never infer free from missing digits.
-                reroll_is_free = (
-                    reroll_btn is not None
-                    and re.search(r"(?:^|\b)free\b", reroll_btn.text.strip().lower()) is not None
+                btn_safe, rr_cost, rr_reason, rr_xy = _detect_and_verify_relic_reroll_button(
+                    last_frame, top_boxes, detect_boxes, cal=scaled_modal_cal
                 )
-                if reroll_is_free and reroll_btn is not None and len(inspected) >= 2 and best_inspected_score < 3.5:
-                    rerolled_this_modal = True
-                    _say(
-                        self,
-                        "REROLL",
-                        f"Rerolling Relics (best score {best_inspected_score:+.1f} < 3.5) — tapping free Reroll",
-                        meta={"prev_score": round(best_inspected_score, 2)},
+                if btn_safe and rr_xy is not None and len(inspected) >= 2:
+                    acct_relics_live = None
+                    if self._settle_delay_s > 0 and type(self._controller).__name__ != "DryRunController":
+                        try:
+                            from backpack_brawl_bot.synergy_engine import (
+                                load_account_unlocked_relics,
+                            )
+
+                            acct_relics_live = load_account_unlocked_relics()
+                        except Exception:  # noqa: BLE001
+                            acct_relics_live = None
+                    rr_ev = relic_reroll_ev(
+                        self._hero,
+                        best_inspected_score,
+                        offered_relic_ids=[nm for _sc, _xf, nm in inspected if nm],
+                        reroll_cost_gold=rr_cost,
+                        gold_available=current_state.gold,
+                        unlocked_relics=acct_relics_live,
                     )
-                    self._controller.click(int(reroll_btn.cx), int(reroll_btn.cy))
-                    executed_ops.append(
-                        {"kind": "reroll_relic", "prev_score": round(best_inspected_score, 2)}
-                    )
-                    self._sleep(0.75)
-                    last_frame = self._controller.screencap()
-                    top_boxes = detect_boxes(last_frame[:fh_top, :])
-                    top_joined = " ".join(b.text.lower() for b in top_boxes)
-                    refreshed_slots = _detect_reward_modal_slots_x(
-                        last_frame, is_unique_modal=is_unique_modal
-                    )
-                    if refreshed_slots:
-                        inspect_slots = refreshed_slots
-                    inspected = _inspect_modal_choices()
+                    if rr_ev.should_reroll:
+                        rerolled_keys.add(rr_key)
+                        self._relic_modal_rerolled_open = tracker_id
+                        cost_lbl = "free" if rr_cost == 0 else f"{rr_cost}g coin"
+                        _say(
+                            self,
+                            "REROLL",
+                            (
+                                f"Rerolling Relics ({cost_lbl}, best={best_inspected_score:+.1f}, "
+                                f"P(better)={rr_ev.p_better * 100:.0f}%, E[max4]={rr_ev.expected_max:+.1f}, "
+                                f"net_ev={rr_ev.net_ev:+.1f})"
+                            ),
+                            meta={
+                                "prev_score": round(best_inspected_score, 2),
+                                "cost_gold": rr_cost,
+                                "p_better": rr_ev.p_better,
+                                "expected_max": rr_ev.expected_max,
+                                "expected_gain": rr_ev.expected_gain,
+                                "net_ev": rr_ev.net_ev,
+                                "reason": rr_reason,
+                            },
+                        )
+                        self._controller.click(int(rr_xy[0]), int(rr_xy[1]))
+                        executed_ops.append(
+                            {
+                                "kind": "reroll_relic",
+                                "prev_score": round(best_inspected_score, 2),
+                                "cost_gold": rr_cost,
+                                "p_better": rr_ev.p_better,
+                                "expected_max": rr_ev.expected_max,
+                                "expected_gain": rr_ev.expected_gain,
+                                "net_ev": rr_ev.net_ev,
+                                "reason": rr_reason,
+                            }
+                        )
+                        if rr_cost > 0:
+                            if current_state.gold is not None:
+                                current_state = current_state.model_copy(
+                                    update={"gold": max(0, int(current_state.gold) - rr_cost)}
+                                )
+                            if self._tracker is not None and self._tracker.gold is not None:
+                                self._tracker.gold = max(0, int(self._tracker.gold) - rr_cost)
+                        self._sleep(0.75)
+                        last_frame = self._controller.screencap()
+                        top_boxes = detect_boxes(last_frame[:fh_top, :])
+                        top_joined = " ".join(b.text.lower() for b in top_boxes)
+                        refreshed_slots = _detect_reward_modal_slots_x(
+                            last_frame, is_unique_modal=is_unique_modal, cal=scaled_modal_cal
+                        )
+                        if refreshed_slots:
+                            inspect_slots = refreshed_slots
+                        inspected = _inspect_modal_choices()
+                    else:
+                        _say(
+                            self,
+                            "THINK",
+                            (
+                                f"Keeping current Relics (best={best_inspected_score:+.1f}, "
+                                f"reroll={rr_cost}g, P(better)={rr_ev.p_better * 100:.0f}%, "
+                                f"E[max4]={rr_ev.expected_max:+.1f}, net_ev={rr_ev.net_ev:+.1f})"
+                            ),
+                            meta={
+                                "prev_score": round(best_inspected_score, 2),
+                                "cost_gold": rr_cost,
+                                "p_better": rr_ev.p_better,
+                                "expected_max": rr_ev.expected_max,
+                                "net_ev": rr_ev.net_ev,
+                            },
+                        )
 
             chosen_name_by_x: dict[float, str] = {xf: nm for _sc, xf, nm in inspected if nm}
             ordered_x: list[float] = self._apply_macro_choice_to_relics(
@@ -399,11 +1070,14 @@ class ShopOpsMixin:
                 if self._settle_delay_s > 0:
                     self._sleep(0.55)
                 last_frame = self._controller.screencap()
-                chk_joined = " ".join(b.text.lower() for b in detect_boxes(last_frame[:fh_top, :]))
+                chk_boxes = detect_boxes(last_frame[:fh_top, :])
+                chk_joined = " ".join(b.text.lower() for b in chk_boxes)
                 # Verify the Relic/Unique modal header actually disappeared. Never treat
                 # `"fight" in chk_joined` as confirmation: Shop's top-right Fight! button stays
                 # visible while "Choose a Unique" / "Choose a Relic" is still open.
                 if "relic" not in chk_joined and "unique" not in chk_joined:
+                    if not is_unique_modal and chk_boxes:
+                        self._relic_modal_rerolled_open = None
                     _say(
                         self,
                         "REWARD",
@@ -1002,7 +1676,7 @@ class ShopOpsMixin:
             excess_clutter_caps_pre.update(
                 {"sheet_metal": 4, "scrap_metal": 4, "silver_sand": 4}
             )
-        dorf_minerals_pre = frozenset({"rock", "pebble", "iron_ore", "lumps_of_coal", "coal"})
+        dorf_minerals_pre = _DORF_RAW_MINERALS
         tracked_occ: set[Coord] = set()
         protected_tracked_occ: set[Coord] = set()
         known_junk_tracked_occ: set[Coord] = set()
@@ -1029,73 +1703,88 @@ class ShopOpsMixin:
                 cat_tags = {str(t).lower() for t in getattr(cat_def, "tags", ())}
                 is_wpn = bool(cat_tags & {"weapon", "melee", "ranged"})
                 is_high_rar = cat_rar in ("epic", "legendary", "mythic", "unique", "special")
-                is_sellable_tracked = (
-                    cat_def is not None
-                    and not getattr(cat_def, "is_bag", False)
-                    and not is_high_rar
+                # Raw Dorf minerals (including epic ores like adamantite_ore/gold_ore/lava_rock
+                # and common iron_ore/lumps_of_coal/rock) may be purged once Dorf is crowded or
+                # mid/late-game; forged/smelted gear (bars, pickaxes, hammers, gems) stays protected.
+                is_dorf_raw_mineral_pre = (
+                    hero_name_pre == "dorf"
+                    and ti.item_id in dorf_minerals_pre
+                    and cat_rar not in ("legendary", "mythic", "unique", "special")
                     and (
-                        policy.is_junk_board(ti_low)
-                        or (
-                            not policy.is_tier_s(ti_low)
-                            and not policy.is_tier_a(ti_low)
-                            and cat_rar in ("common", "uncommon")
-                            and any(w in ti_low for w in ("brown rat", "muck rat", "stinkbug"))
+                        (
+                            round_num >= 6
+                            and len(empty_set) <= 2
+                            and (item_id_counts[ti.item_id] >= 2 or dorf_total_min_pre >= 3)
                         )
                         or (
-                            policy.is_disposable_starter_weapon(ti_low)
-                            and stam_wpn_cnt_pre > 1
-                        )
-                        or (round_num >= 8 and ti_clean == "dagger" and cat_rar == "common")
-                        or (round_num >= 9 and ti_clean == "broadsword" and stam_wpn_cnt_pre >= 2)
-                        or (
-                            hero_name_pre == "ronan"
-                            and round_num >= 7
-                            and ti_clean == "fanged axe"
-                            and offer_rar_pre in ("epic", "legendary", "mythic")
-                            and offer_cat_pre == "weapon"
-                            and stam_wpn_cnt_pre >= 2
-                        )
-                        or (
-                            round_num >= 10
-                            and ti.item_id == "banana"
-                            and item_id_counts["banana"] >= 2
-                        )
-                        or (
-                            hero_name_pre == "enoch"
-                            and ti.item_id == "harvest_pumpkin"
-                            and item_id_counts["harvest_pumpkin"] >= 3
-                        )
-                        or (
-                            ti.item_id == "spore"
-                            and cat_rar == "common"
-                            and (round_num >= 5 or (hero_name_pre == "mycella" and len(empty_set) == 0))
-                        )
-                        or (
-                            ti.item_id in excess_clutter_caps_pre
-                            and round_num >= (5 if ti.item_id == "bandage" else 6)
-                            and not policy.is_protected_board(ti_low)
-                            and item_id_counts[ti.item_id] >= excess_clutter_caps_pre[ti.item_id]
-                        )
-                        or (
-                            hero_name_pre == "dorf"
-                            and round_num >= 7
-                            and ti.item_id in dorf_minerals_pre
-                            and cat_rar == "common"
-                            and not policy.is_tier_s(ti_low)
-                            and not policy.is_tier_a(ti_low)
+                            round_num >= 7
                             and (
                                 item_id_counts[ti.item_id] >= 2
                                 or (dorf_total_min_pre >= 4 and ti.item_id != "iron_ore")
                                 or (round_num >= 9 and len(empty_set) == 0)
                             )
                         )
+                    )
+                )
+                is_sellable_tracked = (
+                    cat_def is not None
+                    and not getattr(cat_def, "is_bag", False)
+                    and (
+                        is_dorf_raw_mineral_pre
                         or (
-                            round_num >= 7
-                            and offer_rar_pre in ("rare", "epic", "legendary", "mythic")
-                            and not policy.is_tier_s(ti_low)
-                            and any(
-                                w in ti_low
-                                for w in ("wooden sword", "training blade", "torch", "cactus")
+                            not is_high_rar
+                            and (
+                                policy.is_junk_board(ti_low)
+                                or (
+                                    not policy.is_tier_s(ti_low)
+                                    and not policy.is_tier_a(ti_low)
+                                    and cat_rar in ("common", "uncommon")
+                                    and any(w in ti_low for w in ("brown rat", "muck rat", "stinkbug"))
+                                )
+                                or (
+                                    policy.is_disposable_starter_weapon(ti_low)
+                                    and stam_wpn_cnt_pre > 1
+                                )
+                                or (round_num >= 8 and ti_clean == "dagger" and cat_rar == "common")
+                                or (round_num >= 9 and ti_clean == "broadsword" and stam_wpn_cnt_pre >= 2)
+                                or (
+                                    hero_name_pre == "ronan"
+                                    and round_num >= 7
+                                    and ti_clean == "fanged axe"
+                                    and offer_rar_pre in ("epic", "legendary", "mythic")
+                                    and offer_cat_pre == "weapon"
+                                    and stam_wpn_cnt_pre >= 2
+                                )
+                                or (
+                                    round_num >= 10
+                                    and ti.item_id == "banana"
+                                    and item_id_counts["banana"] >= 2
+                                )
+                                or (
+                                    hero_name_pre == "enoch"
+                                    and ti.item_id == "harvest_pumpkin"
+                                    and item_id_counts["harvest_pumpkin"] >= 3
+                                )
+                                or (
+                                    ti.item_id == "spore"
+                                    and cat_rar == "common"
+                                    and (round_num >= 5 or (hero_name_pre == "mycella" and len(empty_set) == 0))
+                                )
+                                or (
+                                    ti.item_id in excess_clutter_caps_pre
+                                    and round_num >= (5 if ti.item_id == "bandage" else 6)
+                                    and not policy.is_protected_board(ti_low)
+                                    and item_id_counts[ti.item_id] >= excess_clutter_caps_pre[ti.item_id]
+                                )
+                                or (
+                                    round_num >= 7
+                                    and offer_rar_pre in ("rare", "epic", "legendary", "mythic")
+                                    and not policy.is_tier_s(ti_low)
+                                    and any(
+                                        w in ti_low
+                                        for w in ("wooden sword", "training blade", "torch", "cactus")
+                                    )
+                                )
                             )
                         )
                     )
@@ -1218,7 +1907,60 @@ class ShopOpsMixin:
                         break
                 continue
             unreadable_streak = 0
-            if tip.rarity.lower() in ("epic", "legendary", "mythic", "unique"):
+            hero_name = str(getattr(policy, "hero", "") or getattr(self, "_hero", "ronan") or "ronan").lower()
+            tip_slug = low_name.strip().replace(" ", "_")
+            offer_rar = (offer_rarity or "").strip().lower()
+            offer_cat = (offer_category or "").strip().lower()
+            # Dorf mines/spawns raw minerals (iron_ore, adamantite_ore, gold_ore, lumps_of_coal,
+            # lava_rock, rock) every turn. Protect all minerals early (R1-R5) and always protect
+            # forged/smelted gear (bars, pickaxes, forge hammers, armor, gems/crystals). Allow
+            # purging raw minerals once Dorf is crowded (R6+, <=2 empty) or mid/late-game surplus.
+            _dorf_same_cnt = (
+                sum(1 for ti in self._tracker.placed_items if ti.item_id == tip_slug)
+                if self._tracker is not None
+                else 0
+            )
+            _dorf_total_min_cnt = (
+                sum(
+                    1
+                    for ti in self._tracker.placed_items
+                    if ti.item_id in _DORF_RAW_MINERALS
+                )
+                if self._tracker is not None
+                else 0
+            )
+            is_excess_dorf_mineral = (
+                hero_name == "dorf"
+                and tip_slug in _DORF_RAW_MINERALS
+                and tip.rarity.lower() not in ("legendary", "mythic", "unique", "unknown", "")
+                and (
+                    (
+                        round_num >= 6
+                        and len(empty_set) <= 2
+                        and (_dorf_same_cnt >= 2 or _dorf_total_min_cnt >= 3)
+                    )
+                    or (
+                        round_num >= 7
+                        and (
+                            _dorf_same_cnt >= 2
+                            or (_dorf_total_min_cnt >= 4 and tip_slug != "iron_ore")
+                            or (
+                                round_num >= 9
+                                and len(empty_set) == 0
+                                and (
+                                    "late_rich" in reason_label
+                                    or offer_cat == "weapon"
+                                    or offer_rar in ("rare", "epic", "legendary", "mythic")
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+            if (
+                tip.rarity.lower() in ("epic", "legendary", "mythic", "unique")
+                and not is_excess_dorf_mineral
+            ):
                 _say(
                     self,
                     "INSPECT",
@@ -1232,7 +1974,6 @@ class ShopOpsMixin:
                 and self._tracker is not None
                 and sum(1 for ti in self._tracker.placed_items if ti.item_id == "banana") >= 2
             )
-            hero_name = str(getattr(policy, "hero", "") or getattr(self, "_hero", "ronan") or "ronan").lower()
             excess_clutter_caps: dict[str, int] = {
                 "potato": 4,
                 "starbloom": 4,
@@ -1255,7 +1996,6 @@ class ShopOpsMixin:
                         "silver_sand": 4,
                     }
                 )
-            tip_slug = low_name.strip().replace(" ", "_")
             tracked_slug_cnt = (
                 sum(1 for ti in self._tracker.placed_items if ti.item_id == tip_slug)
                 if self._tracker is not None
@@ -1273,9 +2013,6 @@ class ShopOpsMixin:
                 and self._tracker is not None
                 and tracked_slug_cnt >= excess_clutter_caps[tip_slug]
             )
-            # Normalize offer_rarity / offer_category once (Opus R9b N3).
-            offer_rar = (offer_rarity or "").strip().lower()
-            offer_cat = (offer_category or "").strip().lower()
             # PM-043 / Opus R7 C2: At R7+, allow carving out Ronan's early-bridge Fanged Axe ONLY
             # when buying a higher-tier Epic+ WEAPON AND Ronan holds >=2 stamina weapons (never
             # sells Ronan's sole weapon or triggers on armor/bags/late_rich_board_purge!).
@@ -1292,6 +2029,7 @@ class ShopOpsMixin:
                 policy.is_protected_board(low_name)
                 and not is_excess_late_banana
                 and not is_replaceable_fanged_axe
+                and not is_excess_dorf_mineral
             ):
                 _say(
                     self,
@@ -1336,46 +2074,6 @@ class ShopOpsMixin:
                 and not policy.is_tier_a(low_name)
                 and tip.rarity.lower() in ("common", "uncommon")
                 and any(w in low_name for w in ("brown rat", "muck rat", "stinkbug"))
-            )
-            # PM-062 + Opus R9b W6: Dorf mines free 1x1 common Rock/Pebble/Iron Ore/Lumps of Coal
-            # every turn. Protect all minerals R1-R6 and always protect Crystal Shard/Boulder/gems/bars;
-            # at R7+ allow carving SURPLUS explicitly-common base minerals (never unknown rarity, and
-            # never sell a lone Iron Ore before R9 full-board so pending Iron Bar crafts stay intact).
-            _dorf_common_minerals = frozenset({"rock", "pebble", "iron_ore", "lumps_of_coal", "coal"})
-            _dorf_same_cnt = (
-                sum(1 for ti in self._tracker.placed_items if ti.item_id == tip_slug)
-                if self._tracker is not None
-                else 0
-            )
-            _dorf_total_min_cnt = (
-                sum(
-                    1
-                    for ti in self._tracker.placed_items
-                    if ti.item_id in _dorf_common_minerals
-                )
-                if self._tracker is not None
-                else 0
-            )
-            is_excess_dorf_mineral = (
-                hero_name == "dorf"
-                and round_num >= 7
-                and tip_slug in _dorf_common_minerals
-                and tip.rarity.lower() == "common"
-                and not policy.is_tier_s(low_name)
-                and not policy.is_tier_a(low_name)
-                and (
-                    _dorf_same_cnt >= 2
-                    or (_dorf_total_min_cnt >= 4 and tip_slug != "iron_ore")
-                    or (
-                        round_num >= 9
-                        and len(empty_set) == 0
-                        and (
-                            "late_rich" in reason_label
-                            or offer_cat == "weapon"
-                            or offer_rar in ("rare", "epic", "legendary", "mythic")
-                        )
-                    )
-                )
             )
             if tip.category == "weapon" and not (
                 is_disposable_starter_wpn
@@ -1543,6 +2241,7 @@ class ShopOpsMixin:
                         meta={"name": tip.name, "cell": [cell.row, cell.col]},
                     )
                     # Keep tracker synced so sold starter weapons/clutter stop inflating weapons_count!
+                    sold_inst: TrackedItem | None = None
                     if self._tracker is not None:
                         sold_inst = next(
                             (
@@ -1567,6 +2266,63 @@ class ShopOpsMixin:
                             self._tracker.record_sell(
                                 instance_id=sold_inst.instance_id, catalog=self._catalog
                             )
+                    # Prune any cached visual placement covering the sold cell or sold_inst so
+                    # downstream upgrade_swap / CP-SAT / star-rotation never act on stale caches.
+                    vis_placed = getattr(self, "_last_visual_placed", None)
+                    if isinstance(vis_placed, list):
+                        kept_vis: list[Any] = []
+                        for vp in vis_placed:
+                            if sold_inst is not None and (
+                                vp.item_id == sold_inst.item_id and vp.origin == sold_inst.origin
+                            ):
+                                continue
+                            vdef = self._catalog.items.get(vp.item_id)
+                            vp_cells = (
+                                set(vp.occupied_cells(vdef)) if vdef is not None else {vp.origin}
+                            )
+                            if cell in vp_cells:
+                                continue
+                            kept_vis.append(vp)
+                        self._last_visual_placed = kept_vis
+                    vis_sync = getattr(self, "_last_visual_sync", None)
+                    if isinstance(vis_sync, dict) and isinstance(
+                        vis_sync.get("board_placements"), list
+                    ):
+                        kept_entries: list[Any] = []
+                        for entry in vis_sync["board_placements"]:
+                            if not isinstance(entry, dict):
+                                kept_entries.append(entry)
+                                continue
+                            e_iid = entry.get("item_id")
+                            e_orig = entry.get("origin")
+                            e_rot = int(entry.get("rotation", 0) or 0)
+                            if (
+                                isinstance(e_iid, str)
+                                and isinstance(e_orig, (list, tuple))
+                                and len(e_orig) == 2
+                            ):
+                                orig_c = Coord(row=int(e_orig[0]), col=int(e_orig[1]))
+                                if sold_inst is not None and (
+                                    e_iid == sold_inst.item_id and orig_c == sold_inst.origin
+                                ):
+                                    continue
+                                edef = self._catalog.items.get(e_iid)
+                                e_cells = (
+                                    set(
+                                        PlacedItem(
+                                            instance_id="_s",
+                                            item_id=e_iid,
+                                            origin=orig_c,
+                                            rotation=e_rot,  # type: ignore[arg-type]
+                                        ).occupied_cells(edef)
+                                    )
+                                    if edef is not None
+                                    else {orig_c}
+                                )
+                                if cell in e_cells:
+                                    continue
+                            kept_entries.append(entry)
+                        vis_sync["board_placements"] = kept_entries
                     scanned.discard(cell)
                     return True, after_frame
                 _say(
@@ -1579,6 +2335,23 @@ class ShopOpsMixin:
                 scanned.discard(cell)
                 return True, after_frame
         return False, last_frame
+
+    def _is_banish_overlay_open(
+        self,
+        before_frame: Any,
+        cand_frame: Any,
+        cal: CalibrationConfig,
+    ) -> bool:
+        """Check whether the Banish vortex overlay is positively open on `cand_frame`."""
+        rec = getattr(self, "_recognizer", None)
+        ocr_fn = getattr(rec, "ocr_fn", None) if rec is not None else None
+        return _is_banish_overlay_open(
+            before_frame,
+            cand_frame,
+            cal,
+            ocr_fn=ocr_fn,
+            recognizer=rec,
+        )
 
     def _try_banish_junk(
         self,
@@ -1594,7 +2367,11 @@ class ShopOpsMixin:
 
         When `rarity` is provided, skips Common/Uncommon items and cost-gates by rarity tier
         (Rare <= 2g, Epic <= 3g, Legendary/Mythic <= 5g) up to 5 banishes per match.
+        Fail-closed on live runs (`settle_delay_s > 0`): verifies the Banish overlay opened
+        before dragging, closes it only if still open after dragging, and never blindly toggles
+        the Banish button on mismatch.
         """
+        self._last_banish_after_gold = None
         banish_cost = 1 + self._banish_uses
         if offer.drag_xy is None or self._banish_uses >= 5:
             return False, 0
@@ -1612,15 +2389,34 @@ class ShopOpsMixin:
         btn = _button_center(cal, "banish")
         if btn is None:
             return False, 0
+
+        label = item_name or f"slot #{offer.slot_index}"
+        before_frame: Any = None
+        if self._settle_delay_s > 0:
+            before_frame = self._controller.screencap()
         _say(
             self,
             "BANISH",
-            f"Opening Banish vortex & dragging {item_name or f'slot #{offer.slot_index}'} ({norm_rar or 'item'}, -{banish_cost}g)",
+            f"Opening Banish vortex & dragging {label} ({norm_rar or 'item'}, -{banish_cost}g)",
             meta={"slot": offer.slot_index, "name": item_name, "rarity": norm_rar, "cost": banish_cost},
         )
         self._controller.click(*btn)
         if self._settle_delay_s > 0:
-            self._sleep(0.22)
+            self._sleep(0.35)
+            open_frame = self._controller.screencap()
+            if not self._is_banish_overlay_open(before_frame, open_frame, cal):
+                if open_frame is not None and hasattr(self._recognizer, "parse_hud_int"):
+                    self._last_banish_after_gold = self._recognizer.parse_hud_int(
+                        open_frame, "gold"
+                    )
+                _say(
+                    self,
+                    "BANISH",
+                    f"Banish overlay did not open for {label} — aborting before drag",
+                    level="warn",
+                )
+                return False, 0
+
         sx, sy = offer.drag_xy
         offer_id = getattr(offer, "item_id", None)
         resolver = getattr(self, "_resolve_catalog_item_id", None)
@@ -1630,24 +2426,43 @@ class ShopOpsMixin:
         vx, vy = _banish_drop_xy(cal, _item_row_span(item_def, 0))
         self._controller.drag(int(sx), int(sy), vx, vy, duration_ms=300)
         if self._settle_delay_s > 0:
-            self._sleep(0.32)
-            # Opus R9b C3: Require exact gold deduction (`gold - after_g == banish_cost`) so a
-            # mis-dropped accidental purchase (different cost) is never booked as a Banish!
+            self._sleep(0.45)
             chk_frame = self._controller.screencap()
+            # Only close the Banish overlay if it is positively still open; blindly toggling
+            # `btn` after auto-close re-opens the overlay and inverts the next Banish attempt.
+            if self._is_banish_overlay_open(before_frame, chk_frame, cal):
+                _say(
+                    self,
+                    "BANISH",
+                    f"Banish overlay still open after dragging {label} — closing once",
+                    level="muted",
+                )
+                self._controller.click(*btn)
+                self._sleep(0.30)
+                chk_frame = self._controller.screencap()
             after_g = (
                 self._recognizer.parse_hud_int(chk_frame, "gold")
-                if hasattr(self._recognizer, "parse_hud_int")
+                if chk_frame is not None and hasattr(self._recognizer, "parse_hud_int")
                 else None
             )
+            if after_g is None:
+                self._sleep(0.25)
+                chk_frame = self._controller.screencap()
+                after_g = (
+                    self._recognizer.parse_hud_int(chk_frame, "gold")
+                    if chk_frame is not None and hasattr(self._recognizer, "parse_hud_int")
+                    else None
+                )
+            self._last_banish_after_gold = after_g
+            # Require exact gold deduction (`gold - after_g == banish_cost`) so a mis-dropped
+            # accidental purchase (different cost) is never booked as a Banish.
             if after_g is None or (gold - after_g) != banish_cost:
                 _say(
                     self,
                     "BANISH",
-                    f"Banish of {item_name or f'slot #{offer.slot_index}'} gold delta mismatch ({gold}g -> {after_g}g, expected -{banish_cost}g) — closing Banish overlay",
+                    f"Banish of {label} gold delta mismatch ({gold}g -> {after_g}g, expected -{banish_cost}g) — aborting without toggling button",
                     level="warn",
                 )
-                self._controller.click(*btn)
-                self._sleep(0.25)
                 return False, 0
         self._banish_uses += 1
         op_rec: dict[str, Any] = {

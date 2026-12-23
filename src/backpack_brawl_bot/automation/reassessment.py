@@ -45,7 +45,6 @@ class ReassessmentReport:
     error_counts: dict[str, int] = field(default_factory=dict)
     stop_reason: str = ""
     recommended_fixes: list[str] = field(default_factory=list)
-    user_feedback: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize report to JSON-compatible dict."""
@@ -86,10 +85,6 @@ class ReassessmentReport:
                     f"Buff {pm['buffs_gained']}v{pm['opp_buffs']} Debuff {pm['debuffs_inflicted']}v{pm['opp_debuffs']} | "
                     f"OoS {pm['out_of_stamina']} | {pm['primary_bottleneck']}"
                 )
-        if self.user_feedback:
-            lines.append("  Nick's input (Game Boy app TEACH, act on these first):")
-            for fb in self.user_feedback[:12]:
-                lines.append(f"    - {fb}")
         if self.recommended_fixes:
             lines.append("  Recommended fixes:")
             for fix in self.recommended_fixes[:5]:
@@ -321,28 +316,8 @@ def build_reassessment_report(
         )
     if errors.get("alert_send_failed", 0) > 0 or errors.get("milestone_sms_failed", 0) > 0:
         fixes.append("Alert delivery errors detected — verify Gmail CLI and rate-limit cooldown.")
-    report.user_feedback = _recent_user_feedback(log_path)
-    if report.user_feedback:
-        fixes.insert(0, f"Review {len(report.user_feedback)} Game Boy TEACH note(s) from Nick before tuning.")
     report.recommended_fixes = fixes
     return report
-
-
-def _recent_user_feedback(log_path: Path) -> list[str]:
-    """Feedback sent since the previous run started (covers notes typed between runs)."""
-    from backpack_brawl_bot.automation.user_feedback import (
-        DEFAULT_FEEDBACK_PATH,
-        summarize_feedback_for_report,
-    )
-
-    try:
-        runs = sorted(log_path.parent.glob("run_*.jsonl"), key=lambda p: p.stat().st_ctime)
-        idx = next((i for i, p in enumerate(runs) if p.resolve() == log_path.resolve()), None)
-        since = runs[idx - 1].stat().st_ctime if idx is not None and idx > 0 else log_path.stat().st_ctime
-    except OSError:
-        since = None
-    feedback_path = log_path.parent / DEFAULT_FEEDBACK_PATH.name
-    return summarize_feedback_for_report(feedback_path, since_ts=since)
 
 
 def save_reassessment_report(report: ReassessmentReport, out_path: Path) -> Path:

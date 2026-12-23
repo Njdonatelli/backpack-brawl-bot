@@ -144,6 +144,15 @@ class ItemDef(BaseModel):
     curse_apply: float = 0.0
     bleed_apply: float = 0.0
     lifesteal_gain: float = 0.0
+    unlock_hero: str = ""
+    is_starting_hero_bag: bool = False
+    is_round8_unique: bool = False
+    subtypes: tuple[str, ...] = ()
+    star_target_tags: tuple[str, ...] = ()
+    mechanics_produced: tuple[str, ...] = ()
+    mechanics_consumed: tuple[str, ...] = ()
+    requires_distinct_star_types: bool = False
+    requires_empty_star: bool = False
 
 
 class HeroDef(BaseModel):
@@ -259,7 +268,7 @@ class ScreenState(str, Enum):
 class GridState(BaseModel):
     """Current state of the backpack grid and storage."""
 
-    rows: int = 7
+    rows: int = 6
     cols: int = 9
     unlocked_mask: list[list[bool]]
     bag_bonuses: dict[tuple[int, int], tuple[tuple[str, ...], float]] = Field(default_factory=dict)

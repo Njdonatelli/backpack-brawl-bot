@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import time
 from collections import Counter, defaultdict
@@ -22,6 +23,31 @@ DEFAULT_PREVIEWS_DIR = Path(
     r"C:\Users\nicol\.gemini\antigravity\brain\6c25336f-0752-4d5f-872a-6a4d3e592605"
 )
 DEFAULT_OUTPUT_PATH = Path(r"C:\Users\nicol\GitHub\backpack-brawl-bot\data\mined_ghosts.json")
+
+SEASON_8_MIN_RUN_DATE: str = "2026-12-19"
+SEASON_8_MIN_RUN_PREFIX: str = "run_20261219_"
+MIN_VALID_ROUND: int = 1
+MAX_VALID_ROUND: int = 25
+_RUN_DATE_RE = re.compile(r"^run_(\d{8})_")
+
+
+def _normalize_min_run_date(min_run_date: str | None) -> str | None:
+    if not min_run_date:
+        return None
+    cleaned = min_run_date.strip().lower()
+    if not cleaned or cleaned in ("all", "none"):
+        return None
+    digits = re.sub(r"[^0-9]", "", cleaned)
+    return digits[:8] if len(digits) >= 8 else None
+
+
+def _run_meets_min_date(path: Path, min_date_digits: str | None) -> bool:
+    if min_date_digits is None:
+        return True
+    m = _RUN_DATE_RE.match(path.name)
+    if not m:
+        return False
+    return m.group(1) >= min_date_digits
 
 # Known non-item OCR tokens that appear on shop/battle/post-battle screens
 _NON_ITEM_OCR_TOKENS = frozenset(
@@ -115,9 +141,20 @@ def mine_runs(
     previews_dir: Path = DEFAULT_PREVIEWS_DIR,
     *,
     min_age_seconds: float = 15.0,
+    min_run_date: str | None = None,
 ) -> dict[str, Any]:
-    """Mine all completed run_*.jsonl logs and preview JPEGs into a structured report."""
-    log_paths = sorted(runs_dir.glob("run_*.jsonl"))
+    """Mine completed run_*.jsonl logs and preview JPEGs into a structured report.
+
+    Pass ``min_run_date=SEASON_8_MIN_RUN_DATE`` (``"2026-12-19"``) to filter meta curves
+    strictly to Season 8 (8.1.1+) logs. Rounds outside ``1..25`` are excluded from
+    ``opponent_curves.by_round`` to reject OCR-garbled round numbers.
+    """
+    min_date_digits = _normalize_min_run_date(min_run_date)
+    log_paths = [
+        p
+        for p in sorted(runs_dir.glob("run_*.jsonl"))
+        if _run_meets_min_date(p, min_date_digits)
+    ]
     completed_runs = 0
     skipped_active_or_empty = 0
     total_skipped_lines = 0
@@ -154,8 +191,15 @@ def mine_runs(
 
         for rec in records:
             if rec.get("event") == "live_start" and rec.get("hero"):
-                current_hero = str(rec["hero"]).lower()
-                heroes_seen[current_hero] += 1
+                h_start = str(rec["hero"]).strip().lower()
+                current_hero = h_start
+                if h_start != "random":
+                    heroes_seen[current_hero] += 1
+            elif rec.get("event") == "random_hero_detected" and rec.get("rolled_hero"):
+                rolled = str(rec["rolled_hero"]).strip().lower()
+                if rolled and rolled != "random":
+                    current_hero = rolled
+                    heroes_seen[current_hero] += 1
             if "outcome" in rec:
                 outcomes_seen[str(rec["outcome"])] += 1
 
@@ -254,7 +298,7 @@ def mine_runs(
 
                 prev_placed = placed_count
 
-                if round_num > 0:
+                if MIN_VALID_ROUND <= round_num <= MAX_VALID_ROUND:
                     rs = round_stats[round_num]
                     rs["occupied_cells"].append(float(occupied_cells))
                     rs["unlocked_cells"].append(float(unlocked_cells))
@@ -300,6 +344,8 @@ def mine_runs(
 
     return {
         "summary": {
+            "season": "8.1.1" if (min_date_digits and min_date_digits >= "20261219") else None,
+            "min_run_date": min_run_date,
             "total_log_files": len(log_paths),
             "completed_runs_mined": completed_runs,
             "skipped_active_or_empty": skipped_active_or_empty,
@@ -335,15 +381,23 @@ def main() -> None:
     parser.add_argument("--previews-dir", type=Path, default=DEFAULT_PREVIEWS_DIR)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT_PATH)
     parser.add_argument("--min-age-seconds", type=float, default=15.0)
+    parser.add_argument(
+        "--min-run-date",
+        default=SEASON_8_MIN_RUN_DATE,
+        help="Minimum YYYY-MM-DD run date for meta curves (pass 'all' to disable).",
+    )
     args = parser.parse_args()
 
     report = mine_runs(
         runs_dir=args.runs_dir,
         previews_dir=args.previews_dir,
         min_age_seconds=args.min_age_seconds,
+        min_run_date=args.min_run_date,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    tmp_path = args.output.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    tmp_path.replace(args.output)
     summary = report["summary"]
     print(
         f"Mined {summary['completed_runs_mined']} runs "

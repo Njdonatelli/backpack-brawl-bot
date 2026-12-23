@@ -236,3 +236,94 @@ def test_12_item_7x9_solve_under_1s() -> None:
     assert sol.status in ("OPTIMAL", "FEASIBLE")
     assert len(sol.placements) >= 10
     assert elapsed < 1.0
+
+
+def test_phase3_distinct_star_types_multi_cell_cap_multi_recipes_and_bags() -> None:
+    """Verify Phase 3 placement upgrades: distinct-target & distinct-Food star caps, multi_recipes, 34 bags."""
+    from backpack_brawl_bot.models.catalog_compiler import load_compiled_catalog
+    from backpack_brawl_bot.models.schemas import ItemDef, StarOffset
+    from backpack_brawl_bot.solver.placement import build_grid_bag_bonuses
+
+    cat = load_compiled_catalog()
+
+    # 1. Distinct-Food star cap (`apple` has `requires_distinct_star_types=True`):
+    # Two identical `banana` copies touching `apple`'s stars must count as at most 1 hit,
+    # and a second `apple` must count as 0 hits (`of another type`).
+    mask_3x3 = _make_mask(3, 3, default=True)
+    grid_dup_food = GridState(
+        rows=3,
+        cols=3,
+        unlocked_mask=mask_3x3,
+        storage_items=["apple", "banana", "banana"],
+    )
+    sol_dup = PlacementSolver(time_limit_s=1.0, num_search_workers=1).solve(grid_dup_food, cat)
+    # apple hits at most 1 banana (1) + each banana hits apple (2) -> total <= 3 (NOT 4!)
+    assert sol_dup.active_star_hits <= 3
+
+    grid_self_food = GridState(
+        rows=3,
+        cols=3,
+        unlocked_mask=mask_3x3,
+        storage_items=["apple", "apple"],
+    )
+    sol_self = PlacementSolver(time_limit_s=1.0, num_search_workers=1).solve(grid_self_food, cat)
+    assert sol_self.active_star_hits == 0
+
+    # 2. Multi-cell target non-double-counting: a 2x2 target touching 2 stars of one source
+    # must score at most 1 star hit from that source.
+    src_item = ItemDef(
+        id="test_star_src",
+        name="Test Star Src",
+        cost=4,
+        sell_value=2,
+        rarity="rare",
+        tags=("accessory",),
+        cells=(Coord(row=0, col=0),),
+        stars=(
+            StarOffset(row=0, col=1, tag_filter=("armor",), bonus=5.0),
+            StarOffset(row=1, col=1, tag_filter=("armor",), bonus=5.0),
+        ),
+        base_power=2.0,
+    )
+    big_armor = ItemDef(
+        id="test_big_armor",
+        name="Test Big Armor",
+        cost=4,
+        sell_value=2,
+        rarity="rare",
+        tags=("armor",),
+        cells=(Coord(row=0, col=0), Coord(row=0, col=1), Coord(row=1, col=0), Coord(row=1, col=1)),
+        stars=(),
+        base_power=4.0,
+    )
+    from backpack_brawl_bot.models.catalog import Catalog
+
+    mini_cat = Catalog(items={"test_star_src": src_item, "test_big_armor": big_armor}, recipes={})
+    sol_mc = PlacementSolver(time_limit_s=1.0, num_search_workers=1).solve(
+        GridState(rows=3, cols=3, unlocked_mask=mask_3x3, storage_items=["test_star_src", "test_big_armor"]),
+        mini_cat,
+    )
+    assert sol_mc.active_star_hits == 1
+
+    # 3. 3-ingredient `multi_recipes` craft-adjacency bonus places ingredients touching hub.
+    # (`leather_belt`, `starbloom`, `starbloom`) -> `belt_of_firethrowing`
+    grid_multi = GridState(
+        rows=4,
+        cols=4,
+        unlocked_mask=_make_mask(4, 4, default=True),
+        storage_items=["leather_belt", "starbloom", "starbloom"],
+    )
+    sol_multi = PlacementSolver(time_limit_s=1.0, num_search_workers=1).solve(grid_multi, cat)
+    assert len(sol_multi.craft_pairs) >= 2
+
+    # 4. Unified 34-bag bonus helper: `medium_bag` produces 0 bonuses while `pumpkin_patch` &
+    # `retiarius_net` produce their real ability-parsed cell bonuses.
+    bonuses = build_grid_bag_bonuses(
+        [
+            PlacedItem(instance_id="m1", item_id="medium_bag", origin=Coord(row=0, col=0)),
+            PlacedItem(instance_id="p1", item_id="pumpkin_patch", origin=Coord(row=2, col=4)),
+        ],
+        cat,
+    )
+    assert (0, 0) not in bonuses
+    assert (2, 4) in bonuses and "pumpkin" in bonuses[(2, 4)][0] and bonuses[(2, 4)][1] > 0.0

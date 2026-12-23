@@ -8,9 +8,50 @@ from backpack_brawl_bot.models.schemas import (
     CPStatReport,
     GridState,
     HeroDef,
+    ItemDef,
     PlacedItem,
     PlacementSolution,
 )
+
+# 0-stamina raw minerals and snowballs that carry ranged_weapon/damage stats in the catalog
+# but are mining materials/throwables rather than real combat weapons (Dorf weapon_count fix).
+_RAW_MINERAL_OR_SNOWBALL_IDS: frozenset[str] = frozenset(
+    {
+        "rock",
+        "pebble",
+        "lumps_of_coal",
+        "coal",
+        "iron_ore",
+        "adamantite_ore",
+        "gold_ore",
+        "copper_ore",
+        "lava_rock",
+        "elementium_ore",
+        "snowball",
+        "boulder",
+        "snow_boulder",
+        "lava_boulder",
+    }
+)
+
+
+def _is_excluded_from_weapon_count(item_def: ItemDef) -> bool:
+    """Exclude 0-stamina bees/flies and raw minerals/snowballs from weapon_count."""
+    if item_def.stamina_cost > 0.0:
+        return False
+    tags = {t.lower() for t in item_def.tags}
+    iid = item_def.id.lower()
+    if "bee" in tags or "fly" in tags:
+        return True
+    if iid in _RAW_MINERAL_OR_SNOWBALL_IDS:
+        return True
+    return (
+        "mineral" in tags
+        and "ranged_weapon" in tags
+        and "golem" not in tags
+        and "pet" not in tags
+        and (item_def.rarity in ("common", "uncommon", "rare", "special") or iid.endswith(("_ore", "_rock")))
+    )
 
 
 def _tags_match(required: tuple[str, ...], item_tags: tuple[str, ...]) -> bool:
@@ -74,7 +115,9 @@ def compute_board_stats(
                     bag_bonus_hits += 1
                     static_obj += b_val
 
-        is_weapon = "weapon" in item_def.tags or item_def.damage_max > 0.0
+        is_weapon = (
+            "weapon" in item_def.tags or item_def.damage_max > 0.0
+        ) and not _is_excluded_from_weapon_count(item_def)
         if is_weapon:
             weapon_count += 1
 

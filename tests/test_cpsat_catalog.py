@@ -69,30 +69,30 @@ def test_load_full_catalog_fixes_ocr_offset_and_registers_recipes() -> None:
     assert len(full.items) >= 422
     assert load_catalog(include_unlocked=True).starter_seed is False
 
-    # Verify raw_ocr 3-column offset fix (skipping stray glyph "汉")
+    # Verify live v8.1.x official_encyclopedia.json primary stats
     bumble = full.get_item("bumble_rat")
-    assert bumble.damage_min == 6.0
-    assert bumble.damage_max == 8.0
-    assert bumble.accuracy == 0.80
+    assert bumble.damage_min == 4.0
+    assert bumble.damage_max == 6.0
+    assert bumble.accuracy == 0.75
     assert bumble.stamina_cost == 0.0
     assert bumble.cooldown == 3.3
     assert bumble.crit_chance == 0.05
-    assert bumble.crit_damage == 0.55
+    assert bumble.crit_damage == 0.5
     assert "bee" in bumble.tags
 
     sickle = full.get_item("simple_sickle")
     assert sickle.hero == "Enoch"
-    assert sickle.damage_min == 6.0
-    assert sickle.damage_max == 8.0
-    assert sickle.accuracy == 0.85
+    assert sickle.damage_min == 4.0
+    assert sickle.damage_max == 6.0
+    assert sickle.accuracy == 0.75
     assert sickle.stamina_cost == 1.27
     assert sickle.cooldown == 2.5
-    assert sickle.crit_chance == 0.10
-    assert sickle.crit_damage == 0.60
+    assert sickle.crit_chance == 0.05
+    assert sickle.crit_damage == 0.5
 
     scythe = full.get_item("grim_scythe")
-    assert scythe.damage_min == 11.0
-    assert scythe.damage_max == 17.0
+    assert scythe.damage_min == 10.0
+    assert scythe.damage_max == 16.0
     assert scythe.stamina_cost == 1.5
     assert scythe.cooldown == 2.8
 
@@ -145,19 +145,20 @@ def test_placement_solver_stamina_overdraft_penalty_and_prior_placements() -> No
     enoch = load_heroes()["enoch"]
 
     mask = _make_mask(5, 5, default=True)
+    # Use a non-self-crafting weapon so stamina overdraft penalty isn't offset by 2x craft pairs
     grid = GridState(
         rows=5,
         cols=5,
         unlocked_mask=mask,
-        storage_items=["simple_sickle", "simple_sickle", "simple_sickle", "simple_sickle"],
+        storage_items=["training_blade", "training_blade", "training_blade", "training_blade"],
     )
     solver = PlacementSolver(time_limit_s=1.0, num_search_workers=2)
 
-    # Without stamina penalty: places all 4 sickles
+    # Without stamina penalty: places all 4 weapons
     sol_free = solver.solve(grid, catalog)
     assert len(sol_free.placements) == 4
 
-    # With default stamina penalty (18.0/s): drops excess 4th sickle
+    # With default stamina penalty (18.0/s): drops excess weapons
     sol_capped = solver.solve(
         grid,
         catalog,
@@ -169,7 +170,7 @@ def test_placement_solver_stamina_overdraft_penalty_and_prior_placements() -> No
     stats_capped = compute_board_stats(grid, catalog, hero=enoch, solution=sol_capped)
     assert stats_capped.stamina_demand_per_sec < stats_free.stamina_demand_per_sec
 
-    # With strict stamina penalty (25.0/s): eliminates stamina starvation completely (<= 2 sickles)
+    # With strict stamina penalty (25.0/s): eliminates stamina starvation completely (<= 2 weapons)
     sol_strict = solver.solve(
         grid,
         catalog,
@@ -210,11 +211,11 @@ def test_enoch_craft_adjacency_places_grim_scythe_ingredients_together() -> None
         unlocked_mask=mask,
         placed_items=[
             PlacedItem(instance_id="sickle_1", item_id="simple_sickle", origin=Coord(row=0, col=0)),
-            PlacedItem(instance_id="skull_1", item_id="harvest_skull", origin=Coord(row=3, col=3)),
+            PlacedItem(instance_id="sickle_2", item_id="simple_sickle", origin=Coord(row=2, col=2)),
         ],
     )
     sol = PlacementSolver(time_limit_s=1.0).solve(grid, catalog)
-    assert ("sickle_1", "skull_1") in sol.craft_pairs
+    assert ("sickle_1", "sickle_2") in sol.craft_pairs or ("sickle_2", "sickle_1") in sol.craft_pairs
 
 
 def test_shop_policy_recommends_sell_when_board_full() -> None:
@@ -290,42 +291,41 @@ def test_curated_enoch_and_shared_item_overrides_and_recipes() -> None:
     soul_bag = catalog.get_item("bag_of_lost_souls")
     assert soul_bag.is_bag is True
     assert len(soul_bag.cells) == 4
-    assert "enoch" in soul_bag.bag_bonus_tags
+    assert "weapon" in soul_bag.bag_bonus_tags
+    assert soul_bag.bag_bonus_value > 0.0
 
     visor = catalog.get_item("bloodsucker_s_visage")
     assert len(visor.cells) == 2
     assert len(visor.stars) == 4
     assert "vampire" in visor.tags
 
-    # Shared staples preserve verified wiki.gg footprints (chainmail 2x3, banana 3-cell L-shape)
+    # Shared staples preserve verified footprints (chainmail 2x3, banana 3-cell L-shape)
     assert len(catalog.get_item("spiked_shield").cells) == 4
-    assert len(catalog.get_item("spiked_shield").stars) == 2
+    assert len(catalog.get_item("spiked_shield").stars) == 0
     assert len(catalog.get_item("chainmail").cells) == 6
     assert len(catalog.get_item("whetstone").stars) == 2
     assert len(catalog.get_item("banana").cells) == 3
     assert len(catalog.get_item("endurance_potion").cells) >= 1
 
-    # Full Enoch recipe tree registered
+    # Live Season 8.1 Enoch recipe tree registered (3 bogus Unique recipes removed)
     expected_enoch_recipes = {
-        "grim_scythe": ("simple_sickle", "harvest_skull"),
-        "duskreaver": ("grim_scythe", "harvest_skull"),
-        "soulharvester": ("duskreaver", "ancient_soul"),
+        "grim_scythe": ("simple_sickle", "simple_sickle"),
+        "duskreaver": ("grim_scythe", "graveyard_soil"),
+        "soulharvester": ("duskreaver", "weathered_skull"),
+        "reaper_s_judgment": ("soulharvester", "werewolf_paw"),
         "jack_o_lantern": ("harvest_pumpkin", "lantern"),
         "cat_o_lantern": ("jack_o_lantern", "black_cat"),
-        "scarecrow": ("jack_o_lantern", "broom"),
-        "pumpkin_patch": ("harvest_pumpkin", "graveyard_soil"),
-        "cursed_candy": ("candy_corn", "harvest_skull"),
-        "rebirth_mask": ("harvest_skull", "spiderweb"),
-        "flying_broomstick": ("broom", "ancient_soul"),
-        "cemetery_sweeper": ("broom", "harvest_skull"),
-        "trick_or_treat_bucket": ("candy_corn", "boo_bar"),
-        "all_seeing_bat": ("cave_bat", "eyeball"),
-        "haunted_bat": ("cave_bat", "ancient_soul"),
-        "bloodsucker_s_visage": ("bat_visor", "vampire_worm"),
+        "scarecrow": ("cemetery_sweeper", "jack_o_lantern"),
+        "flying_broomstick": ("cemetery_sweeper", "hag_s_hat"),
+        "cemetery_sweeper": ("broom", "graveyard_soil"),
+        "all_seeing_bat": ("cave_bat", "eyeball_vessel"),
+        "haunted_bat": ("cave_bat", "harvest_skull"),
     }
     for rec_id, ing_pair in expected_enoch_recipes.items():
-        assert rec_id in catalog.recipes, f"Missing curated recipe {rec_id}"
-        assert set(catalog.get_recipe(rec_id).ingredients) == set(ing_pair)
+        assert rec_id in catalog.recipes, f"Missing Season 8 recipe {rec_id}"
+        assert sorted(catalog.get_recipe(rec_id).ingredients) == sorted(ing_pair)
+    for bogus_unique in ("pumpkin_patch", "rebirth_mask", "bloodsucker_s_visage"):
+        assert bogus_unique not in catalog.recipes
 
 
 def test_meta_ghost_archetypes_deterministic_and_synergistic() -> None:

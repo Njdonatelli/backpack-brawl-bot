@@ -10,16 +10,20 @@ from __future__ import annotations
 import argparse
 import html as html_mod
 import json
+import logging
 import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://www.backpackbrawl.com"
 USER_AGENT = "Mozilla/5.0 (compatible; backpack-brawl-bot/1.0)"
@@ -148,7 +152,7 @@ class _SimpleTextParser(HTMLParser):
         self.parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("script", "style", "svg", "head"):
+        if tag in ("script", "style", "svg", "head", "template"):
             self._skip += 1
         elif tag == "img":
             alt = dict(attrs).get("alt") or ""
@@ -156,7 +160,7 @@ class _SimpleTextParser(HTMLParser):
                 self.parts.append(f"[{alt}]")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in ("script", "style", "svg", "head"):
+        if tag in ("script", "style", "svg", "head", "template"):
             self._skip = max(0, self._skip - 1)
 
     def handle_data(self, data: str) -> None:
@@ -220,22 +224,145 @@ def parse_effect_abilities(effect_html: str) -> list[dict[str, Any]]:
     return abilities
 
 
-def parse_item_page(slug: str, raw_html: str) -> dict[str, Any]:
-    """Parse an official `backpackbrawl.com/items/<slug>/` HTML page."""
-    item_id = slug_to_id(slug)
+def _extract_primary_item_card(raw_html: str) -> str:
+    """Extract the primary `<!-- Item card --><header>...</header>` HTML block.
 
-    h1_m = _H1_RE.search(raw_html)
-    name = strip_html_with_icons(h1_m.group(1)) if h1_m else slug.replace("-", " ").title()
+    Scoping craft/ability lookups to this block prevents `<template data-item-name="...">`
+    hover-preview cards at the bottom of the page from leaking onto unrelated items.
+    Falls back to the HTML before `<template` for minimal synthetic HTML in unit tests.
+    """
+    marker = raw_html.find("<!-- Item card -->")
+    if marker != -1:
+        hdr_start = raw_html.find("<header", marker)
+        if hdr_start != -1:
+            hdr_end = raw_html.find("</header>", hdr_start)
+            if hdr_end != -1:
+                return raw_html[hdr_start : hdr_end + len("</header>")]
+    tpl_idx = raw_html.find("<template")
+    if tpl_idx != -1:
+        return raw_html[:tpl_idx]
+    return raw_html
 
-    # Breadcrumb hero (e.g. "Item library / Tink" or "Item library / Shared")
+
+def _parse_breadcrumb_hero(raw_html: str) -> str:
+    """Parse hero attribution from the `Item library / <Hero>` breadcrumb."""
     bc_m = re.search(
-        r"Item library\s*</span>\s*<span[^>]*>/</span>\s*(?:<a[^>]*>)?\s*([^<]+)",
+        r"Item library\s*</(?:a|span)>\s*<span[^>]*>\s*/\s*</span>\s*(?:<(?:a|span)[^>]*>)?\s*([^<]+)",
         raw_html,
         re.IGNORECASE,
     )
     if not bc_m:
-        bc_m = re.search(r"Item library.*?/\s*([A-Za-z][A-Za-z '\-]+?)(?:<|\s{2,})", raw_html, re.DOTALL)
-    hero = html_mod.unescape(bc_m.group(1)).strip() if bc_m else "Shared"
+        # Restrict fallback strictly to the breadcrumb <nav> so body text with "/"
+        # (e.g., "debuff mechanics", "Unique selection") can never be misread as a hero.
+        idx = raw_html.find("Item library")
+        if idx != -1:
+            nav_end = raw_html.find("</nav>", idx)
+            end = nav_end if nav_end != -1 and nav_end - idx <= 500 else idx + 300
+            snippet = raw_html[idx:end]
+            bc_m = re.search(
+                r"Item library.*?/\s*(?:<[^>]+>)*\s*([A-Za-z][A-Za-z '\-]+?)(?:<|\s{2,}|$)",
+                snippet,
+                re.DOTALL,
+            )
+    if not bc_m:
+        return "Shared"
+    raw_hero = html_mod.unescape(bc_m.group(1)).strip()
+    if raw_hero.lower() in ("", "shared", "shared pool", "none"):
+        return "Shared"
+    return raw_hero
+
+
+def is_4_connected(cells: Sequence[Sequence[int]]) -> bool:
+    """Return True iff `cells` is empty or forms a single 4-connected component."""
+    unique = {(int(r), int(c)) for r, c in cells}
+    if len(unique) <= 1:
+        return True
+    start = next(iter(unique))
+    visited = {start}
+    stack = [start]
+    while stack:
+        r, c = stack.pop()
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nb = (r + dr, c + dc)
+            if nb in unique and nb not in visited:
+                visited.add(nb)
+                stack.append(nb)
+    return len(visited) == len(unique)
+
+
+def _keep_largest_4_connected(
+    raw_cells: Sequence[tuple[int, int]],
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Return `(kept_cells, dropped_cells)` keeping only the largest 4-connected component."""
+    unique = sorted(set(raw_cells))
+    if len(unique) <= 1:
+        return unique, []
+    remaining = set(unique)
+    components: list[list[tuple[int, int]]] = []
+    while remaining:
+        start = min(remaining)
+        comp: list[tuple[int, int]] = []
+        stack = [start]
+        remaining.remove(start)
+        while stack:
+            r, c = stack.pop()
+            comp.append((r, c))
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nb = (r + dr, c + dc)
+                if nb in remaining:
+                    remaining.remove(nb)
+                    stack.append(nb)
+        components.append(sorted(comp))
+    if len(components) == 1:
+        return components[0], []
+    components.sort(key=lambda comp: (-len(comp), comp[0]))
+    kept = components[0]
+    dropped = sorted(cell for comp in components[1:] for cell in comp)
+    return kept, dropped
+
+
+def _build_scrape_patch_summary(items: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Summarize observed `latest_patch` versions and item counts across the scrape."""
+    patch_counts: dict[str, int] = {}
+    items_without_patch = 0
+    for rec in items.values():
+        lp = str(rec.get("latest_patch") or "").strip()
+        if not lp:
+            items_without_patch += 1
+            continue
+        ver_m = re.match(r"(v\d+(?:\.\d+)*)", lp)
+        ver = ver_m.group(1) if ver_m else lp
+        patch_counts[ver] = patch_counts.get(ver, 0) + 1
+
+    def _ver_key(ver: str) -> tuple[int, ...]:
+        parts = re.findall(r"\d+", ver)
+        return tuple(int(p) for p in parts) if parts else (0,)
+
+    ordered_counts = dict(
+        sorted(patch_counts.items(), key=lambda kv: _ver_key(kv[0]), reverse=True)
+    )
+    return {
+        "highest_patch": next(iter(ordered_counts), ""),
+        "items_with_patch": len(items) - items_without_patch,
+        "items_without_patch": items_without_patch,
+        "patch_counts": ordered_counts,
+    }
+
+
+def parse_item_page(slug: str, raw_html: str) -> dict[str, Any]:
+    """Parse an official `backpackbrawl.com/items/<slug>/` HTML page."""
+    item_id = slug_to_id(slug)
+    primary_card_html = _extract_primary_item_card(raw_html)
+
+    h1_m = _H1_RE.search(primary_card_html)
+    stats_source = primary_card_html
+    if not h1_m:
+        h1_m = _H1_RE.search(raw_html)
+        stats_source = raw_html
+    name = strip_html_with_icons(h1_m.group(1)) if h1_m else slug.replace("-", " ").title()
+
+    # Breadcrumb hero (e.g. "Item library / Tink" or "Item library / Shared pool")
+    hero = _parse_breadcrumb_hero(raw_html)
 
     # Subtitle line: "Epic · Part · Accessory"
     rarity = "Common"
@@ -271,14 +398,14 @@ def parse_item_page(slug: str, raw_html: str) -> dict[str, Any]:
     end_candidates = [
         idx
         for idx in (
-            raw_html.find('class="effect-text', stats_start),
-            raw_html.find('class="shape-grid', stats_start),
-            raw_html.find("Level bonus", stats_start),
+            stats_source.find('class="effect-text', stats_start),
+            stats_source.find('class="shape-grid', stats_start),
+            stats_source.find("Level bonus", stats_start),
         )
         if idx != -1
     ]
-    stats_end = min(end_candidates) if end_candidates else min(len(raw_html), stats_start + 5000)
-    stats_region = raw_html[stats_start:stats_end]
+    stats_end = min(end_candidates) if end_candidates else min(len(stats_source), stats_start + 5000)
+    stats_region = stats_source[stats_start:stats_end]
 
     for dt_raw, dd_raw in _STAT_PAIR_RE.findall(stats_region):
         label = strip_html_with_icons(dt_raw).lower()
@@ -303,9 +430,11 @@ def parse_item_page(slug: str, raw_html: str) -> dict[str, Any]:
         elif "crit damage" in label:
             crit_damage = _parse_float(val)
 
-    # Grid cells and stars scoped strictly to the primary `shape-grid` div so any secondary
-    # craft/related mini-grid elsewhere on the page can never corrupt the item's footprint.
-    shape_grid_html = _extract_primary_div_block(raw_html, "shape-grid", stats_start)
+    # Grid cells and stars scoped strictly to the primary `shape-grid` div inside the
+    # primary item card so any secondary craft/related mini-grid can never corrupt footprints.
+    shape_grid_html = _extract_primary_div_block(primary_card_html, "shape-grid", 0)
+    if not shape_grid_html:
+        shape_grid_html = _extract_primary_div_block(raw_html, "shape-grid", stats_start)
     if not shape_grid_html:
         shape_grid_html = _extract_primary_div_block(raw_html, "shape-grid", 0)
     raw_cells: list[tuple[int, int]] = []
@@ -320,20 +449,31 @@ def parse_item_page(slug: str, raw_html: str) -> dict[str, Any]:
     cells: list[list[int]] = []
     stars: list[list[int]] = []
     if raw_cells:
-        min_r = min(r for r, _ in raw_cells)
-        min_c = min(c for _, c in raw_cells)
-        cells = sorted([r - min_r, c - min_c] for r, c in raw_cells)
-        stars = sorted([r - min_r, c - min_c] for r, c in raw_stars)
+        kept_cells, dropped_cells = _keep_largest_4_connected(raw_cells)
+        if dropped_cells:
+            logger.warning(
+                "Dropped %d disconnected phantom cell(s) on %s: kept=%s dropped=%s",
+                len(dropped_cells),
+                item_id,
+                kept_cells,
+                dropped_cells,
+            )
+        min_r = min(r for r, _ in kept_cells)
+        min_c = min(c for _, c in kept_cells)
+        cells = sorted([r - min_r, c - min_c] for r, c in kept_cells)
+        stars = sorted({(r - min_r, c - min_c) for r, c in raw_stars})
+        stars = [[r, c] for r, c in stars]
 
-    # Abilities
+    # Abilities — scoped inside primary item card so <template> hover cards cannot leak.
     abilities: list[dict[str, Any]] = []
-    eff_m = _EFFECT_BLOCK_RE.search(raw_html)
+    eff_m = _EFFECT_BLOCK_RE.search(primary_card_html)
     if eff_m:
         abilities = parse_effect_abilities(eff_m.group(1))
 
-    # Craft recipe (if item is crafted)
+    # Craft recipe (if item is crafted) — scoped strictly inside the primary item card
+    # so `<template data-item-name="...">` hover-preview cards never leak craft ingredients.
     craft_ingredients: list[str] = []
-    craft_m = _CRAFT_RE.search(raw_html)
+    craft_m = _CRAFT_RE.search(primary_card_html)
     if craft_m:
         craft_txt = strip_html_with_icons(craft_m.group(1))
         craft_ingredients = [p.strip() for p in craft_txt.split("+") if p.strip()]
@@ -534,12 +674,14 @@ def main() -> None:
             if done % 250 == 0 or done == len(item_slugs):
                 print(f"  parsed {done}/{len(item_slugs)} items ({time.monotonic() - t0:.1f}s)")
 
+    scrape_patch_summary = _build_scrape_patch_summary(items)
     payload = {
         "metadata": {
             "source": BASE_URL,
             "fetched_at": datetime.now(UTC).isoformat(),
             "total_heroes": len(heroes),
             "total_items": len(items),
+            "scrape_patch_summary": scrape_patch_summary,
             "errors": errors,
         },
         "heroes": dict(sorted(heroes.items())),

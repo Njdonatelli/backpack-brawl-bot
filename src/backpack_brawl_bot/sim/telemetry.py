@@ -14,10 +14,96 @@ from backpack_brawl_bot.models.guide_rules import DEFAULT_LIVE_FEEDBACK_PATH
 from backpack_brawl_bot.sim.engine import BatchReport, StrategyConfig, VirtualMatchEngine
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_RUN_DATE_RE = re.compile(r"^run_(\d{8})_")
+SEASON_8_MIN_RUN_DATE: str = "2026-12-19"
+SEASON_8_MIN_RUN_PREFIX: str = "run_20261219_"
+MIN_VALID_ROUND: int = 1
+MAX_VALID_ROUND: int = 25
 
 
 def _slugify(name: str) -> str:
     return _SLUG_RE.sub("_", name.lower()).strip("_")
+
+
+def _normalize_min_run_date(min_run_date: str | None) -> str | None:
+    """Normalize a YYYY-MM-DD / YYYYMMDD / run_YYYYMMDD_ cutoff into YYYYMMDD digits."""
+    if not min_run_date:
+        return None
+    cleaned = min_run_date.strip().lower()
+    if not cleaned or cleaned in ("all", "none"):
+        return None
+    digits = re.sub(r"[^0-9]", "", cleaned)
+    return digits[:8] if len(digits) >= 8 else None
+
+
+def _run_meets_min_date(path: Path, min_date_digits: str | None) -> bool:
+    """Return True if `path` satisfies the optional YYYYMMDD minimum run-date boundary."""
+    if min_date_digits is None:
+        return True
+    m = _RUN_DATE_RE.match(path.name)
+    if not m:
+        return False
+    return m.group(1) >= min_date_digits
+
+
+def _detect_run_hero_and_version(
+    rows: list[dict[str, Any]],
+) -> tuple[str, tuple[int, int, int] | None]:
+    """Extract initial hero and bot_version, resolving `random` via `random_hero_detected`."""
+    run_hero = ""
+    run_ver: tuple[int, int, int] | None = None
+    for rec in rows:
+        ev = rec.get("event")
+        if ev == "live_start":
+            if rec.get("hero"):
+                run_hero = str(rec["hero"]).strip().lower()
+            run_ver = _parse_semver(rec.get("bot_version"))
+            if run_hero and run_hero != "random":
+                break
+        elif ev == "random_hero_detected" and (not run_hero or run_hero == "random"):
+            rolled = str(rec.get("rolled_hero") or "").strip().lower()
+            if rolled and rolled != "random":
+                run_hero = rolled
+                break
+    return run_hero, run_ver
+
+
+def _protected_negative_delta_items(catalog: Any, hero_low: str) -> frozenset[str]:
+    """Return item IDs protected from negative empirical deltas (tier_s, Relics, Mythics/Uniques).
+
+    In unscoped global (`hero == "all"`) mode, hero-exclusive items are also protected from
+    negative deltas so weaker-hero baseline WR never penalizes another hero's core items.
+    """
+    from backpack_brawl_bot.solver.hero_policy import (
+        DEFAULT_POLICY,
+        ENOCH_POLICY,
+        RONAN_POLICY,
+        get_hero_policy,
+    )
+    from backpack_brawl_bot.solver.hero_strategy import HERO_PROFILES
+
+    protected: set[str] = set()
+    if hero_low == "all":
+        for prof in HERO_PROFILES.values():
+            protected.update(prof.tier_s)
+        for pol in (RONAN_POLICY, ENOCH_POLICY, DEFAULT_POLICY):
+            protected.update(pol.tier_s)
+    else:
+        prof = HERO_PROFILES.get(hero_low)
+        if prof is not None:
+            protected.update(prof.tier_s)
+        protected.update(get_hero_policy(hero_low).tier_s)
+
+    for item_id, item in catalog.items.items():
+        rar = str(item.rarity or "").strip().lower()
+        tags = {str(t).strip().lower() for t in item.tags}
+        if rar in ("relic", "unique", "mythic") or "relic" in tags or "unique" in tags:
+            protected.add(item_id)
+        if hero_low == "all":
+            item_hero = str(item.hero or "shared").strip().lower()
+            if item_hero not in ("", "shared", "neutral"):
+                protected.add(item_id)
+    return frozenset(protected)
 
 
 def _read_jsonl_safe(path: Path) -> list[dict[str, Any]]:
@@ -56,14 +142,18 @@ def calibrate_from_live_runs(
     min_item_samples: int = 4,
     include_active: bool = False,
     min_bot_version: str | None = None,
+    min_run_date: str | None = None,
 ) -> dict[str, Any]:
     """Mine live `run_*.jsonl` logs into placement noise and round-normalized item win-rate lift.
 
     Using within-round excess win rate (`WR(item, r) - baseline_WR(r)`) avoids Simpson's
     paradox where late-game carries were penalized solely for appearing in harder late rounds.
+    Pass `min_run_date=SEASON_8_MIN_RUN_DATE` (`"2026-12-19"`) to restrict meta calibration to
+    Season 8 (8.1.1+) runs while leaving prior-season game-mechanics rules untouched.
     """
     hero_low = hero.strip().lower()
     min_ver_tuple = _parse_semver(min_bot_version)
+    min_date_digits = _normalize_min_run_date(min_run_date)
     now = time.time()
     from backpack_brawl_bot.models import load_full_catalog
 
@@ -71,6 +161,7 @@ def calibrate_from_live_runs(
     valid_item_ids = frozenset(
         item_id for item_id, item in catalog.items.items() if not item.is_bag
     )
+    protected_neg_items = _protected_negative_delta_items(catalog, hero_low)
 
     total_runs = 0
     total_shop_turns = 0
@@ -95,6 +186,8 @@ def calibrate_from_live_runs(
     item_round_obs: dict[str, list[tuple[int, bool]]] = defaultdict(list)
 
     for path in sorted(runs_dir.glob("run_*.jsonl")):
+        if not _run_meets_min_date(path, min_date_digits):
+            continue
         try:
             if not include_active and (now - path.stat().st_mtime) < 10.0:
                 continue
@@ -104,20 +197,21 @@ def calibrate_from_live_runs(
         if not rows:
             continue
 
-        run_hero = ""
-        run_ver: tuple[int, int, int] | None = None
-        for rec in rows:
-            if rec.get("event") == "live_start":
-                if rec.get("hero"):
-                    run_hero = str(rec["hero"]).strip().lower()
-                run_ver = _parse_semver(rec.get("bot_version"))
-                break
-        if hero_low != "all" and run_hero and run_hero != hero_low:
-            continue
+        run_hero, run_ver = _detect_run_hero_and_version(rows)
         if min_ver_tuple is not None and (run_ver is None or run_ver < min_ver_tuple):
             continue
+        if hero_low != "all":
+            # Check if any match in the file matches target hero (handles random_hero_detected).
+            rolled_heroes = {
+                str(r.get("rolled_hero") or "").strip().lower()
+                for r in rows
+                if r.get("event") == "random_hero_detected" and r.get("rolled_hero")
+            }
+            if run_hero and run_hero != hero_low and hero_low not in rolled_heroes:
+                continue
 
         total_runs += 1
+        active_hero = run_hero
         prev_occ = 0
         match_round = 0
         match_bought: set[str] = set()
@@ -125,11 +219,18 @@ def calibrate_from_live_runs(
 
         for rec in rows:
             ev = rec.get("event")
+            if ev == "random_hero_detected":
+                rolled = str(rec.get("rolled_hero") or "").strip().lower()
+                if rolled and rolled != "random":
+                    active_hero = rolled
+                continue
             if ev == "match_summary":
                 match_bought.clear()
                 prev_occ = 0
                 match_round = 0
                 pending_battle_outcome = False
+                continue
+            if hero_low != "all" and active_hero and active_hero != hero_low:
                 continue
             if ev == "extra_heart_used":
                 extra_hearts_used += 1
@@ -158,7 +259,15 @@ def calibrate_from_live_runs(
             screen = rec.get("screen")
             if screen == "SHOP":
                 total_shop_turns += 1
-                match_round = int(rec.get("round_num") or (match_round + 1))
+                raw_round = rec.get("round_num")
+                if raw_round is not None:
+                    parsed_r = int(raw_round)
+                    if MIN_VALID_ROUND <= parsed_r <= MAX_VALID_ROUND:
+                        match_round = parsed_r
+                    else:
+                        match_round = min(MAX_VALID_ROUND, max(MIN_VALID_ROUND, match_round + 1))
+                else:
+                    match_round = min(MAX_VALID_ROUND, match_round + 1)
                 pending_battle_outcome = True
                 occ = int(rec.get("occupied_cells") or 0)
                 unl = max(1, int(rec.get("unlocked_cells") or 1))
@@ -188,7 +297,7 @@ def calibrate_from_live_runs(
                 if "victory!" in txts or "defeat!" in txts:
                     won = "victory!" in txts and "defeat!" not in txts
                     total_battles += 1
-                    r_key = max(1, match_round)
+                    r_key = max(MIN_VALID_ROUND, min(MAX_VALID_ROUND, match_round))
                     round_total[r_key] += 1
                     if won:
                         total_battle_wins += 1
@@ -228,11 +337,16 @@ def calibrate_from_live_runs(
             shrink = min(1.0, n / 12.0)
             delta = avg_lift * 8.0 * shrink
             delta = max(-4.0, min(4.0, round(delta, 2)))
+            # Never penalize tier_s, Relics, Mythics/Uniques, or unscoped global hero-exclusives.
+            if delta < 0.0 and slug in protected_neg_items:
+                delta = 0.0
             if abs(delta) >= 0.5:
                 item_score_deltas[slug] = delta
 
     payload: dict[str, Any] = {
         "generated_at": datetime.now(UTC).isoformat(),
+        "season": "8.1.1" if (min_date_digits and min_date_digits >= "20261219") else None,
+        "min_run_date": min_run_date,
         "hero": hero_low,
         "round_normalized": True,
         "min_bot_version": min_bot_version,
@@ -289,27 +403,39 @@ def discover_heroes_from_runs(
     *,
     min_bytes: int = 1500,
     min_bot_version: str | None = None,
+    min_run_date: str | None = None,
 ) -> list[str]:
-    """Return sorted distinct hero keys seen in substantial `run_*.jsonl` logs."""
+    """Return sorted distinct real hero keys seen in substantial `run_*.jsonl` logs."""
     if not runs_dir.is_dir():
         return []
     min_ver_tuple = _parse_semver(min_bot_version)
+    min_date_digits = _normalize_min_run_date(min_run_date)
     heroes: set[str] = set()
     for path in sorted(runs_dir.glob("run_*.jsonl")):
+        if not _run_meets_min_date(path, min_date_digits):
+            continue
         try:
             if path.stat().st_size < min_bytes:
                 continue
         except OSError:
             continue
-        for rec in _read_jsonl_safe(path):
-            if rec.get("event") == "live_start":
+        ver_ok = min_ver_tuple is None
+        rows = _read_jsonl_safe(path)
+        for rec in rows:
+            ev = rec.get("event")
+            if ev == "live_start":
                 ver = _parse_semver(rec.get("bot_version"))
                 if min_ver_tuple is not None and (ver is None or ver < min_ver_tuple):
+                    ver_ok = False
                     break
+                ver_ok = True
                 h = str(rec.get("hero") or "").strip().lower()
-                if h:
+                if h and h != "random":
                     heroes.add(h)
-                break
+            elif ev == "random_hero_detected" and ver_ok:
+                rolled = str(rec.get("rolled_hero") or "").strip().lower()
+                if rolled and rolled != "random":
+                    heroes.add(rolled)
     return sorted(heroes)
 
 
@@ -319,10 +445,12 @@ def calibrate_all_heroes_from_live_runs(
     output_path: Path | None = DEFAULT_LIVE_FEEDBACK_PATH,
     heroes: list[str] | None = None,
     min_item_samples: int = 4,
+    min_samples: int = 8,
     include_active: bool = False,
     min_bot_version: str | None = "0.9.19",
+    min_run_date: str | None = SEASON_8_MIN_RUN_DATE,
 ) -> dict[str, Any]:
-    """Build combined + per-hero round-normalized live calibration feedback atomically."""
+    """Build combined + per-hero round-normalized Season 8 live calibration feedback atomically."""
     agg = calibrate_from_live_runs(
         runs_dir=runs_dir,
         output_path=None,
@@ -330,22 +458,33 @@ def calibrate_all_heroes_from_live_runs(
         min_item_samples=min_item_samples,
         include_active=include_active,
         min_bot_version=min_bot_version,
+        min_run_date=min_run_date,
     )
-    target_heroes = heroes if heroes is not None else discover_heroes_from_runs(
-        runs_dir, min_bot_version=min_bot_version
+    target_heroes = (
+        heroes
+        if heroes is not None
+        else discover_heroes_from_runs(
+            runs_dir,
+            min_bot_version=min_bot_version,
+            min_run_date=min_run_date,
+        )
     )
     by_hero: dict[str, Any] = {}
     for h in target_heroes:
+        h_low = h.strip().lower()
+        if not h_low or h_low == "random":
+            continue
         fb_h = calibrate_from_live_runs(
             runs_dir=runs_dir,
             output_path=None,
-            hero=h,
+            hero=h_low,
             min_item_samples=min_item_samples,
             include_active=include_active,
             min_bot_version=min_bot_version,
+            min_run_date=min_run_date,
         )
-        if int(fb_h.get("battles_observed", 0)) > 0 or int(fb_h.get("shop_turns", 0)) > 0:
-            by_hero[h] = fb_h
+        if int(fb_h.get("battles_observed", 0)) >= min_samples:
+            by_hero[h_low] = fb_h
     agg["by_hero"] = by_hero
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)

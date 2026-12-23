@@ -101,6 +101,38 @@ def _letterbox(
     return out, r, (dw, dh)
 
 
+def storage_pill_bounds(
+    scaled_cal: CalibrationConfig,
+    fh: int,
+    fw: int,
+) -> tuple[int, int, int, int]:
+    """Return `(x0, y0, x1, y1)` exclusion bounds for the 'Storage ▲' toggle pill.
+
+    Derives bounds from the calibrated `storage_open` button ROI when present, falling back
+    to the height-locked playfield (`board_grid`) center so 16:10 tablets (`1752x2800`) never
+    over-mask Storage slots 2-3 with full-frame width fractions (`fw * 0.36..0.64`).
+    """
+    roi = scaled_cal.buttons.get("storage_open")
+    if roi is not None and roi.width > 0 and roi.height > 0:
+        pad_x = max(2, round(roi.width * 0.03))
+        pad_y = max(2, round(roi.height * 0.05))
+        x0 = max(0, roi.x - pad_x)
+        y0 = max(0, roi.y - pad_y)
+        x1 = min(fw, roi.x + roi.width + pad_x)
+        y1 = min(fh, roi.y + roi.height + pad_y)
+        return x0, y0, x1, y1
+
+    play_x0 = int(scaled_cal.board_grid.x)
+    play_w = max(64, int(scaled_cal.board_grid.width))
+    board_bottom = int(scaled_cal.board_grid.y + scaled_cal.board_grid.height)
+    cell_h = scaled_cal.board_grid.height / max(1, scaled_cal.board_grid.rows)
+    x0 = max(0, play_x0 + round(play_w * 0.38))
+    x1 = min(fw, play_x0 + round(play_w * 0.62))
+    y0 = max(0, int(board_bottom + cell_h * 0.15))
+    y1 = min(fh, max(int(fh * 0.880), int(board_bottom + cell_h * 0.85)))
+    return x0, y0, x1, y1
+
+
 def _oriented_cell_dims(class_id: int, w_px: float, h_px: float, angle_deg: float) -> tuple[int, int]:
     """Return current screen-oriented `(w_cells, h_cells)` accounting for box aspect & angle."""
     short_c, long_c = _CLASS_CELL_DIMS.get(class_id, (1, 1))
@@ -247,8 +279,7 @@ class ObbDetector:
         board_bottom = scaled_cal.board_grid.y + scaled_cal.board_grid.height
         scaled_cell_h = scaled_cal.board_grid.height / max(1, scaled_cal.board_grid.rows)
         storage_y_thresh = max(int(fh * 0.844), int(board_bottom + scaled_cell_h * 0.35))
-        pill_x0, pill_x1 = int(fw * 0.36), int(fw * 0.64)
-        pill_y1 = int(fh * 0.880)
+        pill_x0, pill_y0, pill_x1, pill_y1 = storage_pill_bounds(scaled_cal, fh, fw)
 
         detections: list[ObbDetection] = []
         for raw_idx in np.array(indices).reshape(-1):
@@ -257,7 +288,7 @@ class ObbDetector:
             cx = round(float(cx_arr[i]))
             cy = round(float(cy_arr[i]))
             # Never emit a detection centered inside the "Storage ▲" toggle pill.
-            if pill_x0 <= cx <= pill_x1 and storage_y_thresh <= cy <= pill_y1:
+            if pill_x0 <= cx <= pill_x1 and min(storage_y_thresh, pill_y0) <= cy <= pill_y1:
                 continue
             wp = float(w_arr[i])
             hp = float(h_arr[i])

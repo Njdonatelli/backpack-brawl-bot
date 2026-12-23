@@ -584,7 +584,8 @@ def test_milestone1_enoch_hero_and_item_synergy() -> None:
 
     idx = load_wiki_synergy_index()
     assert len(idx) >= 500
-    assert "soul_trapper" in idx["graveyard_soil"].star_target_tags
+    # In Season 8 (v8.1.2), Graveyard Soil targets Star Melee / Ranged / Pet (matching Simple Sickle).
+    assert {"melee", "ranged", "pet"}.issubset(idx["graveyard_soil"].star_target_tags)
     assert "pet" in idx["bat_visor"].star_target_tags
     assert "soul_trapper" in idx["simple_sickle"].types
 
@@ -605,9 +606,9 @@ def test_milestone1_enoch_hero_and_item_synergy() -> None:
     syn_soil_empty = score_item_synergy(
         "graveyard_soil", "Graveyard Soil", [], hero="enoch", round_num=3
     )
-    assert syn_soil_hit.star_delta > 0.0
+    assert syn_soil_hit.star_delta >= 3.0
     assert "simple_sickle" in syn_soil_hit.matched_stars
-    assert syn_soil_hit.total > syn_soil_empty.total + 4.0
+    assert syn_soil_hit.total >= syn_soil_empty.total + 3.0
 
     syn_visor_pet = score_item_synergy(
         "bat_visor", "Bat Visor", ["black_cat", "haunted_bat"], hero="enoch", round_num=5

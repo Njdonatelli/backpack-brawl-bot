@@ -39,6 +39,11 @@ from backpack_brawl_bot.automation.rewards import (
     _is_home_resumable_run,
     _is_on_home_screen,
     _mean_frame_diff,
+    _play_area_bounds,
+    _play_area_roi,
+    _play_area_x,
+    _play_area_x_frac,
+    _play_area_xy,
     _return_to_home_screen,
     count_red_badge_pixels,
     find_safe_reward_claim_button,
@@ -164,7 +169,7 @@ def _hud_y_offset(boxes: list[OcrBox], frame_h: int, frame_w: int) -> float:
         b.cy / frame_h
         for b in boxes
         if (b.cy / frame_h) <= 0.095
-        and (b.cx / frame_w) >= 0.54
+        and _play_area_x_frac(frame_w, frame_h, b.cx) >= 0.54
         and b.text.strip().replace(",", "").isdigit()
     ]
     if not ys:
@@ -178,7 +183,7 @@ def _home_xy(name: str, fw: int, fh: int, y_off: float) -> tuple[int, int]:
     xf, yf = _HOME_COORDS_BASE[name]
     # Bottom nav tabs (y > 0.85) are anchored to bottom edge and do NOT shift with top cutout.
     adj_y = yf if yf > 0.85 else max(0.05, min(0.95, yf + y_off))
-    return int(fw * xf), int(fh * adj_y)
+    return _play_area_xy(fw, fh, xf, adj_y)
 
 
 def _home_badge_present(frame: np.ndarray, name: str, y_off: float) -> bool:
@@ -190,7 +195,8 @@ def _home_badge_present(frame: np.ndarray, name: str, y_off: float) -> bool:
         y0 = max(0.0, y0 + y_off)
         y1 = min(1.0, y1 + y_off)
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    min_red = max(45, int(90 * (fw * fh) / (540 * 1200)))
+    _, play_w = _play_area_bounds(fw, fh)
+    min_red = max(45, int(90 * (play_w * fh) / (540 * 1200)))
     return count_red_badge_pixels(frame, (x0, y0, x1, y1)) >= min_red
 
 
@@ -199,7 +205,8 @@ def _is_bright_green_button(frame: np.ndarray | None, box: OcrBox) -> bool:
     if frame is None or frame.size == 0:
         return True
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    pad_x = max(14, int(fw * 0.025))
+    _, play_w = _play_area_bounds(fw, fh)
+    pad_x = max(14, int(play_w * 0.025))
     pad_y = max(10, int(fh * 0.010))
     crop = frame[
         max(0, box.y - pad_y) : min(fh, box.y + box.h + pad_y),
@@ -218,7 +225,8 @@ def _is_gem_priced_button(frame: np.ndarray | None, box: OcrBox) -> bool:
     if frame is None or frame.size == 0:
         return False
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    x0 = max(0, box.x - int(fw * 0.055))
+    _, play_w = _play_area_bounds(fw, fh)
+    x0 = max(0, box.x - int(play_w * 0.055))
     x1 = max(x0 + 1, min(fw, box.x + 4))
     y0 = max(0, box.y - 6)
     y1 = min(fh, box.y + box.h + 6)
@@ -268,7 +276,7 @@ def _dismiss_reward_reveal(
             gestures += 1
             continue
         if "your rewards" in joined or "you harvested" in joined or "relic cards" in joined:
-            cur = _tap_and_cap(ctrl, int(fw * 0.50), int(fh * 0.91), delay_s)
+            cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, 0.50, 0.91), delay_s)
             gestures += 1
             continue
         break
@@ -301,7 +309,7 @@ def find_safe_endless_riches_button(
         # Must be visually active bright green (skips locked brown 'Free'/'Claim!' cells further down the chain!).
         if frame is not None and not _is_bright_green_button(frame, b):
             continue
-        candidates.append((yf * 10.0 + (b.cx / frame_w), b, txt))
+        candidates.append((yf * 10.0 + _play_area_x_frac(frame_w, frame_h, b.cx), b, txt))
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0])
@@ -349,7 +357,7 @@ def find_safe_daily_deal_coin_buttons(
     # Look for Ad-Free refresh button ("3/3", "2/3", "1/3") on the right of the Daily Deals header.
     for b in boxes:
         yf = b.cy / frame_h
-        xf = b.cx / frame_w
+        xf = _play_area_x_frac(frame_w, frame_h, b.cx)
         if abs(yf - daily_y) <= 0.045 and xf >= 0.72:
             m = re.match(r"^([1-3])/3$", b.text.strip())
             if m:
@@ -387,9 +395,10 @@ def find_advent_glowing_tiles(
 ) -> list[tuple[OcrBox, int]]:
     """Detect claimable glowing white-bordered day tiles on the Yule Advent Calendar (`Yule[1]-[2]`)."""
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    tile_half_w = int(fw * 0.105)
+    _, play_w = _play_area_bounds(fw, fh)
+    tile_half_w = int(play_w * 0.105)
     tile_half_h = int(fh * 0.048)
-    ring_px = max(10, int(fw * 0.016))
+    ring_px = max(10, int(play_w * 0.016))
     ready: list[tuple[OcrBox, int]] = []
     for b in boxes:
         txt = b.text.strip()
@@ -494,7 +503,7 @@ def _sweep_chests(
                 rjoined = " ".join(rb.text.lower() for rb in rboxes)
                 if "bonus chest" in rjoined and "your rewards" not in rjoined and "tap to continue" not in rjoined:
                     break
-                cur = _tap_and_cap(ctrl, int(rfw * 0.50), int(rfh * 0.91), cfg.settle_delay_s)
+                cur = _tap_and_cap(ctrl, *_play_area_xy(rfw, rfh, 0.50, 0.91), cfg.settle_delay_s)
                 report.gestures += 1
             continue
 
@@ -508,7 +517,7 @@ def _sweep_chests(
                     b
                     for b in boxes
                     if 0.78 <= (b.cy / fh) <= 0.88
-                    and abs((b.cx / fw) - sx) <= 0.08
+                    and abs(_play_area_x_frac(fw, fh, b.cx) - sx) <= 0.08
                 ),
                 None,
             )
@@ -522,7 +531,7 @@ def _sweep_chests(
         if next_tab_idx is None:
             break
         visited_tabs.add(next_tab_idx)
-        cur = _tap_and_cap(ctrl, int(fw * shelf_xs[next_tab_idx]), int(fh * 0.81), cfg.settle_delay_s)
+        cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, shelf_xs[next_tab_idx], 0.81), cfg.settle_delay_s)
         report.gestures += 1
 
     boxes_end = detect_boxes(cur)
@@ -561,12 +570,13 @@ def _sweep_quests(
             if time.monotonic() >= deadline:
                 break
             fh, fw = int(cur.shape[0]), int(cur.shape[1])
+            _, play_w = _play_area_bounds(fw, fh)
             # Check red '!' badge in top-right quadrant of this reward box.
             badge_roi = (cx + 0.01, ry - 0.045, min(0.99, cx + 0.08), ry + 0.005)
-            min_red = max(35, int(70 * (fw * fh) / (540 * 1200)))
+            min_red = max(35, int(70 * (play_w * fh) / (540 * 1200)))
             if count_red_badge_pixels(cur, badge_roi) < min_red:
                 continue
-            cur = _tap_and_cap(ctrl, int(fw * cx), int(fh * ry), cfg.settle_delay_s)
+            cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, cx, ry), cfg.settle_delay_s)
             report.gestures += 1
             claims += 1
             report.claims_made += 1
@@ -785,7 +795,8 @@ def _sweep_store_daily(
 
         if scroll_i == 0 and fg_hdr is None:
             # Swipe up to bring Free Gift into view (`Limited Offers[2]`).
-            ctrl.drag(int(fw * 0.50), int(fh * 0.72), int(fw * 0.50), int(fh * 0.30), duration_ms=350)
+            drag_x = _play_area_x(fw, fh, 0.50)
+            ctrl.drag(drag_x, int(fh * 0.72), drag_x, int(fh * 0.30), duration_ms=350)
             report.gestures += 1
             if cfg.settle_delay_s > 0:
                 time.sleep(cfg.settle_delay_s)
@@ -891,7 +902,7 @@ def _sweep_wild_garden(
 
     # 4. Flower Market (`Garden[9]-[10]`): bottom-right shop booth -> claim free 'Claim!' seeds only!
     if time.monotonic() < deadline:
-        cur = _tap_and_cap(ctrl, int(fw * 0.94), int(fh * 0.96), cfg.settle_delay_s)
+        cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, 0.94, 0.96), cfg.settle_delay_s)
         report.gestures += 1
         for _ in range(3):
             if time.monotonic() >= deadline:
@@ -944,7 +955,7 @@ def _sweep_relic_mining(
     # 2. Tap Pickaxe mining button top-right of Relics header (x~0.91, y~0.13 on phone / ~0.095 on emulator).
     relics_hdr = next((b for b in boxes if b.text.strip().lower() == "relics" and (b.cy / fh) <= 0.20), None)
     pick_y = int(relics_hdr.cy) if relics_hdr is not None else int(fh * 0.12)
-    cur = _tap_and_cap(ctrl, int(fw * 0.91), pick_y, cfg.settle_delay_s)
+    cur = _tap_and_cap(ctrl, _play_area_x(fw, fh, 0.91), pick_y, cfg.settle_delay_s)
     report.gestures += 1
 
     # 3. Cycle multiplier (`x1` -> `x10` -> `x25` -> `MAX`) when pickaxes >= 10, then tap `Mine N`.
@@ -976,7 +987,7 @@ def _sweep_relic_mining(
             for sx in stone_xs:
                 if time.monotonic() >= deadline:
                     break
-                cur = _tap_and_cap(ctrl, int(fw * sx), int(fh * sy), max(0.35, cfg.settle_delay_s * 0.6))
+                cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, sx, sy), max(0.35, cfg.settle_delay_s * 0.6))
                 report.gestures += 1
                 sboxes = detect_boxes(cur)
                 if any("tap to continue" in b.text.lower() or "relic cards" in b.text.lower() for b in sboxes):
@@ -993,7 +1004,7 @@ def _sweep_relic_mining(
         if prog_b is not None:
             pm = _BONUS_PROG_RE.match(prog_b.text.strip())
             if pm and int(pm.group(1)) >= int(pm.group(2)):
-                cur = _tap_and_cap(ctrl, int(fw * 0.80), int(prog_b.cy), cfg.settle_delay_s)
+                cur = _tap_and_cap(ctrl, _play_area_x(fw, fh, 0.80), int(prog_b.cy), cfg.settle_delay_s)
                 report.gestures += 1
                 cur, g = _dismiss_reward_reveal(ctrl, detect_boxes, cur, delay_s=cfg.settle_delay_s)
                 report.gestures += g
@@ -1046,17 +1057,17 @@ def _sweep_events(
     if cfg.allow_events_free_ticket and time.monotonic() < deadline:
         eboxes = detect_boxes(cur)
         y_off = _hud_y_offset(eboxes, fh, fw)
-        cur = _tap_and_cap(ctrl, int(fw * 0.495), int(fh * (_EMULATOR_HUD_Y + y_off)), cfg.settle_delay_s)
+        cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, 0.495, _EMULATOR_HUD_Y + y_off), cfg.settle_delay_s)
         report.gestures += 1
         tboxes = detect_boxes(cur)
         if any("event tickets" in b.text.lower() for b in tboxes):
-            # Free ticket Claim! is strictly in the left column (x < 0.35), NEVER 80/300 gems!
+            # Free ticket Claim! is strictly in the left column (play-area x <= 0.35), NEVER 80/300 gems!
             free_tkt = next(
                 (
                     b
                     for b in tboxes
                     if b.text.strip().lower() in ("claim!", "claim", "free")
-                    and (b.cx / fw) <= 0.35
+                    and _play_area_x_frac(fw, fh, b.cx) <= 0.35
                     and _is_bright_green_button(cur, b)
                 ),
                 None,
@@ -1085,8 +1096,9 @@ def _sweep_events(
             report.gestures += 1
             already_on_board = True
         if already_on_board:
+            mm_px0, _, mm_px1, _ = _play_area_roi(fw, fh, (0.068, 0.305, 0.932, 0.692))
             reader = MergeMadnessBoardReader(
-                board_roi=(0.068, 0.305, 0.932, 0.692),
+                board_roi=(mm_px0 / fw, 0.305, mm_px1 / fw, 0.692),
                 templates_dir=Path("data/mm_tier_templates"),
             )
             swipe_vecs = {
@@ -1108,7 +1120,9 @@ def _sweep_events(
                 if direction is None:
                     break
                 x1f, y1f, x2f, y2f = swipe_vecs[direction]
-                ctrl.drag(int(fw * x1f), int(fh * y1f), int(fw * x2f), int(fh * y2f), duration_ms=160)
+                sx1, sy1 = _play_area_xy(fw, fh, x1f, y1f)
+                sx2, sy2 = _play_area_xy(fw, fh, x2f, y2f)
+                ctrl.drag(sx1, sy1, sx2, sy2, duration_ms=160)
                 report.gestures += 1
                 moves_done += 1
                 if hasattr(reader, "update_after_swipe"):
@@ -1125,7 +1139,7 @@ def _sweep_events(
         eb = detect_boxes(cur)
         if any(b.text.strip().lower() == "battle" and (b.cy / fh) >= 0.92 for b in eb):
             break
-        cur = _tap_and_cap(ctrl, int(fw * 0.075), int(fh * 0.940), cfg.settle_delay_s)
+        cur = _tap_and_cap(ctrl, *_play_area_xy(fw, fh, 0.075, 0.940), cfg.settle_delay_s)
         report.gestures += 1
 
     cd = _extract_shortest_cooldown(detect_boxes(cur))

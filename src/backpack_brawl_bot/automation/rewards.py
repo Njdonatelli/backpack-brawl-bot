@@ -179,18 +179,63 @@ class RewardSweepResult:
         }
 
 
+def _play_area_bounds(frame_w: int, frame_h: int) -> tuple[int, int]:
+    """Return `(play_x, play_w)` for the height-locked 9:20 UI centered inside `frame_w x frame_h`.
+
+    On 9:20 displays (`1080x2400`, `720x1600`, `540x1200`), `play_x == 0` and `play_w == frame_w`.
+    On 16:10 tablets (`1752x2800`), `play_w == 1260` and `play_x == 246`, excluding wood borders.
+    """
+    if frame_w <= 0:
+        return 0, 1
+    if frame_h <= 0:
+        return 0, frame_w
+    play_w = min(frame_w, max(1, round(frame_h * 0.45)))
+    play_x = max(0, (frame_w - play_w) // 2)
+    return play_x, play_w
+
+
+def _play_area_x(frame_w: int, frame_h: int, x_frac: float) -> int:
+    """Map a 9:20 normalized X fraction into pixel X inside the centered play area."""
+    play_x, play_w = _play_area_bounds(frame_w, frame_h)
+    return max(0, min(frame_w - 1, play_x + int(play_w * x_frac)))
+
+
+def _play_area_xy(frame_w: int, frame_h: int, x_frac: float, y_frac: float) -> tuple[int, int]:
+    """Map 9:20 normalized `(x_frac, y_frac)` into pixel `(x, y)` inside the centered play area."""
+    px = _play_area_x(frame_w, frame_h, x_frac)
+    py = max(0, min(frame_h - 1, int(frame_h * y_frac)))
+    return px, py
+
+
+def _play_area_x_frac(frame_w: int, frame_h: int, px: float) -> float:
+    """Convert a pixel X coordinate into a 9:20 play-area normalized X fraction."""
+    play_x, play_w = _play_area_bounds(frame_w, frame_h)
+    return (px - play_x) / float(play_w)
+
+
+def _play_area_roi(
+    frame_w: int,
+    frame_h: int,
+    roi_frac: tuple[float, float, float, float],
+) -> tuple[int, int, int, int]:
+    """Map a 9:20 normalized ROI `(x0, y0, x1, y1)` into pixel bounds `(px0, py0, px1, py1)`."""
+    play_x, play_w = _play_area_bounds(frame_w, frame_h)
+    x0 = max(0, min(frame_w - 1, play_x + int(play_w * roi_frac[0])))
+    y0 = max(0, min(frame_h - 1, int(frame_h * roi_frac[1])))
+    x1 = max(x0 + 1, min(frame_w, play_x + int(play_w * roi_frac[2])))
+    y1 = max(y0 + 1, min(frame_h, int(frame_h * roi_frac[3])))
+    return x0, y0, x1, y1
+
+
 def count_red_badge_pixels(
     frame: np.ndarray,
     roi_frac: tuple[float, float, float, float],
 ) -> int:
-    """Count bright saturated red pixels inside a normalized badge ROI."""
+    """Count bright saturated red pixels inside a 9:20 play-area normalized badge ROI."""
     if frame is None or frame.size == 0:
         return 0
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    x0 = max(0, min(fw - 1, int(fw * roi_frac[0])))
-    y0 = max(0, min(fh - 1, int(fh * roi_frac[1])))
-    x1 = max(x0 + 1, min(fw, int(fw * roi_frac[2])))
-    y1 = max(y0 + 1, min(fh, int(fh * roi_frac[3])))
+    x0, y0, x1, y1 = _play_area_roi(fw, fh, roi_frac)
     crop = frame[y0:y1, x0:x1]
     if crop.size == 0:
         return 0
@@ -207,8 +252,9 @@ def detect_home_reward_badges(
     if frame is None or frame.size == 0:
         return []
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    # Scales cleanly from 540x1200 (thresh=90) to 720x1600 (160) to 1080x2400 (360).
-    min_red_px = max(45, int(90 * (fw * fh) / (540 * 1200)))
+    _, play_w = _play_area_bounds(fw, fh)
+    # Scales cleanly by rendered play area: 540x1200 (90), 720x1600 (160), 1080x2400 (360), 1752x2800 (490).
+    min_red_px = max(45, int(90 * (play_w * fh) / (540 * 1200)))
     return [p for p in pages if count_red_badge_pixels(frame, p.badge_roi) >= min_red_px]
 
 
@@ -226,9 +272,10 @@ def _is_forbidden_text(text: str) -> bool:
 
 def _has_nearby_cost_or_ad(box: OcrBox, all_boxes: list[OcrBox], frame_h: int, frame_w: int) -> bool:
     """Check sibling OCR boxes around a button for prices, gem costs, or ad labels."""
-    dx_price = max(55, int(frame_w * 0.12))
+    _, play_w = _play_area_bounds(frame_w, frame_h)
+    dx_price = max(55, int(play_w * 0.12))
     dy_price = max(24, int(frame_h * 0.032))
-    dx_word = max(70, int(frame_w * 0.16))
+    dx_word = max(70, int(play_w * 0.16))
     dy_word = max(32, int(frame_h * 0.042))
     for other in all_boxes:
         if other is box:
@@ -250,7 +297,8 @@ def _is_button_visually_disabled(frame: np.ndarray | None, box: OcrBox) -> bool:
     if frame is None or frame.size == 0:
         return False
     fh, fw = int(frame.shape[0]), int(frame.shape[1])
-    pad_x = max(16, int(fw * 0.03))
+    _, play_w = _play_area_bounds(fw, fh)
+    pad_x = max(16, int(play_w * 0.03))
     pad_y = max(12, int(fh * 0.012))
     x0 = max(0, box.x - pad_x)
     y0 = max(0, box.y - pad_y)
@@ -281,9 +329,10 @@ def find_safe_reward_claim_button(
     if not boxes:
         return None
 
+    _, play_w = _play_area_bounds(frame_w, frame_h)
     y_min = int(frame_h * 0.085)
     y_max = int(frame_h * 0.895)
-    skip_tol = max(24, int(frame_w * 0.04))
+    skip_tol = max(24, int(play_w * 0.04))
 
     def _is_skipped(box: OcrBox) -> bool:
         if not skip_coords:
@@ -349,9 +398,10 @@ def _find_unopened_chest_tab(
     frame_w: int = 720,
 ) -> tuple[OcrBox, str] | None:
     """On the Chests screen, locate an earned chest tab showing 'xN' (N > 0) in the bottom shelf."""
+    _, play_w = _play_area_bounds(frame_w, frame_h)
     y_min = int(frame_h * 0.76)
     y_max = int(frame_h * 0.87)
-    skip_tol = max(24, int(frame_w * 0.04))
+    skip_tol = max(24, int(play_w * 0.04))
     best: tuple[int, OcrBox, str] | None = None
     for b in boxes:
         if not (y_min <= b.cy <= y_max):
@@ -440,7 +490,7 @@ def _return_to_home_screen(
             ctrl.click(int(reveal[0].cx), int(reveal[0].cy))
             gestures += 1
         elif nav_kind == "tab" or attempt >= 4:
-            ctrl.click(int(fw * _BATTLE_TAB_FRAC[0]), int(fh * _BATTLE_TAB_FRAC[1]))
+            ctrl.click(*_play_area_xy(fw, fh, *_BATTLE_TAB_FRAC))
             gestures += 1
         elif attempt in (0, 1) and any(
             k in " ".join(b.text.lower() for b in boxes)
@@ -448,10 +498,7 @@ def _return_to_home_screen(
         ):
             # Wild Garden / Flower Market / Yule use a bottom-left Back/Home button at (0.088, 0.960)
             # (2 taps needed from Flower Market -> Wild Garden -> Home).
-            ctrl.click(
-                int(fw * _MODAL_BACK_BOTTOM_LEFT_FRAC[0]),
-                int(fh * _MODAL_BACK_BOTTOM_LEFT_FRAC[1]),
-            )
+            ctrl.click(*_play_area_xy(fw, fh, *_MODAL_BACK_BOTTOM_LEFT_FRAC))
             gestures += 1
         elif attempt == 0:
             # Prefer explicit Close / Back OCR button if present, else Backpack Brawl's bottom-left Back arrow.
@@ -467,19 +514,16 @@ def _return_to_home_screen(
             if close_btn is not None:
                 ctrl.click(int(close_btn.cx), int(close_btn.cy))
             else:
-                ctrl.click(
-                    int(fw * _MODAL_BACK_BOTTOM_LEFT_FRAC[0]),
-                    int(fh * _MODAL_BACK_BOTTOM_LEFT_FRAC[1]),
-                )
+                ctrl.click(*_play_area_xy(fw, fh, *_MODAL_BACK_BOTTOM_LEFT_FRAC))
             gestures += 1
         elif attempt == 1:
-            ctrl.click(int(fw * _MODAL_BACK_FRAC[0]), int(fh * _MODAL_BACK_FRAC[1]))
+            ctrl.click(*_play_area_xy(fw, fh, *_MODAL_BACK_FRAC))
             gestures += 1
         elif attempt == 2:
-            ctrl.click(int(fw * _MODAL_CARD_CLOSE_FRAC[0]), int(fh * _MODAL_CARD_CLOSE_FRAC[1]))
+            ctrl.click(*_play_area_xy(fw, fh, *_MODAL_CARD_CLOSE_FRAC))
             gestures += 1
         else:
-            ctrl.click(int(fw * _MODAL_CLOSE_RIGHT_FRAC[0]), int(fh * _MODAL_CLOSE_RIGHT_FRAC[1]))
+            ctrl.click(*_play_area_xy(fw, fh, *_MODAL_CLOSE_RIGHT_FRAC))
             gestures += 1
 
         if settle_delay_s > 0:
@@ -541,7 +585,7 @@ def collect_home_rewards(
         if time.monotonic() >= deadline - 4.0:
             break
         fh, fw = int(cur_frame.shape[0]), int(cur_frame.shape[1])
-        px, py = int(fw * page.tap_frac[0]), int(fh * page.tap_frac[1])
+        px, py = _play_area_xy(fw, fh, page.tap_frac[0], page.tap_frac[1])
         ctrl.click(px, py)
         result.gestures += 1
         result.pages_checked.append(page.name)
@@ -623,10 +667,31 @@ def collect_home_rewards(
                     if time.monotonic() >= deadline - 3.0:
                         break
                     rev_boxes = detect_boxes(cur_frame)
-                    rev_joined = " ".join(b.text.lower() for b in rev_boxes)
+                    rev_texts = [b.text for b in rev_boxes]
+                    if settle_delay_s > 0 and rev_texts:
+                        try:
+                            from backpack_brawl_bot.models.collection_registry import (
+                                get_collection_registry,
+                            )
+
+                            reg_hits = get_collection_registry().register_unlocks_from_ocr_texts(
+                                rev_texts,
+                                source="chest_reveal",
+                            )
+                            if reg_hits and thought_feed is not None:
+                                names = ", ".join(r.item_name for r in reg_hits)
+                                thought_feed.emit(
+                                    "DB",
+                                    f"Registered {len(reg_hits)} newly unlocked item(s) from chest: {names}",
+                                    meta={"unlocked_ids": [r.item_id for r in reg_hits]},
+                                )
+                        except Exception as exc:  # noqa: BLE001
+                            if thought_feed is not None:
+                                thought_feed.emit("DB", f"Chest unlock registration skipped: {exc}", level="muted")
+                    rev_joined = " ".join(t.lower() for t in rev_texts)
                     if "chests" in rev_joined or _is_on_home_screen(cur_frame, rev_boxes, recognizer):
                         break
-                    ctrl.click(int(fw * 0.50), int(fh * 0.72))
+                    ctrl.click(*_play_area_xy(fw, fh, 0.50, 0.72))
                     result.gestures += 1
                     if settle_delay_s > 0:
                         time.sleep(max(0.55, settle_delay_s))
@@ -644,6 +709,23 @@ def collect_home_rewards(
         result.returned_home = returned
         if not returned:
             break
+
+    if settle_delay_s > 0:
+        try:
+            from backpack_brawl_bot.models.collection_registry import get_collection_registry
+
+            reg = get_collection_registry()
+            if reg.has_pending_recalculation:
+                rep = reg.recalculate_if_needed()
+                if rep is not None and thought_feed is not None:
+                    thought_feed.emit(
+                        "DB",
+                        f"Recalculated catalog & synergies after chest unlocks ({rep.unlocked_relics_count} relics, {rep.unlocked_items_count} items, {rep.graph_edges} edges)",
+                        meta={"unlocks": list(rep.registered_unlocks), "elapsed_ms": rep.elapsed_ms},
+                    )
+        except Exception as exc:  # noqa: BLE001
+            if thought_feed is not None:
+                thought_feed.emit("DB", f"Post-reward synergy recalculation skipped: {exc}", level="muted")
 
     result.elapsed_s = time.monotonic() - t0
     if thought_feed is not None:

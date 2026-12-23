@@ -282,7 +282,7 @@ def test_reassessment_and_telemetry_ignore_unscraped_banner_zeros(tmp_path: Path
 
 
 def test_storage_sweep_skips_tooltip_tap_on_confident_dinov2_keep_item() -> None:
-    """High-confidence DINOv2 KEEP Storage items (e.g. Small Present) must be skipped with 0 clicks."""
+    """High-confidence DINOv2 KEEP Storage items (e.g. protected special carry Indomitable Snowman) must be skipped with 0 clicks."""
     cal = load_calibration()
     catalog = load_full_catalog()
     fh, fw = cal.resolution.height, cal.resolution.width
@@ -309,7 +309,7 @@ def test_storage_sweep_skips_tooltip_tap_on_confident_dinov2_keep_item() -> None
     )
     act._last_visual_sync = {
         "storage_detections": [
-            {"x": bx, "y": by, "item_id": "small_present", "score": 0.91},
+            {"x": bx, "y": by, "item_id": "indomitable_snowman", "score": 0.91},
         ]
     }
     mask = [[True] * cal.board_grid.cols for _ in range(cal.board_grid.rows)]
